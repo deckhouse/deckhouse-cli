@@ -4,6 +4,8 @@ d8-system:
     - d8-cluster-terraform-state
     - $regexp:^d8-node-terraform-state-(.*)$ # Regexp
     - deckhouse-registry
+    - cluster-key
+    - license-token
     ConfigMap:
     - d8-deckhouse-version-info
 kube-system:

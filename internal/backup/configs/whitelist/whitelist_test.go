@@ -49,6 +49,38 @@ func TestMatches(t *testing.T) {
 			},
 		},
 		{
+			name: "licensing Secret cluster-key in whitelist",
+			want: true,
+			args: args{
+				obj: &corev1.Secret{
+					TypeMeta: metav1.TypeMeta{
+						APIVersion: "v1",
+						Kind:       "Secret",
+					},
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "cluster-key",
+						Namespace: "d8-system",
+					},
+				},
+			},
+		},
+		{
+			name: "licensing Secret license-token in whitelist",
+			want: true,
+			args: args{
+				obj: &corev1.Secret{
+					TypeMeta: metav1.TypeMeta{
+						APIVersion: "v1",
+						Kind:       "Secret",
+					},
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "license-token",
+						Namespace: "d8-system",
+					},
+				},
+			},
+		},
+		{
 			name: "plain unstructured resource not in whitelist",
 			want: false,
 			args: args{
