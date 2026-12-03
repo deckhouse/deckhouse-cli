@@ -18,12 +18,14 @@ package dataio
 
 import (
 	"fmt"
+	"log/slog"
 	"net"
 	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/spf13/pflag"
+	"k8s.io/client-go/rest"
 
 	safeClient "github.com/deckhouse/deckhouse-cli/pkg/libsaferequest/client"
 )
@@ -34,8 +36,8 @@ const PublishPortFlag = "publish-port"
 // AddPublishPortFlag registers PublishPortFlag.
 func AddPublishPortFlag(flags *pflag.FlagSet) {
 	flags.Int(PublishPortFlag, 0,
-		"port of the published data endpoint (status.publicURL); 0 takes the kubeconfig server port "+
-			"when status.publicURL names the same host without a port")
+		"port of the published data endpoint (status.publicURL); when unset, the kubeconfig server port is used "+
+			"if status.publicURL names the same host without a port; 443 keeps such a status.publicURL on the default HTTPS port")
 }
 
 // ReadPublishPort returns the value of PublishPortFlag, or zero when the command does not define it.
@@ -68,14 +70,36 @@ func ApplyPublishPort(flags *pflag.FlagSet, sc *safeClient.SafeClient) error {
 	return nil
 }
 
-// ResolveClientPublicURL resolves publicURL against the client's kubeconfig server and publish port.
-func ResolveClientPublicURL(sc *safeClient.SafeClient, publicURL string) (string, error) {
-	endpoint := PublicEndpoint{Port: sc.PublishPort()}
-	if config := sc.RESTConfig(); config != nil {
+// WarnUnusedPublishPort warns when PublishPortFlag is set but the published endpoint is not used.
+func WarnUnusedPublishPort(log *slog.Logger, port int, publish bool) {
+	if port == 0 || publish || log == nil {
+		return
+	}
+
+	log.Warn("--" + PublishPortFlag + " has no effect: the in-cluster endpoint is used, not the published one")
+}
+
+// ResolvePublicURL resolves publicURL against the server of config and port (see PublicEndpoint)
+// and logs the address when it differs from publicURL.
+func ResolvePublicURL(log *slog.Logger, config *rest.Config, port int, publicURL string) (string, error) {
+	endpoint := PublicEndpoint{Port: port}
+	if config != nil {
 		endpoint.KubeServer = config.Host
 	}
 
-	return endpoint.Resolve(publicURL)
+	resolved, err := endpoint.Resolve(publicURL)
+	if err != nil {
+		return "", err
+	}
+
+	if resolved != publicURL && log != nil {
+		log.Info("reaching the published endpoint on a port status.publicURL does not carry",
+			slog.String("status_public_url", publicURL),
+			slog.String("url", resolved),
+			slog.String("hint", "pass --"+PublishPortFlag+" 443 to use the default HTTPS port"))
+	}
+
+	return resolved, nil
 }
 
 // PublicEndpoint turns status.publicURL into the address the client reaches the published endpoint at.
@@ -111,7 +135,7 @@ func (e PublicEndpoint) Resolve(publicURL string) (string, error) {
 		port = e.kubeServerPort(parsed)
 	}
 
-	if port == "" {
+	if port == "" || (parsed.Port() == "" && port == defaultPort(parsed.Scheme)) {
 		return publicURL, nil
 	}
 
@@ -135,12 +159,7 @@ func (e PublicEndpoint) kubeServerPort(public *url.URL) string {
 		return ""
 	}
 
-	port := parsed.Port()
-	if port == defaultPort(public.Scheme) {
-		return ""
-	}
-
-	return port
+	return parsed.Port()
 }
 
 func defaultPort(scheme string) string {

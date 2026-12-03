@@ -111,6 +111,8 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 		return err
 	}
 
+	dataio.WarnUnusedPublishPort(log, httpClient.PublishPort(), publish)
+
 	permOctal := defaultFilePermissions
 	uid := os.Getuid()
 	gid := os.Getgid()

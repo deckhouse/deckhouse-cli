@@ -108,8 +108,8 @@ receives a 401 when --publish=true.
 
 status.publicURL carries no port. When the kubeconfig server names the same host on a
 non-default port (an external balancer in front of the cluster ingress, for example
-api.example.com:6443), the published endpoint is reached on that port as well;
---publish-port sets the port explicitly.
+api.example.com:6443), the published endpoint is reached on that port as well.
+--publish-port sets the port explicitly; --publish-port 443 keeps the default HTTPS port.
 
 The output directory must be new, empty, or one an earlier download wrote: resuming walks
 it and removes stale *.tmp files, so a directory holding anything else is refused.`,
@@ -339,6 +339,8 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 	if err != nil {
 		return fmt.Errorf("resolving --%s: %w", flagPublish, err)
 	}
+
+	dataio.WarnUnusedPublishPort(log, publishPort, publish)
 
 	tty := term.IsTerminal(int(os.Stdout.Fd()))
 	// progress.New defaults to progress.DirectionDownload when WithDirection is

@@ -88,16 +88,32 @@ var ErrRangeIgnored = errors.New("server ignored the Range header and returned t
 // only bearer-token kubeconfigs authenticate through it.
 var ErrExportUnauthorized = errors.New("data exporter rejected the request as unauthorized")
 
+// ErrExportNotFound classifies a 404 from the data-exporter endpoint.
+var ErrExportNotFound = errors.New("data exporter endpoint answered not found")
+
 // exportStatusError wraps err with ErrExportUnauthorized when the HTTP status
-// indicates an authentication or authorization failure, so callers can classify it
-// with errors.Is instead of matching on message text.
+// indicates an authentication or authorization failure, and classifies a 404 as
+// ErrExportNotFound without changing the message, so callers can classify it with
+// errors.Is instead of matching on message text.
 func exportStatusError(code int, err error) error {
-	if code == http.StatusUnauthorized || code == http.StatusForbidden {
+	switch code {
+	case http.StatusUnauthorized, http.StatusForbidden:
 		return fmt.Errorf("%w: %w", ErrExportUnauthorized, err)
+	case http.StatusNotFound:
+		return classifiedError{class: ErrExportNotFound, err: err}
 	}
 
 	return err
 }
+
+type classifiedError struct {
+	class error
+	err   error
+}
+
+func (e classifiedError) Error() string { return e.err.Error() }
+
+func (e classifiedError) Unwrap() []error { return []error{e.class, e.err} }
 
 // statusExplanationLimit bounds how much of a refused response's body reaches the
 // error message. The exporters answer a refusal with one line of plain text
@@ -178,6 +194,7 @@ type Fetcher struct {
 	idleTimeout             time.Duration
 	sourceHashTimeout       func(size int64) time.Duration
 	publishUnauthorizedHint bool
+	publishNotFoundHint     string
 }
 
 // FetcherOption customizes a Fetcher at construction time.
@@ -208,6 +225,11 @@ func WithPublishUnauthorizedHint() FetcherOption {
 	return func(f *Fetcher) { f.publishUnauthorizedHint = true }
 }
 
+// WithPublishNotFoundHint makes this Fetcher append hint to ErrExportNotFound failures.
+func WithPublishNotFoundHint(hint string) FetcherOption {
+	return func(f *Fetcher) { f.publishNotFoundHint = hint }
+}
+
 // NewFetcher creates a Fetcher backed by the given Doer. Unless overridden via
 // WithIdleReadTimeout, response bodies carry an idle-read watchdog with
 // DefaultIdleReadTimeout.
@@ -235,21 +257,23 @@ func (f *Fetcher) guardBody(ctx context.Context, body io.ReadCloser) io.ReadClos
 	return newIdleReadCloser(ctx, body, f.idleTimeout)
 }
 
-// hintPublishUnauthorized appends an actionable hint to err when it classifies as
-// ErrExportUnauthorized and this Fetcher was built with WithPublishUnauthorizedHint;
+// hintPublish appends an actionable hint to err when it classifies as
+// ErrExportUnauthorized and this Fetcher was built with WithPublishUnauthorizedHint,
+// or as ErrExportNotFound and it was built with WithPublishNotFoundHint;
 // otherwise err is returned unchanged.
-func (f *Fetcher) hintPublishUnauthorized(err error) error {
-	if err == nil {
+func (f *Fetcher) hintPublish(err error) error {
+	switch {
+	case err == nil:
 		return nil
+	case f.publishUnauthorizedHint && errors.Is(err, ErrExportUnauthorized):
+		return fmt.Errorf("%w; --publish streams through the Ingress endpoint, which only accepts "+
+			"a bearer-token kubeconfig (a certificate-based kubeconfig is rejected). Rerun without "+
+			"--publish to use the in-cluster endpoint.", err)
+	case f.publishNotFoundHint != "" && errors.Is(err, ErrExportNotFound):
+		return fmt.Errorf("%w; %s", err, f.publishNotFoundHint)
 	}
 
-	if !f.publishUnauthorizedHint || !errors.Is(err, ErrExportUnauthorized) {
-		return err
-	}
-
-	return fmt.Errorf("%w; --publish streams through the Ingress endpoint, which only accepts "+
-		"a bearer-token kubeconfig (a certificate-based kubeconfig is rejected). Rerun without "+
-		"--publish to use the in-cluster endpoint.", err)
+	return err
 }
 
 // BlockURL returns the block-volume endpoint for a DataExport base URL.
@@ -291,7 +315,7 @@ func (f *Fetcher) HeadVolume(ctx context.Context, blockURL string) (int64, error
 		statusErr := exportStatusError(resp.StatusCode,
 			fmt.Errorf("HEAD %s: unexpected status %s%s", blockURL, resp.Status, f.statusExplanation(ctx, resp)))
 
-		return 0, f.hintPublishUnauthorized(statusErr)
+		return 0, f.hintPublish(statusErr)
 	}
 
 	if resp.ContentLength < 0 {
@@ -333,7 +357,7 @@ func (f *Fetcher) RangeGet(ctx context.Context, blockURL string, start, end int6
 
 		_ = resp.Body.Close()
 
-		return nil, f.hintPublishUnauthorized(statusErr)
+		return nil, f.hintPublish(statusErr)
 	}
 
 	if err := validateContentRange(resp.Header.Get("Content-Range"), start, end); err != nil {
@@ -453,7 +477,7 @@ func (f *Fetcher) ListDir(ctx context.Context, filesURL string, yield func(Item)
 		statusErr := exportStatusError(resp.StatusCode,
 			fmt.Errorf("GET %s: unexpected status %s%s", filesURL, resp.Status, f.statusExplanation(ctx, resp)))
 
-		return f.hintPublishUnauthorized(statusErr)
+		return f.hintPublish(statusErr)
 	}
 
 	// Guard the bounded listing body too: a stalled listing must not hang the
@@ -512,7 +536,7 @@ func (f *Fetcher) SourceMD5(ctx context.Context, fileURL string, size int64) (st
 		statusErr := exportStatusError(resp.StatusCode,
 			fmt.Errorf("HEAD source hash for %s: unexpected status %s%s", fileURL, resp.Status, f.statusExplanation(reqCtx, resp)))
 
-		return "", f.hintPublishUnauthorized(statusErr)
+		return "", f.hintPublish(statusErr)
 	}
 
 	return resp.Header.Get(sourceHashHeader), nil
@@ -619,7 +643,7 @@ func (f *Fetcher) streamLength(ctx context.Context, resp *http.Response, rawURL 
 			statusErr := exportStatusError(resp.StatusCode,
 				fmt.Errorf("GET %s: unexpected status %s%s", rawURL, resp.Status, f.statusExplanation(ctx, resp)))
 
-			return 0, f.hintPublishUnauthorized(statusErr)
+			return 0, f.hintPublish(statusErr)
 		}
 
 		// ContentLength is already -1 when the producer declared none (a chunked
@@ -635,7 +659,7 @@ func (f *Fetcher) streamLength(ctx context.Context, resp *http.Response, rawURL 
 		statusErr := exportStatusError(resp.StatusCode,
 			fmt.Errorf("GET %s (resume at %d): expected 206, got %s%s", rawURL, from, resp.Status, f.statusExplanation(ctx, resp)))
 
-		return 0, f.hintPublishUnauthorized(statusErr)
+		return 0, f.hintPublish(statusErr)
 	}
 
 	header := resp.Header.Get("Content-Range")

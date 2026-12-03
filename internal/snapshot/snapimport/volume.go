@@ -37,6 +37,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/retry"
 
 	dataio "github.com/deckhouse/deckhouse-cli/internal/data"
@@ -672,14 +673,12 @@ func (c *clusterVolumeImporter) uploadEndpoint(di *unstructured.Unstructured) (s
 		return url, nil
 	}
 
-	endpoint := dataio.PublicEndpoint{Port: c.publishPort}
+	var config *rest.Config
 	if c.sc != nil {
-		if config := c.sc.RESTConfig(); config != nil {
-			endpoint.KubeServer = config.Host
-		}
+		config = c.sc.RESTConfig()
 	}
 
-	return endpoint.Resolve(url)
+	return dataio.ResolvePublicURL(c.log, config, c.publishPort, url)
 }
 
 func verifyLeafPayloadCurrent(ctx context.Context, leaf PlannedNode) error {

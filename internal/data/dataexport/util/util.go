@@ -394,7 +394,7 @@ func PrepareDownload(ctx context.Context, log *slog.Logger, backend dataapi.Back
 	}
 
 	if publish {
-		podURL, err = dataio.ResolveClientPublicURL(sClient, podURL)
+		podURL, err = dataio.ResolvePublicURL(log, sClient.RESTConfig(), sClient.PublishPort(), podURL)
 		if err != nil {
 			return "", "", nil, err
 		}

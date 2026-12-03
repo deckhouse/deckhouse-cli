@@ -154,9 +154,12 @@ func OpenExport(
 		return nil, fmt.Errorf("wait DataExport %q ready: %w", de.Name, err)
 	}
 
-	baseURL, err := resolveExportBaseURL(sc, ready, publicEndpoint, o.publishPort)
-	if err != nil {
-		return nil, fmt.Errorf("resolve DataExport %q endpoint: %w", de.Name, err)
+	baseURL := exportBaseURL(ready, publicEndpoint)
+	if publicEndpoint {
+		baseURL, err = dataio.ResolvePublicURL(log, sc.RESTConfig(), o.publishPort, ready.Status.PublicURL)
+		if err != nil {
+			return nil, fmt.Errorf("resolve DataExport %q endpoint: %w", de.Name, err)
+		}
 	}
 
 	dataHTTPClient, sourceHashHTTPClient, err := buildSubClients(sc, ready, baseURL, publicEndpoint)
@@ -169,6 +172,13 @@ func OpenExport(
 	fetcherOpts = append(fetcherOpts, dataplane.WithSourceHashDoer(sourceHashHTTPClient))
 	if publicEndpoint {
 		fetcherOpts = append(fetcherOpts, dataplane.WithPublishUnauthorizedHint())
+
+		if baseURL != ready.Status.PublicURL {
+			fetcherOpts = append(fetcherOpts, dataplane.WithPublishNotFoundHint(fmt.Sprintf(
+				"the request went to %s while status.publicURL is %s; pass --%s with the port the published "+
+					"endpoint listens on (443 for the default HTTPS port)",
+				baseURL, ready.Status.PublicURL, dataio.PublishPortFlag)))
+		}
 	}
 
 	return NewExport(
@@ -254,25 +264,4 @@ func buildSubClients(
 	}
 
 	return dataHTTPClient, sourceHashHTTPClient, nil
-}
-
-// resolveExportBaseURL returns exportBaseURL, with status.publicURL turned into the address
-// this client reaches it at (see dataio.PublicEndpoint).
-func resolveExportBaseURL(
-	sc *transport.Client,
-	de *deapi.DataExport,
-	publicEndpoint bool,
-	publishPort int,
-) (string, error) {
-	baseURL := exportBaseURL(de, publicEndpoint)
-	if !publicEndpoint {
-		return baseURL, nil
-	}
-
-	endpoint := dataio.PublicEndpoint{Port: publishPort}
-	if config := sc.RESTConfig(); config != nil {
-		endpoint.KubeServer = config.Host
-	}
-
-	return endpoint.Resolve(baseURL)
 }

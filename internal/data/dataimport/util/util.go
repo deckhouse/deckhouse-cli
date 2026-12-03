@@ -317,7 +317,7 @@ func PrepareUpload(
 			return "", "", "", nil, fmt.Errorf("empty PublicURL")
 		}
 
-		podURL, err = dataio.ResolveClientPublicURL(sClient, diObj.Status.PublicURL)
+		podURL, err = dataio.ResolvePublicURL(log, sClient.RESTConfig(), sClient.PublishPort(), diObj.Status.PublicURL)
 		if err != nil {
 			return "", "", "", nil, err
 		}

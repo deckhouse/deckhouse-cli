@@ -17,11 +17,14 @@ limitations under the License.
 package dataio
 
 import (
+	"bytes"
+	"log/slog"
 	"testing"
 
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/rest"
 )
 
 func TestPublicEndpointResolve(t *testing.T) {
@@ -100,6 +103,30 @@ func TestPublicEndpointResolve(t *testing.T) {
 			want:      "https://[fd00::1]:6443/ns/snap/vs-1/",
 		},
 		{
+			name:      "explicit default port keeps a URL without a port",
+			endpoint:  PublicEndpoint{KubeServer: "https://api.example.com:6443", Port: 443},
+			publicURL: publicURL,
+			want:      publicURL,
+		},
+		{
+			name:      "kubeconfig server with a path",
+			endpoint:  PublicEndpoint{KubeServer: "https://api.example.com:6443/k8s/clusters/c-1"},
+			publicURL: publicURL,
+			want:      "https://api.example.com:6443/ns/snap/vs-1/",
+		},
+		{
+			name:      "http URL takes the kubeconfig port",
+			endpoint:  PublicEndpoint{KubeServer: "https://api.example.com:6443"},
+			publicURL: "http://api.example.com/ns/snap/vs-1/",
+			want:      "http://api.example.com:6443/ns/snap/vs-1/",
+		},
+		{
+			name:      "http URL keeps its default port",
+			endpoint:  PublicEndpoint{KubeServer: "https://api.example.com:80"},
+			publicURL: "http://api.example.com/ns/snap/vs-1/",
+			want:      "http://api.example.com/ns/snap/vs-1/",
+		},
+		{
 			name:      "zero value keeps the URL",
 			publicURL: publicURL,
 			want:      publicURL,
@@ -167,4 +194,51 @@ func TestReadPublishPortUndefinedFlag(t *testing.T) {
 	got, err := ReadPublishPort(pflag.NewFlagSet("test", pflag.ContinueOnError))
 	require.NoError(t, err)
 	assert.Zero(t, got)
+}
+
+func TestResolvePublicURLLogsRewrite(t *testing.T) {
+	var out bytes.Buffer
+
+	log := slog.New(slog.NewTextHandler(&out, nil))
+	config := &rest.Config{Host: "https://api.example.com:6443"}
+
+	got, err := ResolvePublicURL(log, config, 0, "https://api.example.com/ns/snap/vs-1/")
+	require.NoError(t, err)
+	assert.Equal(t, "https://api.example.com:6443/ns/snap/vs-1/", got)
+	assert.Contains(t, out.String(), "url=https://api.example.com:6443/ns/snap/vs-1/")
+	assert.Contains(t, out.String(), "--publish-port 443")
+
+	out.Reset()
+
+	got, err = ResolvePublicURL(log, nil, 0, "https://api.example.com/ns/snap/vs-1/")
+	require.NoError(t, err)
+	assert.Equal(t, "https://api.example.com/ns/snap/vs-1/", got)
+	assert.Empty(t, out.String())
+}
+
+func TestWarnUnusedPublishPort(t *testing.T) {
+	tests := []struct {
+		name    string
+		port    int
+		publish bool
+		warn    bool
+	}{
+		{name: "port without publish", port: 6443, warn: true},
+		{name: "port with publish", port: 6443, publish: true},
+		{name: "no port", publish: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+
+			WarnUnusedPublishPort(slog.New(slog.NewTextHandler(&out, nil)), tt.port, tt.publish)
+
+			if tt.warn {
+				assert.Contains(t, out.String(), "--publish-port")
+			} else {
+				assert.Empty(t, out.String())
+			}
+		})
+	}
 }

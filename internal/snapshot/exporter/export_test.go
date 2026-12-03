@@ -1310,3 +1310,39 @@ func buildTestSubClients(
 ) (*transport.PersistentHTTPClient, *transport.PersistentHTTPClient, error) {
 	return buildSubClients(sc, de, exportBaseURL(de, publicEndpoint), publicEndpoint)
 }
+
+func TestOpenExport_PublishNotFoundHintsAtResolvedPort(t *testing.T) {
+	t.Parallel()
+
+	const (
+		namespace = "ns-port-404"
+		leafName  = "leaf-port-404"
+		group     = aggapi.VolumeSnapshotGroup
+		resource  = aggapi.VolumeSnapshotResource
+		kind      = aggapi.VolumeSnapshotKind
+	)
+
+	server := newTLSServerWithIdentity(t, http.NotFound, []net.IP{net.ParseIP("127.0.0.1")}, nil)
+
+	targetUID := types.UID("uid-port-404")
+	deName := DataExportName(namespace, group, resource, kind, leafName, targetUID)
+	de := publishOpenExportDE(namespace, deName, "https://127.0.0.1/"+namespace+"/volumesnapshot/"+leafName+"/",
+		encodedServerCA(t, server), targetUID, group, resource, kind, leafName)
+
+	c := fake.NewClientBuilder().WithScheme(newExportTestScheme(t)).WithObjects(de).WithStatusSubresource(de).Build()
+
+	sc, err := transport.NewClient(newKubeconfigFlagsForServer(t, server.URL))
+	require.NoError(t, err)
+
+	export, err := OpenExport(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil)),
+		c, namespace, group, resource, kind, leafName, "1h", sc, WithTargetUID(targetUID), WithPublish(true))
+	require.NoError(t, err)
+	defer export.CloseIdleConnections()
+
+	blockURL, err := dataplane.BlockURL(export.BaseURL())
+	require.NoError(t, err)
+
+	_, err = export.Fetcher().HeadVolume(context.Background(), blockURL)
+	require.ErrorIs(t, err, dataplane.ErrExportNotFound)
+	assert.Contains(t, err.Error(), "--publish-port")
+}

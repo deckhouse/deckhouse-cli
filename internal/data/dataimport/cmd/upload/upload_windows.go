@@ -117,6 +117,8 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 		return err
 	}
 
+	dataio.WarnUnusedPublishPort(log, httpClient.PublishPort(), publish)
+
 	podUrl, baseUrl, _, subClient, err := util.PrepareUploadFunc(ctx, backend, diName, namespace, publish, httpClient, log)
 	if err != nil {
 		return err
