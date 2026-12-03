@@ -33,6 +33,9 @@ const (
 	archiveLockDomainMaxRecord = 64 * 1024
 )
 
+// LockFileName is the archive lock file kept in the archive root.
+const LockFileName = archiveLockFileName
+
 var archiveLockDomainMagic = [8]byte{'D', '8', 'A', 'L', 'K', '0', '0', '1'}
 
 // ErrArchiveLocked is returned when an incompatible archive reader or writer owns the lock.
