@@ -393,6 +393,13 @@ func PrepareDownload(ctx context.Context, log *slog.Logger, backend dataapi.Back
 		return "", "", nil, err
 	}
 
+	if publish {
+		podURL, err = dataio.ResolveClientPublicURL(sClient, podURL)
+		if err != nil {
+			return "", "", nil, err
+		}
+	}
+
 	// Validate srcPath, dstPath params
 	switch volumeMode {
 	case "Filesystem":

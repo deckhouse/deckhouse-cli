@@ -7987,3 +7987,65 @@ func TestDataImportGVR_MatchesDataImportAPIGroup(t *testing.T) {
 		t.Fatalf("dataImportGVR group/version %q does not match internal/data/dataimport/api/v1alpha1.SchemeGroupVersion %q", got, want)
 	}
 }
+
+func TestUploadEndpoint_ResolvesPublishedPort(t *testing.T) {
+	t.Parallel()
+
+	leaf := volumeSnapshotLeaf("pvc-1")
+	di := readyDataImportObjWithPublicURL(leaf, "https://in-cluster.test", "https://api.example.com/ns/vs/pvc-1/",
+		volumeModeBlock, "")
+
+	tests := []struct {
+		name        string
+		publish     bool
+		publishPort int
+		kubeServer  string
+		want        string
+	}{
+		{
+			name:       "kubeconfig server port on the same host",
+			publish:    true,
+			kubeServer: "https://api.example.com:6443",
+			want:       "https://api.example.com:6443/ns/vs/pvc-1/",
+		},
+		{
+			name:        "explicit publish port",
+			publish:     true,
+			publishPort: 7443,
+			kubeServer:  "https://10.0.0.1:6443",
+			want:        "https://api.example.com:7443/ns/vs/pvc-1/",
+		},
+		{
+			name:       "kubeconfig on another host",
+			publish:    true,
+			kubeServer: "https://10.0.0.1:6443",
+			want:       "https://api.example.com/ns/vs/pvc-1/",
+		},
+		{
+			name:        "in-cluster URL is never rewritten",
+			publishPort: 7443,
+			kubeServer:  "https://in-cluster.test:6443",
+			want:        "https://in-cluster.test",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			imp := newTestVolumeImporter(newFakeDataImportDyn(di))
+			imp.publish = tt.publish
+			imp.publishPort = tt.publishPort
+			imp.sc = transport.NewClientForConfig(&restclient.Config{Host: tt.kubeServer})
+
+			got, err := imp.uploadEndpoint(di)
+			if err != nil {
+				t.Fatalf("uploadEndpoint: %v", err)
+			}
+
+			if got != tt.want {
+				t.Errorf("uploadEndpoint = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

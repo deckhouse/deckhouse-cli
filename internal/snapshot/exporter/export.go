@@ -25,6 +25,7 @@ import (
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	dataio "github.com/deckhouse/deckhouse-cli/internal/data"
 	deapi "github.com/deckhouse/deckhouse-cli/internal/data/dataexport/api/v1alpha1"
 	"github.com/deckhouse/deckhouse-cli/internal/dataplane"
 	"github.com/deckhouse/deckhouse-cli/internal/snapshot/transport"
@@ -153,7 +154,12 @@ func OpenExport(
 		return nil, fmt.Errorf("wait DataExport %q ready: %w", de.Name, err)
 	}
 
-	dataHTTPClient, sourceHashHTTPClient, err := buildSubClients(sc, ready, publicEndpoint)
+	baseURL, err := resolveExportBaseURL(sc, ready, publicEndpoint, o.publishPort)
+	if err != nil {
+		return nil, fmt.Errorf("resolve DataExport %q endpoint: %w", de.Name, err)
+	}
+
+	dataHTTPClient, sourceHashHTTPClient, err := buildSubClients(sc, ready, baseURL, publicEndpoint)
 	if err != nil {
 		return nil, fmt.Errorf("build sub-clients for DataExport %q: %w", de.Name, err)
 	}
@@ -169,7 +175,7 @@ func OpenExport(
 		namespace,
 		de.Name,
 		ready.Status.VolumeMode,
-		exportBaseURL(ready, publicEndpoint),
+		baseURL,
 		dataplane.NewFetcher(dataHTTPClient, fetcherOpts...),
 		dataHTTPClient,
 		sourceHashHTTPClient,
@@ -186,10 +192,9 @@ func OpenExport(
 func buildSubClients(
 	sc *transport.Client,
 	de *deapi.DataExport,
+	baseURL string,
 	publicEndpoint bool,
 ) (*transport.PersistentHTTPClient, *transport.PersistentHTTPClient, error) {
-	baseURL := exportBaseURL(de, publicEndpoint)
-
 	caBytes, err := base64.StdEncoding.DecodeString(de.Status.CA)
 	if err != nil {
 		return nil, nil, fmt.Errorf("decode DataExport status.ca: %w", err)
@@ -249,4 +254,25 @@ func buildSubClients(
 	}
 
 	return dataHTTPClient, sourceHashHTTPClient, nil
+}
+
+// resolveExportBaseURL returns exportBaseURL, with status.publicURL turned into the address
+// this client reaches it at (see dataio.PublicEndpoint).
+func resolveExportBaseURL(
+	sc *transport.Client,
+	de *deapi.DataExport,
+	publicEndpoint bool,
+	publishPort int,
+) (string, error) {
+	baseURL := exportBaseURL(de, publicEndpoint)
+	if !publicEndpoint {
+		return baseURL, nil
+	}
+
+	endpoint := dataio.PublicEndpoint{Port: publishPort}
+	if config := sc.RESTConfig(); config != nil {
+		endpoint.KubeServer = config.Host
+	}
+
+	return endpoint.Resolve(baseURL)
 }

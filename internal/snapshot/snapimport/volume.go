@@ -39,6 +39,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/util/retry"
 
+	dataio "github.com/deckhouse/deckhouse-cli/internal/data"
 	"github.com/deckhouse/deckhouse-cli/internal/snapshot/archive"
 	"github.com/deckhouse/deckhouse-cli/internal/snapshot/compress"
 	"github.com/deckhouse/deckhouse-cli/internal/snapshot/transport"
@@ -165,6 +166,7 @@ type clusterVolumeImporter struct {
 	newUploadClient   func([]byte, string) (uploadHTTPClient, error)
 	ttl               string
 	publish           bool
+	publishPort       int
 	poll              time.Duration
 	wait              time.Duration
 	requestTimeout    time.Duration
@@ -185,6 +187,9 @@ type ClusterVolumeImporterOptions struct {
 	// Publish selects the published (ingress) upload endpoint instead of the in-cluster
 	// importer service.
 	Publish bool
+	// PublishPort is the port status.publicURL is reached at; zero takes the kubeconfig
+	// server port as dataio.PublicEndpoint.Resolve does.
+	PublishPort int
 	// Wait bounds the per-DataImport readiness/completion waits.
 	Wait time.Duration
 	// Poll is the polling cadence used while waiting on DataImport status.
@@ -207,6 +212,7 @@ func NewClusterVolumeImporter(opts ClusterVolumeImporterOptions) VolumeImporter 
 		sc:                opts.Transport,
 		ttl:               opts.TTL,
 		publish:           opts.Publish,
+		publishPort:       opts.PublishPort,
 		poll:              opts.Poll,
 		wait:              opts.Wait,
 		requestTimeout:    DefaultControlRequestTimeout,
@@ -619,7 +625,11 @@ func (c *clusterVolumeImporter) UploadVolumeData(ctx context.Context, leaf Plann
 		return err
 	}
 
-	url := c.uploadBaseURL(di)
+	url, err := c.uploadEndpoint(di)
+	if err != nil {
+		return fmt.Errorf("resolve DataImport %s/%s endpoint: %w", namespace, diName, err)
+	}
+
 	volumeMode, _, _ := unstructured.NestedString(di.Object, "status", "volumeMode")
 	caB64, _, _ := unstructured.NestedString(di.Object, "status", "ca")
 
@@ -652,6 +662,24 @@ func (c *clusterVolumeImporter) uploadBaseURL(di *unstructured.Unstructured) str
 	url, _, _ := unstructured.NestedString(di.Object, "status", field)
 
 	return url
+}
+
+// uploadEndpoint returns uploadBaseURL, with status.publicURL turned into the address this
+// client reaches it at (see dataio.PublicEndpoint).
+func (c *clusterVolumeImporter) uploadEndpoint(di *unstructured.Unstructured) (string, error) {
+	url := c.uploadBaseURL(di)
+	if !c.publish {
+		return url, nil
+	}
+
+	endpoint := dataio.PublicEndpoint{Port: c.publishPort}
+	if c.sc != nil {
+		if config := c.sc.RESTConfig(); config != nil {
+			endpoint.KubeServer = config.Host
+		}
+	}
+
+	return endpoint.Resolve(url)
 }
 
 func verifyLeafPayloadCurrent(ctx context.Context, leaf PlannedNode) error {

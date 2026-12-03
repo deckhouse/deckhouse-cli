@@ -70,6 +70,7 @@ func NewCommand(ctx context.Context, log *slog.Logger) *cobra.Command {
 	cmd.Flags().String("ttl", "2m", "Time to live for auto-created DataExport")
 	cmd.Flags().Bool("cleanup", false, "Delete auto-created DataExport without prompting (--cleanup=true to delete, --cleanup=false to keep)")
 	dataio.AddSkipTLSVerifyFlag(cmd)
+	dataio.AddPublishPortFlag(cmd.Flags())
 
 	return cmd
 }
@@ -189,6 +190,10 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 	}
 
 	dataio.ApplySkipTLSVerify(cmd, sClient)
+
+	if err := dataio.ApplyPublishPort(flags, sClient); err != nil {
+		return err
+	}
 
 	namespace, err := dataio.ResolveNamespace(cmd, sClient)
 	if err != nil {

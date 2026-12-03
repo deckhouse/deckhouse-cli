@@ -259,6 +259,7 @@ type ensureOptions struct {
 	terminatingTimeout time.Duration
 	acquisition        **DataExportAcquisition
 	publish            bool
+	publishPort        int
 }
 
 // EnsureOption configures optional behavior of EnsureDataExport.
@@ -369,6 +370,14 @@ func WithRunOwner(runID string, log *slog.Logger) EnsureOption {
 func WithPublish(publish bool) EnsureOption {
 	return func(o *ensureOptions) {
 		o.publish = publish
+	}
+}
+
+// WithPublishPort sets the port OpenExport reaches status.publicURL at; zero takes the
+// kubeconfig server port as dataio.PublicEndpoint.Resolve does.
+func WithPublishPort(port int) EnsureOption {
+	return func(o *ensureOptions) {
+		o.publishPort = port
 	}
 }
 

@@ -104,7 +104,12 @@ requested, but never downgrades it back to false, so a concurrent run streaming 
 public endpoint is never torn down. IMPORTANT: the publish path works only with a kubeconfig
 authenticated by a bearer token. Ingress terminates TLS with its own certificate and does not
 forward the client's TLS certificate to the exporter pod, so a certificate-based kubeconfig
-receives a 401 when --publish=true.`,
+receives a 401 when --publish=true.
+
+status.publicURL carries no port. When the kubeconfig server names the same host on a
+non-default port (an external balancer in front of the cluster ingress, for example
+api.example.com:6443), the published endpoint is reached on that port as well;
+--publish-port sets the port explicitly.`,
 		Example: `  # Download snapshot "my-snap" from namespace "default" into directory ./out
   d8 snapshot download my-snap -n default -o out
 
@@ -120,7 +125,10 @@ receives a 401 when --publish=true.`,
   d8 snapshot download my-snap -n default -o out --node Snapshot/my-snap
 
   # Download through the published Ingress endpoint (requires a bearer-token kubeconfig)
-  d8 snapshot download my-snap -n default -o out --publish=true`,
+  d8 snapshot download my-snap -n default -o out --publish=true
+
+  # Same, when the ingress is published on port 6443
+  d8 snapshot download my-snap -n default -o out --publish=true --publish-port 6443`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return Run(cmd.Context(), log, cmd, args)
@@ -148,6 +156,7 @@ receives a 401 when --publish=true.`,
 
 	cmd.Flags().Bool(flagPublish, false, "download volume data through the published (ingress) exporter endpoint instead of the in-cluster service; "+
 		"if unset, the in-cluster endpoint's reachability is auto-detected")
+	dataio.AddPublishPortFlag(cmd.Flags())
 
 	return cmd
 }
@@ -305,6 +314,11 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 		return fmt.Errorf("resolving --%s: %w", flagPublish, err)
 	}
 
+	publishPort, err := dataio.ReadPublishPort(cmd.Flags())
+	if err != nil {
+		return err
+	}
+
 	// Probe from the command's already-resolved restConfig, not a fresh parse of
 	// --kubeconfig/--context: reparsing could target a different cluster than the one this
 	// command is actually downloading from.
@@ -344,6 +358,7 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 		MaxParallelDownloads: maxParallel,
 		TTL:                  ttl,
 		Publish:              publish,
+		PublishPort:          publishPort,
 		KeepExports:          !cleanup,
 		Compression:          codec,
 		KubeClient:           kubeClient,
