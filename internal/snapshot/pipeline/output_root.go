@@ -29,10 +29,10 @@ import (
 var ErrForeignOutputDir = errors.New("output directory holds an entry a snapshot download did not write")
 
 // CheckOutputRoot rejects the entries of an output root unless every one of them is a name a
-// snapshot download writes into its root.
+// snapshot download writes into its root, or file system and desktop metadata.
 func CheckOutputRoot(dir string, entries []os.DirEntry) error {
 	for _, entry := range entries {
-		if !isOutputRootEntry(entry.Name()) {
+		if !isOutputRootEntry(entry) {
 			return fmt.Errorf("%w: %s contains %q", ErrForeignOutputDir, dir, entry.Name())
 		}
 	}
@@ -40,23 +40,44 @@ func CheckOutputRoot(dir string, entries []os.DirEntry) error {
 	return nil
 }
 
-func isOutputRootEntry(name string) bool {
-	name = strings.TrimSuffix(name, ".tmp")
+var (
+	outputRootDirs = map[string]bool{
+		archive.ManifestsDirName:    true,
+		archive.SnapshotsDirName:    true,
+		archive.FsTarStagingDirName: true,
+		archive.BlockChunksDirName:  true,
+		archive.DataDirName:         true,
+		archive.LostAndFoundDirName: true,
+	}
 
-	switch name {
-	case archive.LockFileName,
-		archive.SnapshotYAMLName,
-		archive.NodeIdentityMarkerName,
-		archive.ManifestsDirName,
-		archive.SnapshotsDirName,
-		archive.FsTarName,
-		archive.FsTarStagingDirName,
-		archive.DataDirName,
-		archive.DataBlockBase,
-		publicationTransactionName,
-		publicationReceiptName:
+	outputRootFiles = map[string]bool{
+		archive.LockFileName: true,
+		".DS_Store":          true,
+		"Thumbs.db":          true,
+		"desktop.ini":        true,
+	}
+
+	outputRootAtomicFiles = map[string]bool{
+		archive.SnapshotYAMLName:       true,
+		archive.NodeIdentityMarkerName: true,
+		archive.FsTarName:              true,
+		publicationTransactionName:     true,
+		publicationReceiptName:         true,
+	}
+)
+
+func isOutputRootEntry(entry os.DirEntry) bool {
+	name := entry.Name()
+	if entry.IsDir() {
+		return outputRootDirs[name]
+	}
+
+	if outputRootFiles[name] {
 		return true
 	}
 
-	return strings.HasPrefix(name, archive.DataBlockBase+".")
+	name = strings.TrimSuffix(name, ".tmp")
+
+	return outputRootAtomicFiles[name] || name == archive.DataBlockBase ||
+		strings.HasPrefix(name, archive.DataBlockBase+".")
 }

@@ -1145,3 +1145,19 @@ func TestCheckOutputDir(t *testing.T) {
 		require.ErrorIs(t, err, readErr)
 	})
 }
+
+func TestRun_RefusesForeignOutputDirWithoutLockFile(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "logs"), 0o700))
+
+	cmd := NewCommand(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	cmd.SetArgs([]string{"my-snap", "-n", "default", "-o", dir})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+
+	err := cmd.ExecuteContext(context.Background())
+	require.ErrorIs(t, err, pipeline.ErrForeignOutputDir)
+
+	_, statErr := os.Stat(filepath.Join(dir, downloadLockFileName))
+	require.True(t, os.IsNotExist(statErr), "a refused output directory must not get a lock file")
+}

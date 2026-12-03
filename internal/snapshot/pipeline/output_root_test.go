@@ -62,6 +62,16 @@ func TestCheckOutputRoot(t *testing.T) {
 		{name: "foreign directory", dirs: append([]string{"logs"}, archiveDirs...), wantErr: true},
 		{name: "foreign tmp file", files: []string{"notes.tmp"}, wantErr: true},
 		{name: "systemd private directory", dirs: []string{"systemd-private-1234-systemd-logind.service-abc"}, wantErr: true},
+		{
+			name:  "file system and desktop metadata",
+			files: []string{".DS_Store", "Thumbs.db", "desktop.ini"},
+			dirs:  []string{archive.LostAndFoundDirName},
+		},
+		{name: "tmp form of a directory name", files: []string{archive.ManifestsDirName + ".tmp"}, wantErr: true},
+		{name: "tmp form of the data directory", files: []string{archive.DataDirName + ".tmp"}, wantErr: true},
+		{name: "tmp form of the lock file", files: []string{archive.LockFileName + ".tmp"}, wantErr: true},
+		{name: "file named like a directory", files: []string{archive.ManifestsDirName}, wantErr: true},
+		{name: "directory named like a file", dirs: []string{archive.SnapshotYAMLName}, wantErr: true},
 	}
 
 	for _, tt := range tests {

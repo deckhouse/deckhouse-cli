@@ -755,7 +755,7 @@ func removeTmpFilesAt(destination *RootedDestination, dir string) error {
 		}
 
 		if d.IsDir() {
-			if strings.HasSuffix(d.Name(), fsStagingDirSuffix) {
+			if strings.HasSuffix(d.Name(), fsStagingDirSuffix) || d.Name() == LostAndFoundDirName {
 				return filepath.SkipDir
 			}
 
@@ -783,7 +783,7 @@ func removeRootedTmpFiles(destination *RootedDestination, dir string) error {
 	for _, entry := range entries {
 		path := filepath.Join(dir, entry.Name())
 		if entry.IsDir() {
-			if strings.HasSuffix(entry.Name(), fsStagingDirSuffix) {
+			if strings.HasSuffix(entry.Name(), fsStagingDirSuffix) || entry.Name() == LostAndFoundDirName {
 				continue
 			}
 
