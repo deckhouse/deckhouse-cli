@@ -197,6 +197,12 @@ func TestPipeline_E2E_FullTree(t *testing.T) {
 		after := statMtime(t, path)
 		require.Equal(t, before, after, "snapshot.yaml mtime changed on resume: %s", path)
 	}
+
+	for _, dir := range []string{outputDir, vmDir, blockDir, fsDir} {
+		entries, err := os.ReadDir(dir)
+		require.NoError(t, err)
+		require.NoError(t, pipeline.CheckOutputRoot(dir, entries), "a downloaded node directory must pass the output root check")
+	}
 }
 
 // ─── helpers ──────────────────────────────────────────────────────────────────

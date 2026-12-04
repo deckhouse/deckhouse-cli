@@ -25,6 +25,7 @@ import (
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	dataio "github.com/deckhouse/deckhouse-cli/internal/data"
 	deapi "github.com/deckhouse/deckhouse-cli/internal/data/dataexport/api/v1alpha1"
 	"github.com/deckhouse/deckhouse-cli/internal/dataplane"
 	"github.com/deckhouse/deckhouse-cli/internal/snapshot/transport"
@@ -153,7 +154,15 @@ func OpenExport(
 		return nil, fmt.Errorf("wait DataExport %q ready: %w", de.Name, err)
 	}
 
-	dataHTTPClient, sourceHashHTTPClient, err := buildSubClients(sc, ready, publicEndpoint)
+	baseURL := exportBaseURL(ready, publicEndpoint)
+	if publicEndpoint {
+		baseURL, err = dataio.ResolvePublicURL(log, sc.RESTConfig(), o.publishPort, ready.Status.PublicURL)
+		if err != nil {
+			return nil, fmt.Errorf("resolve DataExport %q endpoint: %w", de.Name, err)
+		}
+	}
+
+	dataHTTPClient, sourceHashHTTPClient, err := buildSubClients(sc, ready, baseURL, publicEndpoint)
 	if err != nil {
 		return nil, fmt.Errorf("build sub-clients for DataExport %q: %w", de.Name, err)
 	}
@@ -163,13 +172,20 @@ func OpenExport(
 	fetcherOpts = append(fetcherOpts, dataplane.WithSourceHashDoer(sourceHashHTTPClient))
 	if publicEndpoint {
 		fetcherOpts = append(fetcherOpts, dataplane.WithPublishUnauthorizedHint())
+
+		if baseURL != ready.Status.PublicURL {
+			fetcherOpts = append(fetcherOpts, dataplane.WithPublishNotFoundHint(fmt.Sprintf(
+				"the request went to %s while status.publicURL is %s; pass --%s with the port the published "+
+					"endpoint listens on (443 for the default HTTPS port)",
+				baseURL, ready.Status.PublicURL, dataio.PublishPortFlag)))
+		}
 	}
 
 	return NewExport(
 		namespace,
 		de.Name,
 		ready.Status.VolumeMode,
-		exportBaseURL(ready, publicEndpoint),
+		baseURL,
 		dataplane.NewFetcher(dataHTTPClient, fetcherOpts...),
 		dataHTTPClient,
 		sourceHashHTTPClient,
@@ -186,10 +202,9 @@ func OpenExport(
 func buildSubClients(
 	sc *transport.Client,
 	de *deapi.DataExport,
+	baseURL string,
 	publicEndpoint bool,
 ) (*transport.PersistentHTTPClient, *transport.PersistentHTTPClient, error) {
-	baseURL := exportBaseURL(de, publicEndpoint)
-
 	caBytes, err := base64.StdEncoding.DecodeString(de.Status.CA)
 	if err != nil {
 		return nil, nil, fmt.Errorf("decode DataExport status.ca: %w", err)

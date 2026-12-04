@@ -37,6 +37,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -64,13 +65,19 @@ import (
 func newTestKubeconfigFlags(t *testing.T) *pflag.FlagSet {
 	t.Helper()
 
+	return newKubeconfigFlagsForServer(t, "https://test.invalid")
+}
+
+func newKubeconfigFlagsForServer(t *testing.T, server string) *pflag.FlagSet {
+	t.Helper()
+
 	kubeconfigPath := filepath.Join(t.TempDir(), "config")
 	kubeconfig := []byte(`apiVersion: v1
 kind: Config
 clusters:
 - name: default
   cluster:
-    server: https://test.invalid
+    server: ` + server + `
 contexts:
 - name: default
   context:
@@ -132,7 +139,7 @@ func TestBuildSubClients_IsolatesConcurrentExportCAs(t *testing.T) {
 		go func() {
 			defer wg.Done()
 
-			dataHTTPClient, sourceHashHTTPClient, err := buildSubClients(sc, exports[index], false)
+			dataHTTPClient, sourceHashHTTPClient, err := buildTestSubClients(sc, exports[index], false)
 			if err != nil {
 				errs <- fmt.Errorf("build client pair %d: %w", index, err)
 
@@ -211,7 +218,7 @@ func TestBuildSubClients_RejectsInvalidPublishedIdentity(t *testing.T) {
 				t.Fatalf("NewClient: %v", err)
 			}
 
-			dataHTTPClient, sourceHashHTTPClient, err := buildSubClients(sc, &deapi.DataExport{
+			dataHTTPClient, sourceHashHTTPClient, err := buildTestSubClients(sc, &deapi.DataExport{
 				Status: deapi.DataExportStatus{
 					URL: tc.rawURL,
 					CA:  tc.ca,
@@ -292,7 +299,7 @@ func TestBuildSubClients_RejectsWrongCAAndSANBeforeHTTPAuth(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			dataHTTPClient, sourceHashHTTPClient, err := buildSubClients(sc, &deapi.DataExport{
+			dataHTTPClient, sourceHashHTTPClient, err := buildTestSubClients(sc, &deapi.DataExport{
 				Status: deapi.DataExportStatus{
 					URL: tc.rawURL,
 					CA:  tc.ca,
@@ -360,7 +367,7 @@ func TestBuildSubClients_BindsBothClientsToPublishedOrigin(t *testing.T) {
 		t.Fatalf("NewClient: %v", err)
 	}
 
-	dataHTTPClient, sourceHashHTTPClient, err := buildSubClients(sc, &deapi.DataExport{
+	dataHTTPClient, sourceHashHTTPClient, err := buildTestSubClients(sc, &deapi.DataExport{
 		Status: deapi.DataExportStatus{
 			URL: source.URL,
 			CA:  encodedServerCA(t, source),
@@ -450,7 +457,7 @@ func TestBuildSubClients_PublishUsesPublicURLAndMergedTrust(t *testing.T) {
 	sc, err := transport.NewClient(newTestKubeconfigFlags(t))
 	require.NoError(t, err)
 
-	dataHTTPClient, sourceHashHTTPClient, err := buildSubClients(sc, &deapi.DataExport{
+	dataHTTPClient, sourceHashHTTPClient, err := buildTestSubClients(sc, &deapi.DataExport{
 		Status: deapi.DataExportStatus{
 			PublicURL: server.URL,
 			CA:        encodedServerCA(t, server),
@@ -473,7 +480,7 @@ func TestBuildSubClients_PublishStillVerifiesCertificate(t *testing.T) {
 	sc, err := transport.NewClient(newTestKubeconfigFlags(t))
 	require.NoError(t, err)
 
-	dataHTTPClient, sourceHashHTTPClient, err := buildSubClients(sc, &deapi.DataExport{
+	dataHTTPClient, sourceHashHTTPClient, err := buildTestSubClients(sc, &deapi.DataExport{
 		Status: deapi.DataExportStatus{
 			PublicURL: server.URL,
 			// CA belongs to an unrelated server: the real server's certificate must
@@ -506,7 +513,7 @@ func TestBuildSubClients_PublishIgnoresInsecureSkipTLSVerifyFromKubeconfig(t *te
 	sc, err := transport.NewClient(flags)
 	require.NoError(t, err)
 
-	dataHTTPClient, sourceHashHTTPClient, err := buildSubClients(sc, &deapi.DataExport{
+	dataHTTPClient, sourceHashHTTPClient, err := buildTestSubClients(sc, &deapi.DataExport{
 		Status: deapi.DataExportStatus{
 			PublicURL: server.URL,
 			CA:        encodedServerCA(t, unrelated),
@@ -569,7 +576,7 @@ func TestBuildSubClients_PublishRejectsNonHTTPSPublicURL(t *testing.T) {
 			sc, err := transport.NewClient(newTestKubeconfigFlags(t))
 			require.NoError(t, err)
 
-			dataHTTPClient, sourceHashHTTPClient, err := buildSubClients(sc, &deapi.DataExport{
+			dataHTTPClient, sourceHashHTTPClient, err := buildTestSubClients(sc, &deapi.DataExport{
 				Status: deapi.DataExportStatus{
 					PublicURL: tt.publicURL,
 					CA:        encodedServerCA(t, server),
@@ -606,7 +613,7 @@ func TestBuildSubClients_PublishRejectsUnparseableCA(t *testing.T) {
 			sc, err := transport.NewClient(newTestKubeconfigFlags(t))
 			require.NoError(t, err)
 
-			dataHTTPClient, sourceHashHTTPClient, err := buildSubClients(sc, &deapi.DataExport{
+			dataHTTPClient, sourceHashHTTPClient, err := buildTestSubClients(sc, &deapi.DataExport{
 				Status: deapi.DataExportStatus{
 					PublicURL: server.URL,
 					CA:        tt.ca,
@@ -658,7 +665,7 @@ func TestBuildSubClients_PublishBindsBothClientsToPublicOrigin(t *testing.T) {
 	sc, err := transport.NewClient(newTestKubeconfigFlags(t))
 	require.NoError(t, err)
 
-	dataHTTPClient, sourceHashHTTPClient, err := buildSubClients(sc, &deapi.DataExport{
+	dataHTTPClient, sourceHashHTTPClient, err := buildTestSubClients(sc, &deapi.DataExport{
 		Status: deapi.DataExportStatus{
 			PublicURL: source.URL,
 			CA:        encodedServerCA(t, source),
@@ -702,7 +709,7 @@ func TestBuildSubClients_PublishPreservesResponseHeaderTimeouts(t *testing.T) {
 	sc, err := transport.NewClient(newTestKubeconfigFlags(t))
 	require.NoError(t, err)
 
-	dataHTTPClient, sourceHashHTTPClient, err := buildSubClients(sc, &deapi.DataExport{
+	dataHTTPClient, sourceHashHTTPClient, err := buildTestSubClients(sc, &deapi.DataExport{
 		Status: deapi.DataExportStatus{
 			PublicURL: server.URL,
 			CA:        encodedServerCA(t, server),
@@ -734,7 +741,7 @@ func TestBuildSubClients_NonPublishUnchanged(t *testing.T) {
 
 	// PublicURL deliberately left empty and pointed nowhere reachable: the
 	// non-publish path must never consult it.
-	dataHTTPClient, sourceHashHTTPClient, err := buildSubClients(sc, &deapi.DataExport{
+	dataHTTPClient, sourceHashHTTPClient, err := buildTestSubClients(sc, &deapi.DataExport{
 		Status: deapi.DataExportStatus{
 			URL:       server.URL,
 			PublicURL: "http://unreachable.invalid",
@@ -748,7 +755,7 @@ func TestBuildSubClients_NonPublishUnchanged(t *testing.T) {
 	requestAndClose(t, dataHTTPClient, http.MethodGet, server.URL)
 
 	// Wrong CA under pinned identity must still fail closed, exactly as before.
-	dataHTTPClient2, sourceHashHTTPClient2, err := buildSubClients(sc, &deapi.DataExport{
+	dataHTTPClient2, sourceHashHTTPClient2, err := buildTestSubClients(sc, &deapi.DataExport{
 		Status: deapi.DataExportStatus{
 			URL: server.URL,
 			CA:  encodedServerCA(t, unrelated),
@@ -872,6 +879,85 @@ func TestOpenExport_PublishBaseURLKeepsIngressPathPrefix(t *testing.T) {
 	size, err := export.Fetcher().HeadVolume(context.Background(), blockURL)
 	require.NoError(t, err, "the prefixed URL must actually reach the server on the wire")
 	assert.Equal(t, int64(blockSize), size)
+}
+
+func TestOpenExport_PublishReachesPublicURLAtResolvedPort(t *testing.T) {
+	t.Parallel()
+
+	const (
+		namespace = "ns-port"
+		leafName  = "leaf-port"
+		group     = aggapi.VolumeSnapshotGroup
+		resource  = aggapi.VolumeSnapshotResource
+		kind      = aggapi.VolumeSnapshotKind
+		blockSize = 7
+	)
+
+	const prefixPath = "/" + namespace + "/volumesnapshot/" + leafName + "/"
+
+	server := newTLSServerWithIdentity(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != prefixPath+"api/v1/block" {
+			http.NotFound(w, r)
+
+			return
+		}
+
+		w.Header().Set("Content-Length", fmt.Sprint(blockSize))
+		w.WriteHeader(http.StatusOK)
+	}, []net.IP{net.ParseIP("127.0.0.1")}, nil)
+
+	serverURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+
+	port, err := strconv.Atoi(serverURL.Port())
+	require.NoError(t, err)
+
+	tests := []struct {
+		name       string
+		kubeServer string
+		opts       []EnsureOption
+	}{
+		{
+			name:       "kubeconfig server port",
+			kubeServer: server.URL,
+		},
+		{
+			name:       "explicit publish port",
+			kubeServer: "https://test.invalid",
+			opts:       []EnsureOption{WithPublishPort(port)},
+		},
+	}
+
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			targetUID := types.UID(fmt.Sprintf("uid-port-%d", i))
+			deName := DataExportName(namespace, group, resource, kind, leafName, targetUID)
+			de := publishOpenExportDE(namespace, deName, "https://127.0.0.1"+prefixPath,
+				encodedServerCA(t, server), targetUID, group, resource, kind, leafName)
+
+			c := fake.NewClientBuilder().WithScheme(newExportTestScheme(t)).
+				WithObjects(de).WithStatusSubresource(de).Build()
+
+			sc, err := transport.NewClient(newKubeconfigFlagsForServer(t, tt.kubeServer))
+			require.NoError(t, err)
+
+			opts := append([]EnsureOption{WithTargetUID(targetUID), WithPublish(true)}, tt.opts...)
+
+			export, err := OpenExport(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil)),
+				c, namespace, group, resource, kind, leafName, "1h", sc, opts...)
+			require.NoError(t, err)
+			defer export.CloseIdleConnections()
+
+			assert.Equal(t, server.URL+prefixPath, export.BaseURL())
+
+			blockURL, err := dataplane.BlockURL(export.BaseURL())
+			require.NoError(t, err)
+
+			size, err := export.Fetcher().HeadVolume(context.Background(), blockURL)
+			require.NoError(t, err)
+			assert.Equal(t, int64(blockSize), size)
+		})
+	}
 }
 
 // TestOpenExport_PublishDerivedFromEnsureOptions verifies OpenExport derives its
@@ -1215,4 +1301,48 @@ func assertAuthenticatedRequestFailure(
 	if err == nil {
 		t.Fatalf("%s %s unexpectedly succeeded", method, rawURL)
 	}
+}
+
+func buildTestSubClients(
+	sc *transport.Client,
+	de *deapi.DataExport,
+	publicEndpoint bool,
+) (*transport.PersistentHTTPClient, *transport.PersistentHTTPClient, error) {
+	return buildSubClients(sc, de, exportBaseURL(de, publicEndpoint), publicEndpoint)
+}
+
+func TestOpenExport_PublishNotFoundHintsAtResolvedPort(t *testing.T) {
+	t.Parallel()
+
+	const (
+		namespace = "ns-port-404"
+		leafName  = "leaf-port-404"
+		group     = aggapi.VolumeSnapshotGroup
+		resource  = aggapi.VolumeSnapshotResource
+		kind      = aggapi.VolumeSnapshotKind
+	)
+
+	server := newTLSServerWithIdentity(t, http.NotFound, []net.IP{net.ParseIP("127.0.0.1")}, nil)
+
+	targetUID := types.UID("uid-port-404")
+	deName := DataExportName(namespace, group, resource, kind, leafName, targetUID)
+	de := publishOpenExportDE(namespace, deName, "https://127.0.0.1/"+namespace+"/volumesnapshot/"+leafName+"/",
+		encodedServerCA(t, server), targetUID, group, resource, kind, leafName)
+
+	c := fake.NewClientBuilder().WithScheme(newExportTestScheme(t)).WithObjects(de).WithStatusSubresource(de).Build()
+
+	sc, err := transport.NewClient(newKubeconfigFlagsForServer(t, server.URL))
+	require.NoError(t, err)
+
+	export, err := OpenExport(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil)),
+		c, namespace, group, resource, kind, leafName, "1h", sc, WithTargetUID(targetUID), WithPublish(true))
+	require.NoError(t, err)
+	defer export.CloseIdleConnections()
+
+	blockURL, err := dataplane.BlockURL(export.BaseURL())
+	require.NoError(t, err)
+
+	_, err = export.Fetcher().HeadVolume(context.Background(), blockURL)
+	require.ErrorIs(t, err, dataplane.ErrExportNotFound)
+	assert.Contains(t, err.Error(), "--publish-port")
 }

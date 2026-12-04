@@ -107,6 +107,9 @@ type Config struct {
 	// derives both the DataExport spec value and the readiness/transport mode from it.
 	Publish bool
 
+	// PublishPort is forwarded to exporter.WithPublishPort.
+	PublishPort int
+
 	// KeepExports, when true, leaves the per-volume DataExport CR (and the
 	// server-side export chain it owns: export VolumeSnapshot/VolumeSnapshotContent/
 	// export PVC) in the cluster after each volume stream completes, instead of
@@ -280,6 +283,7 @@ func applyDefaults(cfg Config) Config {
 		aggClient := cfg.AggClient
 		runID := cfg.RunID
 		publish := cfg.Publish
+		publishPort := cfg.PublishPort
 
 		cfg.OpenExportWithTargetAcquisition = func(
 			ctx context.Context,
@@ -318,6 +322,7 @@ func applyDefaults(cfg Config) Config {
 				owner,
 				termWait,
 				publishOpt,
+				exporter.WithPublishPort(publishPort),
 				exporter.WithAcquisition(&acquisition),
 			)
 			if openErr != nil {

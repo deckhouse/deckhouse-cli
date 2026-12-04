@@ -47,6 +47,7 @@ func NewCommand(ctx context.Context, log *slog.Logger) *cobra.Command {
 	cmd.Flags().StringP("dstPath", "d", "", "destination path of the uploaded file")
 	cmd.Flags().Bool("resume", false, "resume upload if process was interrupted")
 	dataio.AddSkipTLSVerifyFlag(cmd)
+	dataio.AddPublishPortFlag(cmd.Flags())
 
 	return cmd
 }
@@ -77,6 +78,10 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 
 	dataio.ApplySkipTLSVerify(cmd, httpClient)
 
+	if err := dataio.ApplyPublishPort(flags, httpClient); err != nil {
+		return err
+	}
+
 	namespace, err := dataio.ResolveNamespace(cmd, httpClient)
 	if err != nil {
 		return err
@@ -105,6 +110,8 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 	if err != nil {
 		return err
 	}
+
+	dataio.WarnUnusedPublishPort(log, httpClient.PublishPort(), publish)
 
 	permOctal := defaultFilePermissions
 	uid := os.Getuid()

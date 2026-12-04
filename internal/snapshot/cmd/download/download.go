@@ -104,7 +104,15 @@ requested, but never downgrades it back to false, so a concurrent run streaming 
 public endpoint is never torn down. IMPORTANT: the publish path works only with a kubeconfig
 authenticated by a bearer token. Ingress terminates TLS with its own certificate and does not
 forward the client's TLS certificate to the exporter pod, so a certificate-based kubeconfig
-receives a 401 when --publish=true.`,
+receives a 401 when --publish=true.
+
+status.publicURL carries no port. When the kubeconfig server names the same host on a
+non-default port (an external balancer in front of the cluster ingress, for example
+api.example.com:6443), the published endpoint is reached on that port as well.
+--publish-port sets the port explicitly; --publish-port 443 keeps the default HTTPS port.
+
+The output directory must be new, empty, or one an earlier download wrote: resuming walks
+it and removes stale *.tmp files, so a directory holding anything else is refused.`,
 		Example: `  # Download snapshot "my-snap" from namespace "default" into directory ./out
   d8 snapshot download my-snap -n default -o out
 
@@ -120,7 +128,10 @@ receives a 401 when --publish=true.`,
   d8 snapshot download my-snap -n default -o out --node Snapshot/my-snap
 
   # Download through the published Ingress endpoint (requires a bearer-token kubeconfig)
-  d8 snapshot download my-snap -n default -o out --publish=true`,
+  d8 snapshot download my-snap -n default -o out --publish=true
+
+  # Same, when the ingress is published on port 6443
+  d8 snapshot download my-snap -n default -o out --publish=true --publish-port 6443`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return Run(cmd.Context(), log, cmd, args)
@@ -148,6 +159,7 @@ receives a 401 when --publish=true.`,
 
 	cmd.Flags().Bool(flagPublish, false, "download volume data through the published (ingress) exporter endpoint instead of the in-cluster service; "+
 		"if unset, the in-cluster endpoint's reachability is auto-detected")
+	dataio.AddPublishPortFlag(cmd.Flags())
 
 	return cmd
 }
@@ -184,6 +196,10 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 		return fmt.Errorf("resolving output path: %w", err)
 	}
 
+	if err := checkOutputDir(outputDir, os.ReadDir); err != nil {
+		return err
+	}
+
 	outputLock, err := acquireOutputLockContext(ctx, outputDir)
 	if err != nil {
 		return err
@@ -209,6 +225,10 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 				slog.String("error", closeErr.Error()))
 		}
 	}()
+
+	if err := checkOutputDir(outputDir, destination.ReadDir); err != nil {
+		return err
+	}
 
 	ttl, err := cmd.Flags().GetString(flagTTL)
 	if err != nil {
@@ -305,6 +325,11 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 		return fmt.Errorf("resolving --%s: %w", flagPublish, err)
 	}
 
+	publishPort, err := dataio.ReadPublishPort(cmd.Flags())
+	if err != nil {
+		return err
+	}
+
 	// Probe from the command's already-resolved restConfig, not a fresh parse of
 	// --kubeconfig/--context: reparsing could target a different cluster than the one this
 	// command is actually downloading from.
@@ -314,6 +339,8 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 	if err != nil {
 		return fmt.Errorf("resolving --%s: %w", flagPublish, err)
 	}
+
+	dataio.WarnUnusedPublishPort(log, publishPort, publish)
 
 	tty := term.IsTerminal(int(os.Stdout.Fd()))
 	// progress.New defaults to progress.DirectionDownload when WithDirection is
@@ -344,6 +371,7 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 		MaxParallelDownloads: maxParallel,
 		TTL:                  ttl,
 		Publish:              publish,
+		PublishPort:          publishPort,
 		KeepExports:          !cleanup,
 		Compression:          codec,
 		KubeClient:           kubeClient,
@@ -450,6 +478,25 @@ const downloadLockFileName = ".d8-snapshot-download.lock"
 // ErrOutputDirLocked is returned by acquireOutputLock when another process
 // already holds the advisory lock on the output directory.
 var ErrOutputDirLocked = errors.New("output directory is locked by another d8 snapshot download run")
+
+// checkOutputDir refuses an output directory that holds entries a snapshot download did not
+// write; a missing directory passes.
+func checkOutputDir(outputDir string, readDir func(string) ([]os.DirEntry, error)) error {
+	entries, err := readDir(outputDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("reading output directory %s: %w", outputDir, err)
+	}
+
+	if err := pipeline.CheckOutputRoot(outputDir, entries); err != nil {
+		return fmt.Errorf("%w; choose a new or empty --%s directory", err, flagOutput)
+	}
+
+	return nil
+}
 
 // acquireOutputLock takes a non-blocking advisory exclusive lock on a fixed
 // lock file inside outputDir and returns the held archive lock; the caller

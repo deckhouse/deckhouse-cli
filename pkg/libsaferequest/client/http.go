@@ -87,6 +87,7 @@ type SafeClient struct {
 	restConfig        *rest.Config
 	clientConfig      clientcmd.ClientConfig
 	skipDataTLSVerify bool
+	publishPort       int
 }
 
 var warnSkipDataTLSVerifyOnce sync.Once
@@ -95,6 +96,17 @@ var warnSkipDataTLSVerifyOnce sync.Once
 // the server certificate of the data endpoint. The setting is kept by Copy.
 func (c *SafeClient) SetSkipDataTLSVerify(skip bool) {
 	c.skipDataTLSVerify = skip
+}
+
+// SetPublishPort records the port the published data endpoint is reached at; zero means
+// the port is derived from the kubeconfig server. The setting is kept by Copy.
+func (c *SafeClient) SetPublishPort(port int) {
+	c.publishPort = port
+}
+
+// PublishPort returns the value set by SetPublishPort.
+func (c *SafeClient) PublishPort() int {
+	return c.publishPort
 }
 
 func NewSafeClient(flags ...*pflag.FlagSet) (*SafeClient, error) {
@@ -298,6 +310,7 @@ func (c *SafeClient) Copy() *SafeClient {
 		restConfig:        rest.CopyConfig(c.restConfig),
 		clientConfig:      c.clientConfig,
 		skipDataTLSVerify: c.skipDataTLSVerify,
+		publishPort:       c.publishPort,
 	}
 }
 

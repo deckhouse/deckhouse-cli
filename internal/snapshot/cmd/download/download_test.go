@@ -41,6 +41,7 @@ import (
 	"github.com/deckhouse/deckhouse-cli/internal/snapshot/aggapi"
 	"github.com/deckhouse/deckhouse-cli/internal/snapshot/archive"
 	"github.com/deckhouse/deckhouse-cli/internal/snapshot/compress"
+	"github.com/deckhouse/deckhouse-cli/internal/snapshot/pipeline"
 	"github.com/deckhouse/deckhouse-cli/internal/snapshot/progress"
 	"github.com/deckhouse/deckhouse-cli/internal/snapshot/transport"
 )
@@ -1109,4 +1110,54 @@ func TestFinishDownload(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCheckOutputDir(t *testing.T) {
+	t.Run("missing directory", func(t *testing.T) {
+		require.NoError(t, checkOutputDir(filepath.Join(t.TempDir(), "new"), os.ReadDir))
+	})
+
+	t.Run("empty directory", func(t *testing.T) {
+		require.NoError(t, checkOutputDir(t.TempDir(), os.ReadDir))
+	})
+
+	t.Run("earlier download", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, downloadLockFileName), nil, 0o600))
+		require.NoError(t, os.Mkdir(filepath.Join(dir, "manifests"), 0o700))
+
+		require.NoError(t, checkOutputDir(dir, os.ReadDir))
+	})
+
+	t.Run("foreign directory", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.Mkdir(filepath.Join(dir, "logs"), 0o700))
+
+		err := checkOutputDir(dir, os.ReadDir)
+		require.ErrorIs(t, err, pipeline.ErrForeignOutputDir)
+		assert.Contains(t, err.Error(), "--"+flagOutput)
+	})
+
+	t.Run("unreadable directory", func(t *testing.T) {
+		readErr := errors.New("permission denied")
+
+		err := checkOutputDir(t.TempDir(), func(string) ([]os.DirEntry, error) { return nil, readErr })
+		require.ErrorIs(t, err, readErr)
+	})
+}
+
+func TestRun_RefusesForeignOutputDirWithoutLockFile(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "logs"), 0o700))
+
+	cmd := NewCommand(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	cmd.SetArgs([]string{"my-snap", "-n", "default", "-o", dir})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+
+	err := cmd.ExecuteContext(context.Background())
+	require.ErrorIs(t, err, pipeline.ErrForeignOutputDir)
+
+	_, statErr := os.Stat(filepath.Join(dir, downloadLockFileName))
+	require.True(t, os.IsNotExist(statErr), "a refused output directory must not get a lock file")
 }

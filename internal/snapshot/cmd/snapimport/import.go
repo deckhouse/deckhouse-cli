@@ -147,7 +147,12 @@ upload. If --publish is not given, the command probes whether the in-cluster imp
 is reachable and picks accordingly. IMPORTANT: the publish path works only with a kubeconfig
 authenticated by a bearer token. Ingress terminates TLS with its own certificate and does not
 forward the client's TLS certificate to the importer pod, so a certificate-based kubeconfig
-receives a 401 when --publish=true.`,
+receives a 401 when --publish=true.
+
+status.publicURL carries no port. When the kubeconfig server names the same host on a
+non-default port (an external balancer in front of the cluster ingress, for example
+api.example.com:6443), the published endpoint is reached on that port as well.
+--publish-port sets the port explicitly; --publish-port 443 keeps the default HTTPS port.`,
 		Example: `  # Upload the archive in ./out into namespace "restored"
   d8 snapshot upload -n restored -i ./out
 
@@ -178,6 +183,7 @@ receives a 401 when --publish=true.`,
 	cmd.Flags().Bool(flagSkipUnsupportedFSEntries, false, "skip unsupported filesystem entries and report them after upload (causes data loss for skipped paths)")
 	cmd.Flags().Bool(flagPublish, false, "upload volume data through the published (ingress) importer endpoint instead of the in-cluster service; "+
 		"if unset, the in-cluster endpoint's reachability is auto-detected")
+	dataio.AddPublishPortFlag(cmd.Flags())
 
 	return cmd
 }
@@ -303,6 +309,11 @@ func Run(log *slog.Logger, cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("resolving --%s: %w", flagPublish, err)
 	}
 
+	publishPort, err := dataio.ReadPublishPort(cmd.Flags())
+	if err != nil {
+		return err
+	}
+
 	// Probe from the command's already-resolved restConfig, not a fresh parse of
 	// --kubeconfig/--context: reparsing could target a different cluster than the one this
 	// command is actually uploading into.
@@ -312,6 +323,8 @@ func Run(log *slog.Logger, cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("resolving --%s: %w", flagPublish, err)
 	}
+
+	dataio.WarnUnusedPublishPort(log, publishPort, publish)
 
 	isTTY := term.IsTerminal(int(os.Stdout.Fd()))
 
@@ -333,13 +346,14 @@ func Run(log *slog.Logger, cmd *cobra.Command, _ []string) error {
 	}
 
 	volumes := snapimport.NewClusterVolumeImporter(snapimport.ClusterVolumeImporterOptions{
-		Dynamic:   dynClient,
-		Transport: dataPlaneClient,
-		TTL:       ttl,
-		Publish:   publish,
-		Wait:      timeout,
-		Poll:      3 * time.Second,
-		Log:       runLog,
+		Dynamic:     dynClient,
+		Transport:   dataPlaneClient,
+		TTL:         ttl,
+		Publish:     publish,
+		PublishPort: publishPort,
+		Wait:        timeout,
+		Poll:        3 * time.Second,
+		Log:         runLog,
 	})
 
 	cfg := snapimport.Config{

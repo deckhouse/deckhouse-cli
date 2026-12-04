@@ -136,6 +136,10 @@ const (
 // hold only internal ".part"/".tmp" artifacts, never user blobs.
 const fsStagingDirSuffix = ".tar.d"
 
+// LostAndFoundDirName is the directory mkfs creates in the root of an ext filesystem.
+// The resume-time *.tmp sweep skips it.
+const LostAndFoundDirName = "lost+found"
+
 // DataBlockName returns the output filename for a block-volume with the given
 // codec extension. ext is codec.Ext() (e.g. ".zst", ".lz4", ".gz", or "" for none).
 // Examples: DataBlockName(".zst") → "data.bin.zst", DataBlockName("") → "data.bin".

@@ -1330,7 +1330,6 @@ func TestExportStatusError(t *testing.T) {
 	}{
 		{name: "error: 401 wraps ErrExportUnauthorized", code: http.StatusUnauthorized, wantErr: true},
 		{name: "error: 403 wraps ErrExportUnauthorized", code: http.StatusForbidden, wantErr: true},
-		{name: "success: 404 is returned unwrapped", code: http.StatusNotFound},
 		{name: "success: 500 is returned unwrapped", code: http.StatusInternalServerError},
 		{name: "success: 200 is returned unwrapped", code: http.StatusOK},
 	}
@@ -1362,6 +1361,25 @@ func TestExportStatusError(t *testing.T) {
 				t.Fatalf("exportStatusError(%d, ...) = %v, want the base error returned unchanged", tt.code, got)
 			}
 		})
+	}
+}
+
+func TestExportStatusError_NotFoundKeepsMessage(t *testing.T) {
+	t.Parallel()
+
+	base := errors.New("underlying status error")
+	got := exportStatusError(http.StatusNotFound, base)
+
+	if !errors.Is(got, ErrExportNotFound) || !errors.Is(got, base) {
+		t.Fatalf("exportStatusError(404, ...) = %v, want ErrExportNotFound wrapping the base error", got)
+	}
+
+	if errors.Is(got, ErrExportUnauthorized) {
+		t.Fatalf("exportStatusError(404, ...) unexpectedly wraps ErrExportUnauthorized")
+	}
+
+	if got.Error() != base.Error() {
+		t.Fatalf("exportStatusError(404, ...) message = %q, want %q", got.Error(), base.Error())
 	}
 }
 
@@ -1919,5 +1937,51 @@ func TestStatusExplanation_StopsWaitingForABodyThatNeverArrives(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the refusal never came back: reading the producer's explanation has no time bound")
+	}
+}
+
+func TestFetcher_PublishNotFoundHint(t *testing.T) {
+	t.Parallel()
+
+	const hint = "pass --publish-port"
+
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+
+	blockURL, err := BlockURL(srv.URL)
+	if err != nil {
+		t.Fatalf("BlockURL: %v", err)
+	}
+
+	tests := []struct {
+		name     string
+		opts     []FetcherOption
+		wantHint bool
+	}{
+		{name: "hint absent by default"},
+		{name: "hint present when set", opts: []FetcherOption{WithPublishNotFoundHint(hint)}, wantHint: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := NewFetcher(srv.Client(), tt.opts...).HeadVolume(context.Background(), blockURL)
+			if !errors.Is(err, ErrExportNotFound) {
+				t.Fatalf("error = %v, want ErrExportNotFound", err)
+			}
+
+			if errors.Is(err, ErrExportUnauthorized) {
+				t.Fatalf("error = %v, must not classify as ErrExportUnauthorized", err)
+			}
+
+			if got := strings.Contains(err.Error(), hint); got != tt.wantHint {
+				t.Fatalf("hint present = %v, want %v (error: %v)", got, tt.wantHint, err)
+			}
+
+			if !tt.wantHint && !strings.HasPrefix(err.Error(), "HEAD ") {
+				t.Fatalf("error = %q, the message of a plain 404 must stay unchanged", err)
+			}
+		})
 	}
 }

@@ -1531,3 +1531,73 @@ func TestScanNode_RemovesTmpRecursively(t *testing.T) {
 		}
 	}
 }
+
+func TestScan_TmpSweepSkipsLostAndFound(t *testing.T) {
+	t.Parallel()
+
+	id := archive.NodeIdentity{Kind: "VirtualDiskSnapshot", Name: "disk-lost-found"}
+
+	prepare := func(t *testing.T, nodeDir string) (string, string) {
+		t.Helper()
+
+		lostAndFound := filepath.Join(nodeDir, archive.LostAndFoundDirName)
+		if err := os.MkdirAll(lostAndFound, 0o755); err != nil {
+			t.Fatalf("mkdir lost+found: %v", err)
+		}
+
+		kept := filepath.Join(lostAndFound, "#1234.tmp")
+		stale := filepath.Join(nodeDir, archive.SnapshotYAMLName+".tmp")
+
+		for _, p := range []string{kept, stale} {
+			if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+				t.Fatalf("write %s: %v", p, err)
+			}
+		}
+
+		return kept, stale
+	}
+
+	assertSwept := func(t *testing.T, kept, stale string) {
+		t.Helper()
+
+		if _, err := os.Stat(kept); err != nil {
+			t.Errorf("%s must survive the sweep: %v", kept, err)
+		}
+
+		if _, err := os.Stat(stale); !os.IsNotExist(err) {
+			t.Errorf("stale tmp %s should have been removed", stale)
+		}
+	}
+
+	t.Run("node directory", func(t *testing.T) {
+		t.Parallel()
+
+		parent := t.TempDir()
+		kept, stale := prepare(t, filepath.Join(parent, archive.NodeDirName(id.Kind, id.Name)))
+
+		if _, err := archive.ScanNode(parent, id); err != nil {
+			t.Fatalf("ScanNode: %v", err)
+		}
+
+		assertSwept(t, kept, stale)
+	})
+
+	t.Run("rooted output directory", func(t *testing.T) {
+		t.Parallel()
+
+		root := t.TempDir()
+		kept, stale := prepare(t, root)
+
+		destination, err := archive.OpenRootedDestination(root, nil)
+		if err != nil {
+			t.Fatalf("OpenRootedDestination: %v", err)
+		}
+		defer func() { _ = destination.Close() }()
+
+		if _, err := archive.ScanAbsoluteRootedContext(context.Background(), destination, root, id); err != nil {
+			t.Fatalf("ScanAbsoluteRootedContext: %v", err)
+		}
+
+		assertSwept(t, kept, stale)
+	})
+}
