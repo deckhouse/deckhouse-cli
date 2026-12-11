@@ -427,7 +427,7 @@ d8 CLI plugins are standalone binaries the CLI installs through the in-cluster r
 
 Selection principle: **nothing extra**, with one standing exception. A plugin enters the bundle when:
 
-- **the platform is mirrored** - `package` and `system` ship with the platform rather than with any module, so mirroring the platform mirrors them too, unconditionally and regardless of `--include-plugin`. A bundle without them can install the platform but not operate it. The version still has to be one the bundled platform can run (its `deckhouse` constraint is checked like any other), and a registry that does not publish them, or denies access, yields a warning rather than a failed pull. The list lives in `PlatformPlugins` (`internal/mirror/dist/resolver.go`);
+- **platform images are mirrored** - `package` and `system` ship with the platform, so `d8 mirror pull` selects them regardless of module selection or `--include-plugin`. A bundle without them can install the platform but not operate it. The version still has to be one the bundled platform can run (its `deckhouse` constraint is checked like any other), and a registry that does not publish them, or denies access, yields a warning rather than a failed pull. The list lives in `PlatformPlugins` (`internal/mirror/dist/resolver.go`);
 - a mirrored module needs it - the plugin's contract names that module in its `mandatory` or `anyOf` requirements. For **each bundled version** of the module, the newest plugin version whose contract the bundle satisfies is picked (so a bundle carrying module v1.0.0 and v1.5.0 may get two plugin versions, deduplicated);
 - it is a mandatory plugin dependency of another selected plugin (resolved recursively; a version already picked is shared when it satisfies the constraint). A dependency whose name matches a **built-in d8 command** (`delivery-kit`, `package`) is mirrored too when the registry publishes it - the built-in is only the fallback, because an air-gapped cluster cannot fetch the plugin later and, once installed, it takes the command over. When it is not published the built-in satisfies the dependency and only a note is recorded, so the dependent is never dropped over it;
 - the user names it with `--include-plugin` (additive; an unmet explicit include fails the pull, unlike the automatic selection which skips with a reason in the summary).
@@ -444,10 +444,14 @@ Registry layout (at the **bare root**, outside the edition segment - like the in
 What is checked at mirror time vs install time:
 
 - Mirror verifies that each pulled plugin version's module requirements are satisfiable by **at least one bundled version** of each required module, and its `deckhouse` constraint by a bundled platform version.
-- `kubernetes` and `noneOf` requirements are cluster-side: `d8 plugins install` enforces them on the target cluster as usual.
+- `d8 dist plugins install` checks the target cluster against the plugin's Kubernetes and `noneOf` requirements.
 - Conditional requirements never gate mirroring; conflicts show up as warnings.
 
-After `d8 mirror push`, `d8 plugins install <name>` works in the air-gapped cluster through the registry-packages-proxy. Note the proxy serves plugins **by exact name** - listing the plugin catalog through it is not supported (a registry-packages-proxy limitation, not a bundle one; `crane ls <root>/deckhouse-cli/plugins` shows the names, `<root>` being the push target without its edition segment).
+After `d8 mirror push`, use the target cluster's kubeconfig for the `d8 dist` commands.
+
+- Use the exact plugin name. To look it up, run `d8 cr ls <root>/deckhouse-cli/plugins` with read access to the target registry. See [Edition targets](#edition-targets) for `<root>`.
+- List the versions served by the proxy with `d8 dist plugins versions <name>`.
+- Install the plugin with `d8 dist plugins install <name>`.
 
 If the source registry has no `deckhouse-cli/plugins` catalog, or denies access to it (HTTP 401/403 - token-auth registries answer this way for any path outside the license's scope, published or not), the automatic selection is skipped quietly. Explicit `--include-plugin` entries still resolve against their own repositories, and a denied explicit include fails the pull.
 

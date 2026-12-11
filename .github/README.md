@@ -11,7 +11,7 @@
 [Features](#-features) •
 [Installation](#-installation) •
 [Quick Start](#-quick-start) •
-[Documentation](#-documentation) •
+[Documentation](#documentation) •
 [Contributing](#-contributing)
 
 </div>
@@ -135,6 +135,11 @@ d8 --version
 ```
 
 ---
+
+## Documentation
+
+- [Deckhouse CLI plugins](/docs/plugins.md) covers installation, command overrides, version selection and the contract for publishing a plugin.
+- [Deckhouse CLI command reference](https://deckhouse.io/products/kubernetes-platform/documentation/v1/cli/d8/reference/) lists commands and flags.
 
 ## 🧰 User management (user-authn)
 

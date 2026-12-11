@@ -26,7 +26,7 @@ limitations under the License.
 //
 // This is the tree the in-cluster registry-packages-proxy serves, so an
 // air-gapped bundle that carries it needs no extra setup on the target side:
-// `d8 dist update` and `d8 plugins install <name>` work as they do online.
+// `d8 dist update` and `d8 dist plugins install <name>` work as they do online.
 //
 // The binary is mirrored at one version - the newest published stable one, or
 // the tag pinned with --deckhouse-cli-tag.
@@ -41,8 +41,8 @@ limitations under the License.
 // module), when another selected plugin requires it, or when the user asks for
 // it explicitly with --include-plugin.
 //
-// The exception is PlatformPlugins: they ship with the platform rather than
-// with any module, so mirroring the platform mirrors them too, unconditionally.
+// PlatformPlugins ship with the platform. Mirroring platform images also
+// selects these plugins regardless of module selection or --include-plugin.
 // A bundle without them can install the platform but not operate it.
 //
 // A dependency whose name matches a built-in d8 command is mirrored when it is

@@ -12,9 +12,7 @@ machinery/commands split `internal/selfupdate` / `internal/dist/cmd` uses.
 
 - Isolate dependencies and let teams develop plugins independently of d8.
 - Keep `d8` itself compact - heavy functionality ships as plugins.
-- Guarantee compatibility: a plugin declares requirements (Kubernetes,
-  Deckhouse, modules, other plugins) and d8 enforces them both at install time
-  and before every run.
+- Check requirements for Kubernetes, Deckhouse, modules and other plugins during installation and normal execution.
 
 ## Commands
 
@@ -23,10 +21,10 @@ machinery/commands split `internal/selfupdate` / `internal/dist/cmd` uses.
 | `d8 dist plugins install <name> [--version X] [--use-major N] [--force]` | install a plugin, switch its version, or update it - installing one that is already present updates it to the newest cluster-compatible version within its current major |
 | `d8 dist plugins install --all [--force]` | the same for every installed plugin at once, each within its own major. Rejects `--version` and `--use-major`, which pin a single plugin |
 | `d8 dist plugins list` | the plugins installed on disk, plus - only on a transport that can enumerate, i.e. `--source` - those published in the registry and ready to install |
-| `d8 dist plugins versions <name>` | list all published versions of one plugin (installed one marked; same verb as `d8 dist versions`). A release is published one tag per platform; those are collapsed into one line per version listing the platforms it was built for |
+| `d8 dist plugins versions <name>` | List published versions of a plugin by name and mark the installed version. For older releases with platform-specific tags, the output groups platforms by version. |
 | `d8 dist plugins contract <name>` | show a plugin's contract |
 | `d8 dist plugins remove <name>` | remove an installed plugin |
-| `d8 <plugin> ...` *(wrapper)* | run an installed plugin; auto-installs it on first use |
+| `d8 <name> ...` | Run an installed plugin that overrides a registered command. |
 
 ## Overriding a built-in command
 
@@ -34,9 +32,9 @@ A handful of top-level commands are **overridable**: `delivery-kit`, `data`, `sn
 
 Details worth knowing:
 
-- **Already-installed only.** The override never reaches the registry: a plugin that exists upstream but is not installed locally does not displace a built-in, so `d8` starts with no network access and no surprises. Auto-install on first use therefore applies only to plugins that are *not* shadowing a built-in.
+- **First use.** Install a plugin explicitly, for example with `d8 dist plugins install system`. Until installation, `d8 system` runs the built-in command. An installed plugin with a new name needs a corresponding command in d8 to run as `d8 <name>`.
 - **Canonical names only.** A plugin must match the command's own name, never one of its aliases - there is no `dk` plugin, only `delivery-kit`. The built-in's aliases carry over to the wrapper, so `d8 dk` and `d8 s` keep working after an override.
-- **Resolved before flag parsing.** Which commands get registered is decided at startup, so `--plugins-dir` cannot influence it; only the `DECKHOUSE_CLI_PATH` env var can. Both the configured root and the `~/.deckhouse-cli` fallback are searched.
+- **Lookup.** At startup d8 searches the root configured by `DECKHOUSE_CLI_PATH` (default `/opt/deckhouse/lib/deckhouse-cli`) and `~/.deckhouse-cli` for each plugin. If a name appears in both, the configured root wins. The `--plugins-dir` flag applies to management commands only.
 - **Dependency bookkeeping.** `delivery-kit` and `package` satisfy a plugin's dependency on that name while they ship as built-ins. Once a plugin takes one over, the name drops off that list and the dependency resolves against the real plugin, version constraints included.
 
 ## Transports
@@ -64,16 +62,7 @@ path. So `rppPluginSource` does not implement `pluginCatalog` and never issues t
 request; `AvailablePlugins` returns `ErrCatalogUnsupported` naming the transport, and
 `d8 dist plugins list` prints its installed half as usual.
 
-- **`rppPluginSource` (`rpp_source.go`) - `TransportRPP`, the default and only
-  supported source.** Plugins are pulled through the in-cluster registry-packages-proxy
-  using the **kubeconfig identity**, with no registry credentials on the user
-  side (ADR #386: deckhouse-cli reaches the registry exclusively through the
-  proxy, so every command needs a reachable cluster). See
-  `internal/selfupdate/README.md` for what RPP is and how authorization works -
-  plugin download is gated by the same `d8:registry-packages-proxy:cli-download`
-  ClusterRole as self-update, because both travel the `/v1/images/` route. The
-  plugin routes are
-  `/v1/images/deckhouse-cli/plugins/<name>/{tags,manifests/<ref>,images/<version>}`.
+- **`rppPluginSource` (default).** Installation uses the kubeconfig identity and the `d8:registry-packages-proxy:cli-download` role to fetch plugins by name. When running an installed plugin, d8 reads its cached contract. Cluster checks require access to the Kubernetes API when the contract declares cluster requirements. See [RPP access requirements](../../docs/self-update.md#3-requirements).
 - **`registryPluginSource` (`source_legacy.go`) - `TransportRegistry`, a temporary,
   hidden `--source` bypass.** It pulls straight from a registry repo with go-containerregistry,
   skipping the proxy and the cluster, and force-sets `--skip-cluster-checks`. It
@@ -103,10 +92,8 @@ image, over the `images/<version>` route) only when a plugin is installed.
 └── cache/contracts/<name>.json     # contract of the installed version (atomic writes)
 ```
 
-- `--plugins-dir` / `DECKHOUSE_CLI_PATH` override the root; if it is not
-  writable, installs fall back to `~/.deckhouse-cli`.
-- "Installed" means "has a `current` symlink" - a leftover directory from a
-  failed install is never treated as an installed plugin.
+- `d8 dist plugins` falls back to `~/.deckhouse-cli` if the configured plugins directory cannot be created or written due to permissions. The same check applies when the directory already exists.
+- Command registration looks for a `current` entry. The local listing can include a directory left over from an incomplete install.
 
 ## How install works (`InstallPlugin`)
 
@@ -134,9 +121,7 @@ A failure at any step leaves the previous version installed and working.
   resolvable** - versions are probed newest to oldest and the first that passes
   both wins (a too-new release, or one whose dependencies cannot be satisfied,
   does not block updates).
-- Updates stay **within the installed major**; crossing majors requires an
-  explicit `--use-major N`. The major is read from disk (the `current`
-  symlink), so a broken binary cannot drop the pin.
+- Repeat `install <name>` to update within the major selected by `current`. Use `--use-major N` to choose another major or `--version <tag>` for an exact release. A dangling `current` link can lose the major pin (see [known limitations](../../docs/plugins.md#15-known-deviations)).
 - **Downgrade guard**: the implicit path never installs a version older than the
   installed one - e.g. when the newest tag's contract is temporarily unreadable.
   Downgrades are explicit only (`--version`, `--use-major`).
@@ -152,8 +137,7 @@ A failure at any step leaves the previous version installed and working.
   verified against a one-shot cluster snapshot (the `requirements/` package)
   built from three reads - the API-server version, the `deckhouse` deployment's
   `core.deckhouse.io/version` annotation, and a `modules.deckhouse.io` list. The
-  snapshot is lazy (built only when the plugin declares such requirements, so
-  contract-less plugins install offline), cached once per run, and bounded by a
+  snapshot is lazy (built only when the plugin declares such requirements), cached once per run, and bounded by a
   30s probe timeout. A non-release Deckhouse version (e.g. `dev`) skips the
   Deckhouse check with a warning rather than failing.
 - **Plugin-to-plugin**: a plugin's mandatory dependencies are installed and
@@ -162,10 +146,7 @@ A failure at any step leaves the previous version installed and working.
   `--use-major` cascades). Conflicts with already-installed plugins skip a
   candidate during selection. Conditional dependencies are enforced only when
   that plugin is already installed and are never auto-installed.
-- **At runtime**: the wrapper re-validates requirements before EVERY plugin run.
-  The gate is skipped for local-only invocations - `--help`/`-h` (anywhere
-  before a `--`), `--version`/`-v` or `help`/`completion` as the first arg, and
-  cobra's `__complete*` requests - and when the plugin ships no contract.
+- **At runtime.** The wrapper checks the cached contract on normal invocations. Help, version flags and completion requests can run offline. See [pre-run checks](../../docs/plugins.md#122-pre-run-gate) for the argument rules.
 - Escape hatch for air-gapped setups: `--skip-cluster-checks` /
   `D8_PLUGINS_SKIP_CLUSTER_CHECKS=1` (downgrades the check to a warning).
 
@@ -190,20 +171,14 @@ A failure at any step leaves the previous version installed and working.
 
 ## Air-gapped delivery
 
-`d8 mirror pull` mirrors plugins into the images bundle automatically (plugins
-whose contracts name the mirrored modules, plus their mandatory plugin
-dependencies; `--include-plugin` adds more). After `d8 mirror push` the target
-registry holds them at `deckhouse-cli/plugins/<name>`, where the proxy serves
-them - install/update work as usual. See `internal/mirror/README.MD`
-(Plugin Mirroring).
+When mirroring platform images, `d8 mirror pull` includes the `system` and `package` plugins when available. It also selects plugins required by mirrored modules and resolves mandatory plugin dependencies. Use `--include-plugin` to request additional plugins. See [Plugin Mirroring](../mirror/README.MD#plugin-mirroring) for the selection rules, proxy registry restrictions and target paths.
 
 ## Boundaries and deliberate decisions
 
 - Enumerating the published plugins works only over `TransportRegistry`; the proxy
   allowlist refuses the plugins-repository path, so `list` reports that half as
   unsupported and still prints the installed half. See **Transports** above.
-- Idempotency compares the version reported by the binary itself; a plugin that
-  prints a non-semver banner is re-pulled on every explicit `update`.
+- `d8 dist plugins install` compares the version reported by the executable with the selected tag. A plugin should print its SemVer version when invoked with `--version`.
 - Dependency resolution is dry-run during selection (a candidate whose chain
   cannot be resolved is skipped); the chain is actually installed only for the
   finally chosen version. Recursion has a cycle guard and a depth cap.

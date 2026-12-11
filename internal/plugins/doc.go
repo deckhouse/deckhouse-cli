@@ -30,11 +30,11 @@ limitations under the License.
 //
 //   - Download them.
 //   - Validate their dependencies (requirements the plugin declares in its contract).
-//   - Run them as if they were native subcommands.
+//   - Run installed plugins that override registered commands.
 //
 // # Where a plugin lives
 //
-// A plugin lives in the cluster's OCI registry, reached exclusively through the
+// A plugin lives in the cluster's OCI registry, reached by default through the
 // in-cluster registry-packages-proxy. The image carries the plugin binary in its
 // layers and a contract, published as a manifest annotation, that describes the plugin:
 //
@@ -47,13 +47,11 @@ limitations under the License.
 //
 // # How a plugin invocation works
 //
-//  1. The user invokes a command through d8.
-//  2. The parent CLI checks whether the plugin is installed.
-//  3. If it is not, the image is pulled through the registry-packages-proxy.
-//  4. The binary is unpacked.
-//  5. Requirements are validated.
-//  6. A symlink is pointed at the current major version.
-//  7. The plugin is exec'd with the forwarded arguments.
+//  1. By default, d8 runs the built-in command.
+//  2. To override it, install the plugin with d8 dist plugins install <name>.
+//  3. At startup, d8 selects the installed plugin for the overridable command of the same name.
+//  4. On normal plugin invocations, d8 checks the requirements in the cached contract.
+//  5. d8 runs the active plugin binary with the user's arguments.
 //
 // # On-disk layout
 //
