@@ -8,7 +8,7 @@
 [Features](#-features) •
 [Installation](#-installation) •
 [Quick Start](#-quick-start) •
-[Documentation](#-documentation) •
+[Plugin guide](docs/plugins.md) •
 [Contributing](#-contributing)
 
 </div>

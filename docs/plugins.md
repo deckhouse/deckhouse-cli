@@ -42,9 +42,7 @@ The access model is the same as for d8 self-update (see
 [self-update.md - How access works](self-update.md#how-access-works) for the
 OIDC-kubeconfig and endpoint-discovery details), down to the ClusterRole:
 plugins are published under `deckhouse-cli/plugins/<name>` and travel the same
-`/v1/images/` route, so `cli-download` covers both. The administrator grants it
-as described in
-[Granting access to CLI downloads](/products/kubernetes-platform/documentation/v1/modules/registry-packages-proxy/#granting-access-to-cli-downloads).
+`/v1/images/` route, so `cli-download` covers both. See the [proxy's RBAC roles](https://deckhouse.io/modules/registry-packages-proxy/v1.77/#rbac-roles-provided-by-the-module) for the download permission.
 
 ## Commands
 
@@ -59,18 +57,15 @@ as described in
 | `d8 dist plugins contract <name>` | shows a plugin's contract: version, description, requirements |
 | `d8 dist plugins remove <name>` / `remove all` | removes plugins |
 
-```console
-$ d8 dist plugins versions package
-  v0.1.2   newer
-* v0.0.21  current
-  v0.0.20
+To try the `package` plugin, list its published versions, install it, and check which version serves `d8 package`.
 
-$ d8 dist plugins install package
-Installing plugin: package
-Tag: v0.0.21
-...
-✓ Plugin 'package' successfully installed!
+```shell
+d8 dist plugins versions package
+d8 dist plugins install package
+d8 package version
 ```
+
+Run `d8 dist plugins install package` again to update within the installed major version. To return to the built-in `d8 package` command, run `d8 dist plugins remove package`.
 
 ## Versions, majors and switching
 
@@ -130,18 +125,11 @@ plugin whose contract names a mirrored module is selected (per bundled module
 version, newest compatible), along with its mandatory plugin dependencies;
 `--include-plugin <name>[@constraint]` adds more.
 
-Mirroring the platform additionally pulls the plugins that ship with it -
-**`package`** and **`system`** - unconditionally, with no module pairing. A
-version still has to be one the mirrored platform can run, and a registry that
-does not publish them yields a warning rather than a failed pull.
+When mirroring platform images, `d8 mirror pull` also selects **`package`** and **`system`** regardless of module selection. Each plugin version must be compatible with the platform version. If the registry does not publish these plugins, the pull continues with a warning.
 
-Their dependencies come along as usual, including ones named after a built-in d8
-command (`package` depends on **`delivery-kit`**): the plugin is mirrored when the
-registry has it, and the built-in command covers the dependency when it does not. After `d8 mirror push`, the
-plugins live at `<target>/deckhouse-cli/plugins/<name>` - exactly where the
-in-cluster registry-packages-proxy looks - so `d8 plugins install <name>`
-works in the air-gapped cluster with no extra setup. See
-`internal/mirror/README.MD` (Deckhouse CLI Mirroring, Plugin Mirroring) for selection details.
+If a plugin contract declares a mandatory dependency on a built-in command such as `delivery-kit`, `d8 mirror pull` includes the corresponding plugin when the registry publishes it. Otherwise the built-in command satisfies the dependency.
+
+After `d8 mirror push`, the plugins are available under `<target>/deckhouse-cli/plugins/<name>`. The cluster proxy reads from that path when a user runs `d8 dist plugins install <name>`. See [Plugin Mirroring](../internal/mirror/README.MD#plugin-mirroring) for the selection rules.
 
 Note: the proxy serves plugins by exact name; listing the catalog through it
 is not supported. To see what a registry offers, use
