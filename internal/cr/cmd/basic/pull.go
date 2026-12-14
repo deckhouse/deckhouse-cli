@@ -19,6 +19,7 @@ package basic
 import (
 	"fmt"
 
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 
 	"github.com/deckhouse/deckhouse-cli/internal/cr/cmd/completion"
@@ -92,16 +93,16 @@ func runPull(cmd *cobra.Command, args []string, format, cachePath string, opts *
 
 	resolved, err := image.Resolve(cmd.Context(), srcList, keepIndex, cachePath, opts)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve image to pull: %w", err)
 	}
 
 	switch format {
 	case imageio.PullFormatTarball:
-		return imageio.SaveTarball(dst, resolved.Images)
+		return pkgerrors.WithMessage(imageio.SaveTarball(dst, resolved.Images), "save image tarball")
 	case imageio.PullFormatLegacy:
-		return imageio.SaveLegacy(dst, resolved.Images)
+		return pkgerrors.WithMessage(imageio.SaveLegacy(dst, resolved.Images), "save legacy image layout")
 	case imageio.PullFormatOCI:
-		return imageio.SaveOCI(dst, resolved.Images, resolved.Indices)
+		return pkgerrors.WithMessage(imageio.SaveOCI(dst, resolved.Images, resolved.Indices), "save OCI image layout")
 	default:
 		// Pre-validated via validatePullFormat.
 		return fmt.Errorf("unsupported --format %q", format)

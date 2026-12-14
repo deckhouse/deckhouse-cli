@@ -18,6 +18,9 @@ package selfupdate
 
 import (
 	"context"
+	"fmt"
+
+	pkgerrors "github.com/pkg/errors"
 
 	"github.com/deckhouse/deckhouse-cli/internal/rpp"
 )
@@ -46,7 +49,8 @@ func NewRPPSource(client *rpp.Client) Source {
 // the proxy selects the per-platform image at pull time (PullImage's ?platform=
 // query), so there is nothing to normalize here.
 func (s *rppSource) ListTags(ctx context.Context) ([]string, error) {
-	return s.client.ListTags(ctx, rpp.CLIImage())
+	tags, err := s.client.ListTags(ctx, rpp.CLIImage())
+	return tags, pkgerrors.WithMessage(err, "list CLI image tags")
 }
 
 // ExtractBinary downloads the d8 binary for tag. The proxy resolves the current
@@ -55,10 +59,10 @@ func (s *rppSource) ListTags(ctx context.Context) ([]string, error) {
 func (s *rppSource) ExtractBinary(ctx context.Context, tag, destination string) error {
 	body, err := s.client.PullImage(ctx, rpp.CLIImage(), tag)
 	if err != nil {
-		return err
+		return fmt.Errorf("download CLI image: %w", err)
 	}
 
 	defer func() { _ = body.Close() }()
 
-	return rpp.ExtractFileToPath(body, cliBinaryEntryName, destination, rpp.ExecutableMode, rpp.DefaultBinaryByteLimit)
+	return pkgerrors.WithMessage(rpp.ExtractFileToPath(body, cliBinaryEntryName, destination, rpp.ExecutableMode, rpp.DefaultBinaryByteLimit), "extract CLI binary")
 }

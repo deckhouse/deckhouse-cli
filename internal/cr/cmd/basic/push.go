@@ -22,6 +22,7 @@ import (
 	"io"
 	"os"
 
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 
 	"github.com/deckhouse/deckhouse-cli/internal/cr/cmd/completion"
@@ -61,17 +62,17 @@ func runPush(ctx context.Context, w io.Writer, path, tagRef string, asIndex bool
 	// loading the source first.
 	parsed, err := registry.ParseReference(tagRef, opts)
 	if err != nil {
-		return err
+		return fmt.Errorf("parse image reference: %w", err)
 	}
 
 	obj, err := imageio.LoadLocal(path, asIndex)
 	if err != nil {
-		return err
+		return fmt.Errorf("load local image: %w", err)
 	}
 
 	digest, err := registry.Push(ctx, tagRef, obj, opts)
 	if err != nil {
-		return err
+		return fmt.Errorf("push image to registry: %w", err)
 	}
 
 	fullRef := parsed.Context().Digest(digest.String()).String()
@@ -84,5 +85,5 @@ func runPush(ctx context.Context, w io.Writer, path, tagRef string, asIndex bool
 
 	_, err = fmt.Fprintln(w, fullRef)
 
-	return err
+	return pkgerrors.WithMessage(err, "write pushed image reference")
 }

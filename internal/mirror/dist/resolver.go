@@ -236,12 +236,12 @@ func (st *resolveState) selectForPlatform(ctx context.Context, name string, vers
 		contract, err := st.catalog.Contract(ctx, name, candidate)
 		if err != nil {
 			if errors.Is(err, ErrInvalidContract) {
-				noteReject(&firstReject, fmt.Sprintf("%s: broken published contract", candidate.Original()))
+				noteReject(&firstReject, candidate.Original()+": broken published contract")
 
 				continue
 			}
 
-			return "", err
+			return "", fmt.Errorf("read plugin contract: %w", err)
 		}
 
 		if why := st.bundleGate(contract, ""); why != "" {
@@ -334,7 +334,7 @@ func (st *resolveState) resolveAutoPlugin(ctx context.Context, name string) erro
 			return nil
 		}
 
-		return err
+		return fmt.Errorf("list plugin versions: %w", err)
 	}
 
 	if len(versions) == 0 {
@@ -407,7 +407,7 @@ func (st *resolveState) newestReadableContract(ctx context.Context, name string,
 				continue
 			}
 
-			return nil, err
+			return nil, fmt.Errorf("read plugin contract: %w", err)
 		}
 
 		return contract, nil
@@ -427,12 +427,12 @@ func (st *resolveState) selectForModuleVersion(ctx context.Context, name string,
 		contract, err := st.catalog.Contract(ctx, name, candidate)
 		if err != nil {
 			if errors.Is(err, ErrInvalidContract) {
-				noteReject(&firstReject, fmt.Sprintf("%s: broken published contract", candidate.Original()))
+				noteReject(&firstReject, candidate.Original()+": broken published contract")
 
 				continue
 			}
 
-			return "", err
+			return "", fmt.Errorf("read plugin contract: %w", err)
 		}
 
 		why := st.pairingGate(contract, module, moduleVersion)
@@ -560,7 +560,7 @@ func (st *resolveState) resolveExplicitRanges(ctx context.Context, name string, 
 			return fmt.Errorf("--include-plugin %s: plugin is not published under deckhouse-cli/plugins", name)
 		}
 
-		return err
+		return fmt.Errorf("list plugin versions: %w", err)
 	}
 
 	if constraint == nil {
@@ -594,12 +594,12 @@ func (st *resolveState) selectExplicitRanged(ctx context.Context, name pluginNam
 		contract, err := st.catalog.Contract(ctx, name, candidate)
 		if err != nil {
 			if errors.Is(err, ErrInvalidContract) {
-				rejections = append(rejections, fmt.Sprintf("%s: broken published contract", candidate.Original()))
+				rejections = append(rejections, candidate.Original()+": broken published contract")
 
 				continue
 			}
 
-			return err
+			return fmt.Errorf("read plugin contract: %w", err)
 		}
 
 		delta := &selectionDelta{}
@@ -774,7 +774,7 @@ func (st *resolveState) resolveDepFresh(ctx context.Context, req internal.Plugin
 			return fmt.Sprintf("dependency %q is not published in the plugins catalog", req.Name), nil
 		}
 
-		return "", err
+		return "", fmt.Errorf("list plugin versions: %w", err)
 	}
 
 	var firstReject string
@@ -787,12 +787,12 @@ func (st *resolveState) resolveDepFresh(ctx context.Context, req internal.Plugin
 		contract, err := st.catalog.Contract(ctx, req.Name, version)
 		if err != nil {
 			if errors.Is(err, ErrInvalidContract) {
-				noteReject(&firstReject, fmt.Sprintf("%s: broken published contract", version.Original()))
+				noteReject(&firstReject, version.Original()+": broken published contract")
 
 				continue
 			}
 
-			return "", err
+			return "", fmt.Errorf("read plugin contract: %w", err)
 		}
 
 		if why := st.bundleGate(contract, ""); why != "" {

@@ -28,6 +28,8 @@ import (
 	"strings"
 	"time"
 
+	pkgerrors "github.com/pkg/errors"
+
 	"github.com/deckhouse/deckhouse-cli/internal/snapshot/archive"
 )
 
@@ -264,18 +266,24 @@ func tarAtomicWriter(
 	path string,
 ) (*archive.AtomicWriter, error) {
 	if destination == nil {
-		return archive.NewAtomicWriter(path)
+		writer, err := archive.NewAtomicWriter(path)
+		return writer, pkgerrors.WithMessage(err, "stage tar file")
 	}
 
-	return archive.NewRootedAtomicWriter(destination, path)
+	writer, err := archive.NewRootedAtomicWriter(destination, path)
+
+	return writer, pkgerrors.WithMessage(err, "stage tar file")
 }
 
 func tarOpen(destination *archive.RootedDestination, path string) (*os.File, error) {
 	if destination == nil {
-		return os.Open(path)
+		file, err := os.Open(path)
+		return file, pkgerrors.WithMessage(err, "open tar file")
 	}
 
-	return destination.OpenRegular(path)
+	file, err := destination.OpenRegular(path)
+
+	return file, pkgerrors.WithMessage(err, "open tar file")
 }
 
 type tarContextReader struct {

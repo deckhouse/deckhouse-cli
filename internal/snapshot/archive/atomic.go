@@ -27,6 +27,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	pkgerrors "github.com/pkg/errors"
 )
 
 // ErrAtomicReplaceUnsupported reports that the platform cannot provide the
@@ -735,7 +737,8 @@ func (d *RootedDestination) Stat(path string) (os.FileInfo, error) {
 	}
 
 	if relative == "." {
-		return d.source.dir.Stat()
+		info, err := d.source.dir.Stat()
+		return info, pkgerrors.WithMessage(err, "inspect archive directory")
 	}
 
 	parent, err := d.openDirectory(filepath.Dir(relative), false, false)
@@ -748,7 +751,7 @@ func (d *RootedDestination) Stat(path string) (os.FileInfo, error) {
 
 	info, err := parent.root.Lstat(name)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("inspect archive directory: %w", err)
 	}
 
 	if info.Mode()&os.ModeSymlink != 0 {
@@ -766,7 +769,7 @@ func (d *RootedDestination) Stat(path string) (os.FileInfo, error) {
 
 		sourceInfo, statErr := child.dir.Stat()
 		if statErr != nil {
-			return nil, statErr
+			return nil, fmt.Errorf("inspect archive directory: %w", statErr)
 		}
 
 		if !os.SameFile(info, sourceInfo) {
@@ -789,7 +792,7 @@ func (d *RootedDestination) Stat(path string) (os.FileInfo, error) {
 
 	sourceInfo, statErr := file.Stat()
 	if statErr != nil {
-		return nil, statErr
+		return nil, fmt.Errorf("inspect archive directory: %w", statErr)
 	}
 
 	if !os.SameFile(info, sourceInfo) {
@@ -1395,7 +1398,8 @@ func NewRootedAtomicWriter(destination *RootedDestination, path string) (*Atomic
 
 // Write implements io.Writer.
 func (w *AtomicWriter) Write(p []byte) (int, error) {
-	return w.f.Write(p)
+	n, err := w.f.Write(p)
+	return n, pkgerrors.WithMessage(err, "write staged file")
 }
 
 // OpenTempReader opens the unpublished temporary file for validation. The

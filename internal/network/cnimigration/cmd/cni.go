@@ -121,10 +121,7 @@ func NewCmdCniMigrationSwitch() *cobra.Command {
 			}
 		},
 	}
-	cmd.Flags().String("to-cni", "", fmt.Sprintf(
-		"Target CNI provider to switch to. Supported values: %s",
-		strings.Join(supportedCNIs, ", "),
-	))
+	cmd.Flags().String("to-cni", "", "Target CNI provider to switch to. Supported values: "+strings.Join(supportedCNIs, ", "))
 	_ = cmd.MarkFlagRequired("to-cni")
 
 	return cmd

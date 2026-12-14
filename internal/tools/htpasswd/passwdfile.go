@@ -44,7 +44,7 @@ type passwdFile struct {
 func loadPasswdFile(path string) (*passwdFile, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve the PathError for callers using os.IsNotExist.
 	}
 
 	pf := &passwdFile{path: path, mode: defaultFileMode}

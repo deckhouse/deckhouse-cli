@@ -58,7 +58,7 @@ func runLs(ctx context.Context, w io.Writer, src string, fullRef, omitDigestTags
 	if fullRef {
 		r, err := registry.ParseRepository(src, opts)
 		if err != nil {
-			return err
+			return fmt.Errorf("parse repository name: %w", err)
 		}
 
 		repo = r
@@ -69,7 +69,7 @@ func runLs(ctx context.Context, w io.Writer, src string, fullRef, omitDigestTags
 	// half-written `d8 cr ls repo > tags.txt` behind looking complete.
 	tags, err := registry.ListTags(ctx, src, opts)
 	if err != nil {
-		return err
+		return fmt.Errorf("list image tags: %w", err)
 	}
 
 	for _, tag := range tags {
@@ -83,7 +83,7 @@ func runLs(ctx context.Context, w io.Writer, src string, fullRef, omitDigestTags
 		}
 
 		if _, err := fmt.Fprintln(w, line); err != nil {
-			return err
+			return fmt.Errorf("write image tag: %w", err)
 		}
 	}
 

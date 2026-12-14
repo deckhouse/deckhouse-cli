@@ -126,8 +126,8 @@ func (fc failedConstraints) helpfulError(category string) *diagnostic.HelpfulErr
 
 		if constraint := fc[name]; constraint == nil {
 			suggestions = append(suggestions, diagnostic.Suggestion{
-				Cause:     fmt.Sprintf("%s is not installed", safe),
-				Solutions: []string{fmt.Sprintf("install it: d8 dist plugins install %s", safe)},
+				Cause:     safe + " is not installed",
+				Solutions: []string{"install it: d8 dist plugins install " + safe},
 			})
 		} else {
 			suggestions = append(suggestions, diagnostic.Suggestion{
@@ -368,7 +368,7 @@ func (m *Manager) clusterState(ctx context.Context) (*requirements.ClusterState,
 
 	state, err := requirements.LoadClusterState(ctx, kubeCl, dynamicCl, m.logger)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load cluster state: %w", err)
 	}
 
 	m.clusterStateCache = state

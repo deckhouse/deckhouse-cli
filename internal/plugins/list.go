@@ -128,7 +128,7 @@ func (m *Manager) AvailablePlugins(ctx context.Context) ([]RemotePluginInfo, err
 
 	names, err := catalog.ListPluginNames(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list available plugins: %w", err)
 	}
 
 	sort.Strings(names)

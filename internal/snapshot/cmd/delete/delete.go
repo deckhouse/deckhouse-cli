@@ -161,7 +161,7 @@ func Run(log *slog.Logger, cmd *cobra.Command, args []string) error {
 
 	dyn, err := utilk8s.NewDynamicClient(cmd)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize dynamic Kubernetes client: %w", err)
 	}
 
 	return runDelete(ctx, dyn, cmd.OutOrStdout(), opts, log)
@@ -212,7 +212,7 @@ func resolveOptions(cmd *cobra.Command, args []string) (deleteOptions, error) {
 
 		namespace, err = transport.KubeconfigNamespace(kubeconfigPath, contextName)
 		if err != nil {
-			return deleteOptions{}, err
+			return deleteOptions{}, fmt.Errorf("read kubeconfig namespace: %w", err)
 		}
 	}
 

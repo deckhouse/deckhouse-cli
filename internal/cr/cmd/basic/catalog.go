@@ -49,7 +49,7 @@ func runCatalog(ctx context.Context, w io.Writer, src string, fullRef bool, opts
 	// Collected in full before printing, for the reason given in runLs.
 	repos, err := registry.ListCatalog(ctx, src, opts)
 	if err != nil {
-		return err
+		return fmt.Errorf("list registry repositories: %w", err)
 	}
 
 	for _, repo := range repos {
@@ -59,7 +59,7 @@ func runCatalog(ctx context.Context, w io.Writer, src string, fullRef bool, opts
 		}
 
 		if _, err := fmt.Fprintln(w, line); err != nil {
-			return err
+			return fmt.Errorf("write repository name: %w", err)
 		}
 	}
 

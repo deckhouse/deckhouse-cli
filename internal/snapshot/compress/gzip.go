@@ -22,6 +22,7 @@ import (
 	"io"
 
 	kgzip "github.com/klauspost/compress/gzip"
+	pkgerrors "github.com/pkg/errors"
 )
 
 // gzipCodec compresses block-volume frames using gzip encoding.
@@ -55,7 +56,7 @@ func (g *gzipCodec) EncodeStream(dst io.Writer, src io.Reader) error {
 		return fmt.Errorf("gzip: copy: %w", err)
 	}
 
-	return w.Close()
+	return pkgerrors.WithMessage(w.Close(), "finish compressed stream")
 }
 
 // EncodeFrameStream is byte-identical to EncodeFrame(rawBytes) for the bytes

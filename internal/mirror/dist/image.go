@@ -18,6 +18,7 @@ package dist
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/types"
+	pkgerrors "github.com/pkg/errors"
 
 	dkpreg "github.com/deckhouse/deckhouse/pkg/registry"
 
@@ -64,7 +66,7 @@ func pullTag(ctx context.Context, src imageSource, dest *regimage.ImageLayout, t
 			return fmt.Errorf("get image: %w", err)
 		}
 
-		return dest.AddImage(img, tag)
+		return pkgerrors.WithMessage(dest.AddImage(img, tag), "add plugin image to layout")
 	}
 
 	indexManifest, err := result.GetIndexManifest()
@@ -77,7 +79,7 @@ func pullTag(ctx context.Context, src imageSource, dest *regimage.ImageLayout, t
 		return err
 	}
 
-	return dest.AddIndex(idx, tag, ref)
+	return pkgerrors.WithMessage(dest.AddIndex(idx, tag, ref), "add plugin index to layout")
 }
 
 // rebuildIndex reassembles a multi-platform index from its children. Children
@@ -113,7 +115,7 @@ func rebuildIndex(ctx context.Context, src imageSource, indexManifest dkpreg.Ind
 	if annotations := indexManifest.GetAnnotations(); len(annotations) > 0 {
 		annotated, ok := mutate.Annotations(idx, annotations).(v1.ImageIndex)
 		if !ok {
-			return nil, fmt.Errorf("annotate rebuilt index: unexpected mutate result type")
+			return nil, errors.New("annotate rebuilt index: unexpected mutate result type")
 		}
 
 		idx = annotated
@@ -132,7 +134,7 @@ func rebuildIndex(ctx context.Context, src imageSource, indexManifest dkpreg.Ind
 			ArtifactType: subject.GetArtifactType(),
 		}).(v1.ImageIndex)
 		if !ok {
-			return nil, fmt.Errorf("set subject on rebuilt index: unexpected mutate result type")
+			return nil, errors.New("set subject on rebuilt index: unexpected mutate result type")
 		}
 
 		idx = withSubject

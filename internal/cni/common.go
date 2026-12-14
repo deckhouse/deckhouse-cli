@@ -60,7 +60,7 @@ func AskForConfirmation(commandName string) (bool, error) {
 	for {
 		response, err := reader.ReadString('\n')
 		if err != nil {
-			return false, err
+			return false, fmt.Errorf("read confirmation: %w", err)
 		}
 
 		response = strings.ToLower(strings.TrimSpace(response))

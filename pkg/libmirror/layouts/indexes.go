@@ -29,6 +29,7 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/types"
+	pkgerrors "github.com/pkg/errors"
 	"golang.org/x/exp/maps"
 )
 
@@ -106,18 +107,19 @@ var ErrImageNotFound = errors.New("image not found")
 func FindImageByTag(l layout.Path, tag string) (v1.Image, error) {
 	index, err := l.ImageIndex()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load layout index: %w", err)
 	}
 
 	indexManifest, err := index.IndexManifest()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read index manifest: %w", err)
 	}
 
 	for _, imageDescriptor := range indexManifest.Manifests {
 		for key, value := range imageDescriptor.Annotations {
 			if key == "org.opencontainers.image.ref.name" && strings.HasSuffix(value, ":"+tag) {
-				return index.Image(imageDescriptor.Digest)
+				image, err := index.Image(imageDescriptor.Digest)
+				return image, pkgerrors.WithMessage(err, "open image by digest")
 			}
 		}
 	}
@@ -178,12 +180,12 @@ func CreateEmptyImageLayout(path string) (layout.Path, error) {
 func FindImageDescriptorByTag(l layout.Path, tag string) (v1.Descriptor, error) {
 	index, err := l.ImageIndex()
 	if err != nil {
-		return v1.Descriptor{}, err
+		return v1.Descriptor{}, fmt.Errorf("load layout index: %w", err)
 	}
 
 	indexManifest, err := index.IndexManifest()
 	if err != nil {
-		return v1.Descriptor{}, err
+		return v1.Descriptor{}, fmt.Errorf("read index manifest: %w", err)
 	}
 
 	for _, imageDescriptor := range indexManifest.Manifests {
@@ -200,12 +202,12 @@ func FindImageDescriptorByTag(l layout.Path, tag string) (v1.Descriptor, error) 
 func TagImage(l layout.Path, imageDigest v1.Hash, tag string) error {
 	index, err := l.ImageIndex()
 	if err != nil {
-		return err
+		return fmt.Errorf("load layout index: %w", err)
 	}
 
 	indexManifest, err := index.IndexManifest()
 	if err != nil {
-		return err
+		return fmt.Errorf("read index manifest: %w", err)
 	}
 
 	for _, imageDescriptor := range indexManifest.Manifests {

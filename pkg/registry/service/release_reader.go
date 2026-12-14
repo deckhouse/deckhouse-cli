@@ -3,6 +3,7 @@ package service
 import (
 	"archive/tar"
 	"bytes"
+	"fmt"
 	"io"
 )
 
@@ -21,14 +22,14 @@ func (rr *deckhouseReleaseReader) untarMetadata(rc io.Reader) error {
 		}
 
 		if err != nil {
-			return err
+			return fmt.Errorf("read metadata archive entry: %w", err)
 		}
 
 		switch hdr.Name {
 		case "version.json":
 			_, err = io.Copy(rr.versionReader, tr)
 			if err != nil {
-				return err
+				return fmt.Errorf("copy archive entry: %w", err)
 			}
 
 		default:

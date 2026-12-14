@@ -326,7 +326,7 @@ func applyDefaults(cfg Config) Config {
 				exporter.WithAcquisition(&acquisition),
 			)
 			if openErr != nil {
-				return nil, acquisition, openErr
+				return nil, acquisition, fmt.Errorf("open volume export: %w", openErr)
 			}
 
 			return exp, acquisition, nil

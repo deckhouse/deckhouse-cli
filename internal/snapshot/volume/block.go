@@ -30,6 +30,7 @@ import (
 	"strconv"
 	"strings"
 
+	pkgerrors "github.com/pkg/errors"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/deckhouse/deckhouse-cli/internal/dataplane"
@@ -829,7 +830,7 @@ func pinnedPartialChunkSizeReadOnly(
 			return 0, nil
 		}
 
-		return 0, err
+		return 0, fmt.Errorf("open partial chunk: %w", err)
 	}
 
 	info, statErr := part.Stat()
@@ -849,7 +850,7 @@ func pinnedPartialChunkSizeReadOnly(
 			return 0, nil
 		}
 
-		return 0, err
+		return 0, fmt.Errorf("open partial chunk: %w", err)
 	}
 
 	const maxOffsetBytes = 64
@@ -858,7 +859,7 @@ func pinnedPartialChunkSizeReadOnly(
 	closeErr = offsetFile.Close()
 
 	if readErr != nil {
-		return 0, readErr
+		return 0, fmt.Errorf("read partial chunk: %w", readErr)
 	}
 
 	if closeErr != nil {
@@ -1100,34 +1101,37 @@ func blockPathStat(
 	path string,
 ) (os.FileInfo, error) {
 	if destination == nil {
-		return os.Stat(path)
+		info, err := os.Stat(path)
+		return info, pkgerrors.WithMessage(err, "inspect block payload")
 	}
 
-	return destination.Stat(path)
+	info, err := destination.Stat(path)
+
+	return info, pkgerrors.WithMessage(err, "inspect block payload")
 }
 
 func blockPathRemove(destination *archive.RootedDestination, path string) error {
 	if destination == nil {
-		return os.Remove(path)
+		return pkgerrors.WithMessage(os.Remove(path), "remove payload file")
 	}
 
-	return destination.Remove(path)
+	return pkgerrors.WithMessage(destination.Remove(path), "remove payload file")
 }
 
 func blockPathRemoveAll(destination *archive.RootedDestination, path string) error {
 	if destination == nil {
-		return os.RemoveAll(path)
+		return pkgerrors.WithMessage(os.RemoveAll(path), "remove block payload files")
 	}
 
-	return destination.RemoveAll(path)
+	return pkgerrors.WithMessage(destination.RemoveAll(path), "remove block payload files")
 }
 
 func blockPathEnsureDir(destination *archive.RootedDestination, path string) error {
 	if destination == nil {
-		return archive.EnsureDir(path)
+		return pkgerrors.WithMessage(archive.EnsureDir(path), "create block payload directory")
 	}
 
-	return destination.EnsureDir(path)
+	return pkgerrors.WithMessage(destination.EnsureDir(path), "create block payload directory")
 }
 
 func blockPathOpen(
@@ -1135,10 +1139,13 @@ func blockPathOpen(
 	path string,
 ) (*os.File, error) {
 	if destination == nil {
-		return os.Open(path)
+		file, err := os.Open(path)
+		return file, pkgerrors.WithMessage(err, "open block payload")
 	}
 
-	return destination.OpenRegular(path)
+	file, err := destination.OpenRegular(path)
+
+	return file, pkgerrors.WithMessage(err, "open block payload")
 }
 
 func blockPathOpenAppend(
@@ -1146,10 +1153,13 @@ func blockPathOpenAppend(
 	path string,
 ) (*os.File, error) {
 	if destination == nil {
-		return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		return file, pkgerrors.WithMessage(err, "open block payload for append")
 	}
 
-	return destination.OpenRegularFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	file, err := destination.OpenRegularFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+
+	return file, pkgerrors.WithMessage(err, "open block payload for append")
 }
 
 func blockPathAtomicWriter(
@@ -1157,10 +1167,13 @@ func blockPathAtomicWriter(
 	path string,
 ) (*archive.AtomicWriter, error) {
 	if destination == nil {
-		return archive.NewAtomicWriter(path)
+		writer, err := archive.NewAtomicWriter(path)
+		return writer, pkgerrors.WithMessage(err, "stage block payload")
 	}
 
-	return archive.NewRootedAtomicWriter(destination, path)
+	writer, err := archive.NewRootedAtomicWriter(destination, path)
+
+	return writer, pkgerrors.WithMessage(err, "stage block payload")
 }
 
 func blockPathTruncate(
@@ -1169,12 +1182,12 @@ func blockPathTruncate(
 	size int64,
 ) error {
 	if destination == nil {
-		return os.Truncate(path, size)
+		return pkgerrors.WithMessage(os.Truncate(path, size), "truncate block payload")
 	}
 
 	file, err := destination.OpenRegularFile(path, os.O_WRONLY, 0)
 	if err != nil {
-		return err
+		return fmt.Errorf("open block payload for truncation: %w", err)
 	}
 
 	truncateErr := file.Truncate(size)
@@ -1185,10 +1198,13 @@ func blockPathTruncate(
 
 func blockPathReadFile(destination *archive.RootedDestination, path string) ([]byte, error) {
 	if destination == nil {
-		return os.ReadFile(path)
+		data, err := os.ReadFile(path)
+		return data, pkgerrors.WithMessage(err, "read block payload file")
 	}
 
-	return destination.ReadFile(path)
+	data, err := destination.ReadFile(path)
+
+	return data, pkgerrors.WithMessage(err, "read block payload file")
 }
 
 func blockPathWriteAtomic(
@@ -1197,10 +1213,10 @@ func blockPathWriteAtomic(
 	reader io.Reader,
 ) error {
 	if destination == nil {
-		return archive.WriteFileAtomic(path, reader)
+		return pkgerrors.WithMessage(archive.WriteFileAtomic(path, reader), "write block payload file")
 	}
 
-	return archive.WriteFileAtomicRooted(context.Background(), destination, path, reader)
+	return pkgerrors.WithMessage(archive.WriteFileAtomicRooted(context.Background(), destination, path, reader), "write block payload file")
 }
 
 func readChunkMeta(
@@ -1209,10 +1225,13 @@ func readChunkMeta(
 	dir string,
 ) (archive.ChunkMeta, bool, error) {
 	if destination == nil {
-		return archive.ReadChunkMeta(dir)
+		meta, found, err := archive.ReadChunkMeta(dir)
+		return meta, found, pkgerrors.WithMessage(err, "read block chunk metadata")
 	}
 
-	return destination.ReadChunkMeta(ctx, dir)
+	meta, found, err := destination.ReadChunkMeta(ctx, dir)
+
+	return meta, found, pkgerrors.WithMessage(err, "read block chunk metadata")
 }
 
 func writeChunkMeta(
@@ -1222,8 +1241,8 @@ func writeChunkMeta(
 	meta archive.ChunkMeta,
 ) error {
 	if destination == nil {
-		return archive.WriteChunkMeta(dir, meta)
+		return pkgerrors.WithMessage(archive.WriteChunkMeta(dir, meta), "write block chunk metadata")
 	}
 
-	return destination.WriteChunkMeta(ctx, dir, meta)
+	return pkgerrors.WithMessage(destination.WriteChunkMeta(ctx, dir, meta), "write block chunk metadata")
 }

@@ -80,7 +80,7 @@ func (c *Client) Healthz(ctx context.Context) (string, error) {
 func (c *Client) Readyz(ctx context.Context) (Readiness, error) {
 	resp, err := c.transport.Get(ctx, "/readyz", nil)
 	if err != nil {
-		return Readiness{}, err
+		return Readiness{}, fmt.Errorf("request readiness status: %w", err)
 	}
 
 	message := strings.TrimSpace(string(resp.Body))
@@ -251,7 +251,7 @@ func (c *Client) Snapshots(ctx context.Context, name string) (Snapshots, error) 
 func (c *Client) get(ctx context.Context, path string, query url.Values) ([]byte, error) {
 	resp, err := c.transport.Get(ctx, path, query)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("request Deckhouse API: %w", err)
 	}
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {

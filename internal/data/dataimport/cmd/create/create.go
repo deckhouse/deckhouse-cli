@@ -18,6 +18,7 @@ package create
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -25,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"sigs.k8s.io/yaml"
 
@@ -57,7 +59,7 @@ func NewCommand(ctx context.Context, log *slog.Logger) *cobra.Command {
 		},
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) != 1 {
-				return fmt.Errorf("invalid arguments")
+				return errors.New("invalid arguments")
 			}
 
 			return nil
@@ -87,7 +89,7 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 
 	sc, err := safeClient.NewSafeClient(flags)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize Kubernetes client: %w", err)
 	}
 
 	data, err := readManifest(cmd.InOrStdin(), pvcFilePath)
@@ -111,7 +113,7 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 	if namespace == "" {
 		namespace, err = sc.Namespace()
 		if err != nil {
-			return err
+			return fmt.Errorf("resolve namespace: %w", err)
 		}
 	}
 
@@ -120,21 +122,21 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 	// permission instead — which a user holding rights in one namespace does not have.
 	backend, rtClient, err := util.ResolveClientFunc(ctx, sc, namespace, log)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve DataImport client: %w", err)
 	}
 
 	publishFlag, err := dataio.ParsePublishFlag(cmd.Flags())
 	if err != nil {
-		return err
+		return fmt.Errorf("parse publish option: %w", err)
 	}
 
 	publish, err := dataio.ResolvePublish(ctx, publishFlag, rtClient, sc, log)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve publish mode: %w", err)
 	}
 
 	if err := util.CreateDataImport(ctx, backend, name, namespace, ttl, publish, wffc, pvcSpec, rtClient); err != nil {
-		return err
+		return fmt.Errorf("create DataImport: %w", err)
 	}
 
 	log.Info("DataImport created", slog.String("name", name), slog.String("namespace", namespace))
@@ -152,5 +154,7 @@ func readManifest(stdin io.Reader, path string) ([]byte, error) {
 		return data, nil
 	}
 
-	return os.ReadFile(path)
+	data, err := os.ReadFile(path)
+
+	return data, pkgerrors.WithMessage(err, "read import manifest")
 }

@@ -3,6 +3,7 @@ package util
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	pkgerrors "github.com/pkg/errors"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrlrtclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -61,12 +63,12 @@ func ResolveClient(
 ) (dataapi.Backend, ctrlrtclient.Client, error) {
 	backend, err := dataapi.Resolve(ctx, sClient.RESTConfig(), dataapi.ResourceDataImports, namespace, log)
 	if err != nil {
-		return dataapi.Backend{}, nil, err
+		return dataapi.Backend{}, nil, fmt.Errorf("discover DataImport API: %w", err)
 	}
 
 	rtClient, err := sClient.NewRTClient(v1alpha1.AddToSchemeFor(backend.GroupVersion))
 	if err != nil {
-		return dataapi.Backend{}, nil, err
+		return dataapi.Backend{}, nil, fmt.Errorf("create Kubernetes resource client: %w", err)
 	}
 
 	return backend, rtClient, nil
@@ -100,7 +102,7 @@ func DeleteDataImport(ctx context.Context, diName, namespace string, rtClient ct
 	}
 	err := rtClient.Delete(ctx, diObj)
 
-	return err
+	return pkgerrors.WithMessage(err, "delete DataImport")
 }
 
 // CreateDataImport creates a DataImport that streams the uploaded bytes into a newly created PVC,
@@ -282,7 +284,7 @@ func PrepareUpload(
 
 	rtClient, err := sClient.NewRTClient(v1alpha1.AddToSchemeFor(backend.GroupVersion))
 	if err != nil {
-		return "", "", "", nil, err
+		return "", "", "", nil, fmt.Errorf("create Kubernetes resource client: %w", err)
 	}
 
 	// Fetch the current state so we can reconcile Spec.Publish before waiting.
@@ -314,17 +316,17 @@ func PrepareUpload(
 	switch {
 	case publish:
 		if diObj.Status.PublicURL == "" {
-			return "", "", "", nil, fmt.Errorf("empty PublicURL")
+			return "", "", "", nil, errors.New("empty PublicURL")
 		}
 
 		podURL, err = dataio.ResolvePublicURL(log, sClient.RESTConfig(), sClient.PublishPort(), diObj.Status.PublicURL)
 		if err != nil {
-			return "", "", "", nil, err
+			return "", "", "", nil, fmt.Errorf("resolve public transfer URL: %w", err)
 		}
 	case diObj.Status.URL != "":
 		podURL = diObj.Status.URL
 	default:
-		return "", "", "", nil, fmt.Errorf("invalid URL")
+		return "", "", "", nil, errors.New("invalid URL")
 	}
 
 	volumeMode = diObj.Status.VolumeMode
@@ -332,12 +334,12 @@ func PrepareUpload(
 	case "Filesystem":
 		url, err = neturl.JoinPath(podURL, "api/v1/files")
 		if err != nil {
-			return "", "", "", nil, err
+			return "", "", "", nil, fmt.Errorf("build filesystem endpoint URL: %w", err)
 		}
 	case "Block":
 		url, err = neturl.JoinPath(podURL, "api/v1/block")
 		if err != nil {
-			return "", "", "", nil, err
+			return "", "", "", nil, fmt.Errorf("build block endpoint URL: %w", err)
 		}
 	default:
 		return "", "", "", nil, fmt.Errorf("%w: '%s'", dataio.ErrUnsupportedVolumeMode, volumeMode)
@@ -372,12 +374,12 @@ func PostFinished(ctx context.Context, httpClient *safeClient.SafeClient, baseUR
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, finishedURL, nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("build upload completion request: %w", err)
 	}
 
 	resp, err := httpClient.HTTPDo(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("send upload completion request: %w", err)
 	}
 
 	defer func() {
@@ -406,7 +408,7 @@ func EnsureDataImportPublish(
 	}
 
 	if diObj == nil {
-		return fmt.Errorf("nil DataImport")
+		return errors.New("nil DataImport")
 	}
 
 	if diObj.Spec.Publish == publish {
@@ -460,12 +462,12 @@ func ProbeUploadState(
 ) (UploadState, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, targetURL, nil)
 	if err != nil {
-		return UploadState{}, err
+		return UploadState{}, fmt.Errorf("build upload probe: %w", err)
 	}
 
 	resp, err := httpClient.HTTPDo(req)
 	if err != nil {
-		return UploadState{}, err
+		return UploadState{}, fmt.Errorf("probe upload state: %w", err)
 	}
 
 	defer func() {
@@ -493,7 +495,7 @@ func ProbeUploadState(
 
 		offset, perr := strconv.ParseInt(next, 10, 64)
 		if perr != nil || offset < 0 {
-			return UploadState{}, fmt.Errorf("invalid X-Next-Offset header")
+			return UploadState{}, errors.New("invalid X-Next-Offset header")
 		}
 
 		state.OffsetKnown = true

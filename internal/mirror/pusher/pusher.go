@@ -28,6 +28,7 @@ import (
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
+	pkgerrors "github.com/pkg/errors"
 
 	dkplog "github.com/deckhouse/deckhouse/pkg/log"
 	client "github.com/deckhouse/deckhouse/pkg/registry"
@@ -136,7 +137,7 @@ func pushManifest(ctx context.Context, index v1.ImageIndex, desc v1.Descriptor, 
 			return fmt.Errorf("read image index from layout: %w", err)
 		}
 
-		return dest.PushIndex(ctx, tag, idx)
+		return pkgerrors.WithMessage(dest.PushIndex(ctx, tag, idx), "push image index")
 	}
 
 	img, err := index.Image(desc.Digest)
@@ -144,7 +145,7 @@ func pushManifest(ctx context.Context, index v1.ImageIndex, desc v1.Descriptor, 
 		return fmt.Errorf("read image from layout: %w", err)
 	}
 
-	return dest.PushImage(ctx, tag, img)
+	return pkgerrors.WithMessage(dest.PushImage(ctx, tag, img), "push image")
 }
 
 // dedupManifestsByShortTag filters and deduplicates manifests for pushing.

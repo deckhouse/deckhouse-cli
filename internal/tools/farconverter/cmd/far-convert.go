@@ -17,6 +17,7 @@ limitations under the License.
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -47,7 +48,7 @@ func NewCommand() *cobra.Command {
 			}
 
 			if !s.Mode().IsRegular() {
-				return fmt.Errorf("Argument must point to the rules YAML file")
+				return errors.New("Argument must point to the rules YAML file")
 			}
 
 			return nil

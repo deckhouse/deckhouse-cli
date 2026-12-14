@@ -174,7 +174,7 @@ func runTokenExchange(flags *tokenExchangeFlags) error {
 
 	resp, err := client.Exchange()
 	if err != nil {
-		return err
+		return fmt.Errorf("exchange subject token: %w", err)
 	}
 
 	switch flags.output {

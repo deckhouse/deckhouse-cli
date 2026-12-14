@@ -31,6 +31,7 @@ import (
 	"sync"
 	"time"
 
+	pkgerrors "github.com/pkg/errors"
 	kubeerrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -541,7 +542,7 @@ func (c *clusterVolumeImporter) alignDataImportSpec(ctx context.Context, ri dyna
 	})
 	if err != nil {
 		if errors.Is(err, errDataImportRecheck) || errors.Is(err, ErrForeignDataImport) {
-			return err
+			return fmt.Errorf("update DataImport specification: %w", err)
 		}
 
 		return fmt.Errorf("patch DataImport %s/%s spec: %w", existing.GetNamespace(), existing.GetName(), err)
@@ -678,7 +679,9 @@ func (c *clusterVolumeImporter) uploadEndpoint(di *unstructured.Unstructured) (s
 		config = c.sc.RESTConfig()
 	}
 
-	return dataio.ResolvePublicURL(c.log, config, c.publishPort, url)
+	endpoint, err := dataio.ResolvePublicURL(c.log, config, c.publishPort, url)
+
+	return endpoint, pkgerrors.WithMessage(err, "resolve public transfer URL")
 }
 
 func verifyLeafPayloadCurrent(ctx context.Context, leaf PlannedNode) error {
@@ -688,7 +691,7 @@ func verifyLeafPayloadCurrent(ctx context.Context, leaf PlannedNode) error {
 
 	handle, err := leaf.archiveView.OpenVerifiedFile(ctx, leaf.payloadFile)
 	if err != nil {
-		return err
+		return fmt.Errorf("open verified volume payload: %w", err)
 	}
 
 	verifyErr := handle.Verify(ctx)
@@ -840,7 +843,7 @@ func verifyPayloadHandle(ctx context.Context, handle *archive.VerifiedHandle) er
 		return nil
 	}
 
-	return handle.Verify(ctx)
+	return pkgerrors.WithMessage(handle.Verify(ctx), "verify payload identity")
 }
 
 // uploadClient materializes one isolated authenticated transport stack that trusts
@@ -1656,7 +1659,7 @@ func putBlockRawWithPayloadLimit(
 
 		req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, io.NopCloser(section))
 		if err != nil {
-			return offset, err
+			return offset, fmt.Errorf("build block upload request: %w", err)
 		}
 
 		req.ContentLength = requestEnd - offset
@@ -1783,7 +1786,7 @@ func putBlockCompressedWithDependencies(
 
 		req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, io.NopCloser(bodyReader))
 		if err != nil {
-			return offset, err
+			return offset, fmt.Errorf("build block upload request: %w", err)
 		}
 
 		// net/http only auto-detects Content-Length for *bytes.Buffer/*bytes.Reader/
@@ -2359,12 +2362,12 @@ func discardDecoded(ctx context.Context, r io.Reader, count int64) (int64, error
 func headBlockOffset(ctx context.Context, httpClient httpDoer, url string, totalSize int64) (int64, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("build block offset request: %w", err)
 	}
 
 	resp, err := httpClient.HTTPDo(req)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("request block offset: %w", err)
 	}
 
 	if err := drainAndCloseResponseBody(resp); err != nil {
@@ -2547,12 +2550,12 @@ func postFinished(ctx context.Context, httpClient httpDoer, baseURL string) erro
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, finishedURL, nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("build import completion request: %w", err)
 	}
 
 	resp, err := httpClient.HTTPDo(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("send import completion request: %w", err)
 	}
 
 	if err := drainAndCloseResponseBody(resp); err != nil {

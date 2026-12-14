@@ -259,7 +259,7 @@ func serves(lister ResourceLister, gv schema.GroupVersion, resource string) (boo
 			return false, nil
 		}
 
-		return false, err
+		return false, fmt.Errorf("discover API group version: %w", err)
 	}
 
 	if list == nil {

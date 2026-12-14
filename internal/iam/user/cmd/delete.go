@@ -21,6 +21,7 @@ import (
 	"fmt"
 
 	"github.com/hashicorp/go-multierror"
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -57,7 +58,7 @@ func newDeleteCommand() *cobra.Command {
 
 			dyn, err := utilk8s.NewDynamicClient(cmd)
 			if err != nil {
-				return err
+				return fmt.Errorf("initialize dynamic Kubernetes client: %w", err)
 			}
 
 			// Order matters: cleanup runs BEFORE Delete so a failure in either
@@ -159,7 +160,7 @@ func removeUserFromGroup(ctx context.Context, groupClient dynamic.NamespaceableR
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		obj, err := groupClient.Get(ctx, groupName, metav1.GetOptions{})
 		if err != nil {
-			return err
+			return fmt.Errorf("read group membership: %w", err)
 		}
 
 		raw, _, _ := unstructured.NestedSlice(obj.Object, "spec", "members")
@@ -192,7 +193,7 @@ func removeUserFromGroup(ctx context.Context, groupClient dynamic.NamespaceableR
 		// Surface conflict errors raw so retry.RetryOnConflict can classify
 		// and retry them on a fresh Get.
 		if _, err := groupClient.Update(ctx, obj, metav1.UpdateOptions{}); err != nil {
-			return err
+			return err //nolint:wrapcheck // Return the API error to RetryOnConflict.
 		}
 
 		removed = true
@@ -200,7 +201,7 @@ func removeUserFromGroup(ctx context.Context, groupClient dynamic.NamespaceableR
 		return nil
 	})
 
-	return removed, err
+	return removed, pkgerrors.WithMessage(err, "remove user from group")
 }
 
 func groupContainsMember(obj *unstructured.Unstructured, kindStr, name string) bool {

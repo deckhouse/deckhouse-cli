@@ -25,6 +25,7 @@ import (
 	"io"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -502,7 +503,7 @@ func (svc *Service) discoverModuleNames(ctx context.Context) ([]string, error) {
 			// (--proxy-registry needs --include-module). Surface a clear
 			// error so a future refactor of the CLI layer doesn't silently
 			// degrade into a no-op pull.
-			return nil, fmt.Errorf("--proxy-registry requires a whitelist of modules (--include-module)")
+			return nil, errors.New("--proxy-registry requires a whitelist of modules (--include-module)")
 		}
 
 		return svc.options.Filter.ModuleNames(), nil
@@ -804,11 +805,11 @@ func extractVersionJSON(img interface{ Extract() io.ReadCloser }) (*versionJSON,
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
-			return nil, fmt.Errorf("version.json not found in image")
+			return nil, errors.New("version.json not found in image")
 		}
 
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read version metadata archive: %w", err)
 		}
 
 		if hdr.Name == "version.json" {
@@ -871,7 +872,7 @@ func (svc *Service) findExtraImages(ctx context.Context, moduleName string, vers
 			case float64:
 				imageTag = fmt.Sprintf("%.0f", v)
 			case int:
-				imageTag = fmt.Sprintf("%d", v)
+				imageTag = strconv.Itoa(v)
 			case string:
 				imageTag = v
 			default:
@@ -929,7 +930,7 @@ func (svc *Service) getExtraImagesJSON(ctx context.Context, moduleName, tag stri
 				}
 
 				// Transient error: let RunTask retry
-				return err
+				return fmt.Errorf("get extra images list: %w", err)
 			}
 
 			// Read extra_images.json out of the image
@@ -953,7 +954,7 @@ func (svc *Service) getExtraImagesJSON(ctx context.Context, moduleName, tag stri
 
 	// If retry failed
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read extra images metadata: %w", err)
 	}
 
 	// Version has no extra images
@@ -1106,11 +1107,11 @@ func extractImagesDigestsJSON(img interface{ Extract() io.ReadCloser }) ([]strin
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
-			return nil, fmt.Errorf("images_digests.json not found in image")
+			return nil, errors.New("images_digests.json not found in image")
 		}
 
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read image digests archive: %w", err)
 		}
 
 		if hdr.Name == "images_digests.json" {
@@ -1154,7 +1155,7 @@ func (svc *Service) applyChannelAliases(moduleName string) error {
 				continue
 			}
 
-			return err
+			return fmt.Errorf("find image for channel alias: %w", err)
 		}
 
 		var channels []string
@@ -1168,7 +1169,7 @@ func (svc *Service) applyChannelAliases(moduleName string) error {
 
 		for _, channel := range channels {
 			if err := layouts.TagImage(moduleLayout.ModulesReleaseChannels.Path(), desc.Digest, channel); err != nil {
-				return err
+				return fmt.Errorf("tag channel alias: %w", err)
 			}
 		}
 	}
@@ -1202,7 +1203,7 @@ func (svc *Service) packModules(ctx context.Context, modules []moduleData) error
 			continue
 		}
 
-		if err := logger.Process(fmt.Sprintf("Pack %s", pkgName), func() error {
+		if err := logger.Process("Pack "+pkgName, func() error {
 			// Pack from the module's working directory with prefix to create correct registry structure.
 			// This ensures the tar contains paths like "modules/<name>/index.json" instead of just "index.json".
 			moduleDir := filepath.Join(svc.layout.workingDir, module.name)

@@ -90,7 +90,7 @@ func (c *canonicalGrantSpec) JSON() (string, error) {
 	// encoding/json sorts map keys, so LabelMatch is already deterministic.
 	data, err := json.Marshal(&cpy)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("encode service reference: %w", err)
 	}
 
 	return string(data), nil

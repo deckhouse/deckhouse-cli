@@ -22,6 +22,8 @@ import (
 	"fmt"
 	"log/slog"
 
+	pkgerrors "github.com/pkg/errors"
+
 	"github.com/deckhouse/deckhouse-cli/internal/dataplane"
 	"github.com/deckhouse/deckhouse-cli/internal/snapshot/archive"
 )
@@ -115,7 +117,7 @@ func resumeUpload(ctx context.Context, log *slog.Logger, subject string, attempt
 			errors.Is(err, errUploadUnauthorized)
 	}
 
-	return dataplane.NewRetrier(policy).Resume(ctx, log, subject, attempt)
+	return pkgerrors.WithMessage(dataplane.NewRetrier(policy).Resume(ctx, log, subject, attempt), "resume snapshot upload")
 }
 
 // worthAsking reports whether err is one whose meaning has to be settled by

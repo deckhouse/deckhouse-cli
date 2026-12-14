@@ -35,14 +35,14 @@ func WriteEntriesText(w io.Writer, entries []imagefs.Entry, long bool) error {
 
 		if long {
 			if _, err := fmt.Fprintf(w, "%-11s %8s  %s\n", e.ModeStr, HumanSize(e.Size), path); err != nil {
-				return err
+				return fmt.Errorf("write filesystem entry: %w", err)
 			}
 
 			continue
 		}
 
 		if _, err := fmt.Fprintln(w, path); err != nil {
-			return err
+			return fmt.Errorf("write filesystem entry: %w", err)
 		}
 	}
 

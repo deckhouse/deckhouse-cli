@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -32,7 +33,7 @@ type Data struct {
 // Files are parsed as Go templates and executed with the given data structure.
 func Bootstrap(out string, opts Options, logger *logs.Logger) error {
 	if out == "" {
-		return fmt.Errorf("output path cannot be empty")
+		return errors.New("output path cannot be empty")
 	}
 
 	logger.Info("✨ Bootstrap package '%s' (%s) to %s", opts.Data.PackageName, opts.Data.PackageType, out)

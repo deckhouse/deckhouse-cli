@@ -18,6 +18,7 @@ package access
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"sort"
 	"strings"
@@ -43,7 +44,7 @@ func generateGrantName(spec *canonicalGrantSpec) (string, error) {
 	}
 
 	h := sha256.Sum256([]byte(jsonStr))
-	hash8 := fmt.Sprintf("%x", h[:4])
+	hash8 := hex.EncodeToString(h[:4])
 
 	body := fmt.Sprintf("d8-access-%s-%s-%s-%s",
 		strings.ToLower(string(spec.SubjectKind)),

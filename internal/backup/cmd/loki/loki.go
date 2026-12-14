@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -240,7 +241,7 @@ func (c *CurlRequest) GenerateCurlCommand() []string {
 	}
 
 	if c.AuthToken != "" {
-		curlParts = append(curlParts, []string{"-H", fmt.Sprintf("Authorization: Bearer %s", c.AuthToken)}...)
+		curlParts = append(curlParts, []string{"-H", "Authorization: Bearer " + c.AuthToken}...)
 	}
 
 	return curlParts
@@ -252,12 +253,12 @@ func getLogTimestamp(config *rest.Config, kubeCl kubernetes.Interface, fullComma
 
 		podName, err := utilk8s.GetDeckhousePod(kubeCl)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, fmt.Errorf("find Deckhouse pod: %w", err)
 		}
 
 		executor, err := utilk8s.ExecInPod(config, kubeCl, fullCommand, podName, namespaceDeckhouse, containerName)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, fmt.Errorf("prepare command in Deckhouse pod: %w", err)
 		}
 
 		if err = executor.StreamWithContext(
@@ -267,10 +268,11 @@ func getLogTimestamp(config *rest.Config, kubeCl kubernetes.Interface, fullComma
 				Stderr: &stderr,
 			}); err != nil {
 			fmt.Fprint(os.Stderr, strings.Join(fullCommand, " "))
-			return nil, nil, err
+			return nil, nil, fmt.Errorf("stream log timestamp: %w", err)
 		}
 
-		if apiURLLoki == fmt.Sprintf("%s/series", lokiURL) {
+		switch apiURLLoki {
+		case lokiURL + "/series":
 			var series SeriesAPI
 
 			if !json.Valid(stdout.Bytes()) {
@@ -283,7 +285,7 @@ func getLogTimestamp(config *rest.Config, kubeCl kubernetes.Interface, fullComma
 			}
 
 			return nil, &series, nil
-		} else if apiURLLoki == fmt.Sprintf("%s/query_range", lokiURL) {
+		case lokiURL + "/query_range":
 			var queryRange QueryRange
 
 			if !json.Valid(stdout.Bytes()) {
@@ -334,7 +336,7 @@ func fetchEndTimestampFromLoki(config *rest.Config, kubeCl kubernetes.Interface,
 	}
 
 	if len(response.Data.Result) == 0 || len(response.Data.Result[0].Values) == 0 {
-		return 0, fmt.Errorf("no logs found in Loki, cannot determine end timestamp")
+		return 0, errors.New("no logs found in Loki, cannot determine end timestamp")
 	}
 
 	ts, err := strconv.ParseInt(response.Data.Result[0].Values[0][0], 10, 64)

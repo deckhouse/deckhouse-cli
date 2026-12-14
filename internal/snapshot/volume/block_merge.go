@@ -128,7 +128,7 @@ func mergeBlockChunks(
 	for i := range numChunks {
 		p := filepath.Join(chunkDir, archive.ChunkFileName(i, ext))
 
-		_, err := blockStat(destination, p)
+		_, err := blockPathStat(destination, p)
 		if errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("chunk %d (%s): %w", i, p, ErrMissingChunk)
 		}
@@ -158,7 +158,7 @@ func mergeBlockChunks(
 	// Chunks remain the recovery source until the verified final artifact is
 	// durably published. A removal error therefore leaves both the verified
 	// final and the redundant chunks for the pipeline's already-merged cleanup.
-	if err := blockRemoveAll(destination, chunkDir); err != nil {
+	if err := blockPathRemoveAll(destination, chunkDir); err != nil {
 		return fmt.Errorf("remove chunk dir %s: %w", chunkDir, err)
 	}
 
@@ -178,7 +178,7 @@ func mergeByConcatenation(
 	numChunks int,
 	ext string,
 ) (*archive.AtomicWriter, error) {
-	aw, err := blockAtomicWriter(destination, outPath)
+	aw, err := blockPathAtomicWriter(destination, outPath)
 	if err != nil {
 		return nil, fmt.Errorf("open atomic writer for %s: %w", outPath, err)
 	}
@@ -210,7 +210,7 @@ func commitEmptyBlock(
 	destination *archive.RootedDestination,
 	chunkDir, outPath string,
 ) error {
-	aw, err := blockAtomicWriter(destination, outPath)
+	aw, err := blockPathAtomicWriter(destination, outPath)
 	if err != nil {
 		return fmt.Errorf("open atomic writer for %s: %w", outPath, err)
 	}
@@ -221,7 +221,7 @@ func commitEmptyBlock(
 		return fmt.Errorf("commit empty %s: %w", outPath, err)
 	}
 
-	if err := blockRemoveAll(destination, chunkDir); err != nil {
+	if err := blockPathRemoveAll(destination, chunkDir); err != nil {
 		return fmt.Errorf("remove chunk dir %s: %w", chunkDir, err)
 	}
 
@@ -239,7 +239,7 @@ func verifyPendingBlock(
 ) error {
 	reader, err := aw.OpenTempReader()
 	if err != nil {
-		return err
+		return fmt.Errorf("open pending block chunk: %w", err)
 	}
 
 	verifyErr := verifyDecodedReader(ctx, reader, outPath, ext, wantSize)
@@ -372,50 +372,15 @@ func (v *decodedLengthVerifier) Write(p []byte) (int, error) {
 
 // copyFile copies the contents of src into dst.
 func copyFile(destination *archive.RootedDestination, dst io.Writer, src string) error {
-	f, err := blockOpen(destination, src)
+	f, err := blockPathOpen(destination, src)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 
 	if _, err := io.Copy(dst, f); err != nil {
-		return err
+		return fmt.Errorf("copy volume file: %w", err)
 	}
 
 	return nil
-}
-
-func blockStat(destination *archive.RootedDestination, path string) (os.FileInfo, error) {
-	if destination == nil {
-		return os.Stat(path)
-	}
-
-	return destination.Stat(path)
-}
-
-func blockRemoveAll(destination *archive.RootedDestination, path string) error {
-	if destination == nil {
-		return os.RemoveAll(path)
-	}
-
-	return destination.RemoveAll(path)
-}
-
-func blockAtomicWriter(
-	destination *archive.RootedDestination,
-	path string,
-) (*archive.AtomicWriter, error) {
-	if destination == nil {
-		return archive.NewAtomicWriter(path)
-	}
-
-	return archive.NewRootedAtomicWriter(destination, path)
-}
-
-func blockOpen(destination *archive.RootedDestination, path string) (*os.File, error) {
-	if destination == nil {
-		return os.Open(path)
-	}
-
-	return destination.OpenRegular(path)
 }

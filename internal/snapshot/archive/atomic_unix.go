@@ -24,11 +24,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	pkgerrors "github.com/pkg/errors"
 )
 
 type durableDir interface {
-	OpenRoot(string) (durableDir, error)
-	Mkdir(string, os.FileMode) error
+	OpenRoot(name string) (durableDir, error)
+	Mkdir(name string, mode os.FileMode) error
 	Sync() error
 	Close() error
 }
@@ -43,7 +45,7 @@ type durableDirStep struct {
 }
 
 func renameDurably(oldPath, newPath string) error {
-	return os.Rename(oldPath, newPath)
+	return pkgerrors.WithMessage(os.Rename(oldPath, newPath), "rename staged file")
 }
 
 func renameRootedDurably(oldRoot *os.Root, oldName string, newRoot *os.Root, newName string) error {
@@ -56,32 +58,32 @@ func renameRootedDurably(oldRoot *os.Root, oldName string, newRoot *os.Root, new
 		return fmt.Errorf("rooted atomic rename crosses directories: %w", ErrNonRegularArchiveArtifact)
 	}
 
-	return oldRoot.Rename(oldName, newName)
+	return pkgerrors.WithMessage(oldRoot.Rename(oldName, newName), "rename staged file")
 }
 
 func sameRootedDirectory(left, right *os.Root) (bool, error) {
 	leftFile, err := left.Open(".")
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("open directory for comparison: %w", err)
 	}
 
 	defer func() { _ = leftFile.Close() }()
 
 	rightFile, err := right.Open(".")
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("open directory for comparison: %w", err)
 	}
 
 	defer func() { _ = rightFile.Close() }()
 
 	leftInfo, err := leftFile.Stat()
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("inspect directory for comparison: %w", err)
 	}
 
 	rightInfo, err := rightFile.Stat()
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("inspect directory for comparison: %w", err)
 	}
 
 	return os.SameFile(leftInfo, rightInfo), nil
@@ -90,16 +92,16 @@ func sameRootedDirectory(left, right *os.Root) (bool, error) {
 func syncRootedDirectory(root *os.Root) error {
 	file, err := root.Open(".")
 	if err != nil {
-		return err
+		return fmt.Errorf("open directory for sync: %w", err)
 	}
 
 	if err := file.Sync(); err != nil {
 		_ = file.Close()
 
-		return err
+		return fmt.Errorf("sync directory: %w", err)
 	}
 
-	return file.Close()
+	return pkgerrors.WithMessage(file.Close(), "close synced directory")
 }
 
 // syncDir makes preceding renames and creates visible after a power loss.
@@ -115,7 +117,7 @@ func syncDir(path string) error {
 		return fmt.Errorf("syncing dir %s: %w", path, err)
 	}
 
-	return d.Close()
+	return pkgerrors.WithMessage(d.Close(), "close synced directory")
 }
 
 func ensureDirDurably(path string) error {
@@ -139,14 +141,14 @@ func durableDirPath(path string) (string, []string, error) {
 
 	absolutePath, err := filepath.Abs(path)
 	if err != nil {
-		return "", nil, err
+		return "", nil, fmt.Errorf("resolve durable directory path: %w", err)
 	}
 
 	rootPath := string(filepath.Separator)
 
 	relativePath, err := filepath.Rel(rootPath, absolutePath)
 	if err != nil {
-		return "", nil, err
+		return "", nil, fmt.Errorf("resolve relative directory path: %w", err)
 	}
 
 	if relativePath == "." {
@@ -238,31 +240,31 @@ func wrapDurableDirCloseError(path string, err error) error {
 func (d *rootedDurableDir) OpenRoot(name string) (durableDir, error) {
 	root, err := d.root.OpenRoot(name)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open directory root: %w", err)
 	}
 
 	return &rootedDurableDir{root: root}, nil
 }
 
 func (d *rootedDurableDir) Mkdir(name string, mode os.FileMode) error {
-	return d.root.Mkdir(name, mode)
+	return pkgerrors.WithMessage(d.root.Mkdir(name, mode), "create directory under root")
 }
 
 func (d *rootedDurableDir) Sync() error {
 	f, err := d.root.Open(".")
 	if err != nil {
-		return err
+		return fmt.Errorf("open directory for sync: %w", err)
 	}
 
 	if err := f.Sync(); err != nil {
 		_ = f.Close()
 
-		return err
+		return fmt.Errorf("sync directory: %w", err)
 	}
 
-	return f.Close()
+	return pkgerrors.WithMessage(f.Close(), "close synced directory")
 }
 
 func (d *rootedDurableDir) Close() error {
-	return d.root.Close()
+	return pkgerrors.WithMessage(d.root.Close(), "close directory root")
 }

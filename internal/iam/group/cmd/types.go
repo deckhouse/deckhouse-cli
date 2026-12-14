@@ -16,13 +16,17 @@ limitations under the License.
 
 package group
 
-import "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+import (
+	"fmt"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
 
 // getGroupMembers extracts spec.members from a Group object.
 func getGroupMembers(obj *unstructured.Unstructured) ([]map[string]any, error) {
 	raw, found, err := unstructured.NestedSlice(obj.Object, "spec", "members")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read group members: %w", err)
 	}
 
 	if !found {

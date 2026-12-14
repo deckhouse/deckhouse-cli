@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"time"
 
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -48,19 +49,20 @@ func addWaitFlags(cmd *cobra.Command) {
 func getWaitFlags(cmd *cobra.Command) (waitFlags, error) {
 	waitVal, err := cmd.Flags().GetBool("wait")
 	if err != nil {
-		return waitFlags{}, err
+		return waitFlags{}, fmt.Errorf("read wait flag: %w", err)
 	}
 
 	timeoutVal, err := cmd.Flags().GetDuration("timeout")
 	if err != nil {
-		return waitFlags{}, err
+		return waitFlags{}, fmt.Errorf("read wait timeout: %w", err)
 	}
 
 	return waitFlags{wait: waitVal, timeout: timeoutVal}, nil
 }
 
 func createUserOperation(ctx context.Context, dyn dynamic.Interface, obj *unstructured.Unstructured) (*unstructured.Unstructured, error) {
-	return dyn.Resource(iamtypes.UserOperationGVR).Create(ctx, obj, metav1.CreateOptions{})
+	obj, err := dyn.Resource(iamtypes.UserOperationGVR).Create(ctx, obj, metav1.CreateOptions{})
+	return obj, pkgerrors.WithMessage(err, "create user operation")
 }
 
 // userOpRequest describes a single UserOperation submitted via the CLI.
@@ -142,7 +144,7 @@ func waitUserOperation(ctx context.Context, dyn dynamic.Interface, name string, 
 		obj, err := dyn.Resource(iamtypes.UserOperationGVR).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			// Hard error: if we can't read the resource, we can't reliably wait for completion.
-			return false, err
+			return false, fmt.Errorf("get user operation: %w", err)
 		}
 
 		phase, found, _ := unstructured.NestedString(obj.Object, "status", "phase")
@@ -155,13 +157,13 @@ func waitUserOperation(ctx context.Context, dyn dynamic.Interface, name string, 
 		return true, nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("wait for user operation: %w", err)
 	}
 
 	// Fetch the final object to return the latest status/message.
 	obj, err := dyn.Resource(iamtypes.UserOperationGVR).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("get user operation: %w", err)
 	}
 
 	return obj, nil

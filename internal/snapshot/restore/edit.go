@@ -82,11 +82,11 @@ func editManifestsContext(
 	}
 
 	if bytes.Equal(edited, yamlData) {
-		return nil, fmt.Errorf("edit aborted: content is unchanged")
+		return nil, errors.New("edit aborted: content is unchanged")
 	}
 
 	if len(strings.TrimSpace(string(edited))) == 0 {
-		return nil, fmt.Errorf("edit aborted: content is empty")
+		return nil, errors.New("edit aborted: content is empty")
 	}
 
 	result, err := decodeMultiDocYAML(edited)

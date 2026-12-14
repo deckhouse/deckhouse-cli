@@ -22,6 +22,7 @@ import (
 	"io"
 
 	"github.com/pierrec/lz4/v4"
+	pkgerrors "github.com/pkg/errors"
 )
 
 // lz4Codec compresses block-volume frames using the LZ4 frame format.
@@ -52,7 +53,7 @@ func (l *lz4Codec) EncodeStream(dst io.Writer, src io.Reader) error {
 		return fmt.Errorf("lz4: copy: %w", err)
 	}
 
-	return w.Close()
+	return pkgerrors.WithMessage(w.Close(), "finish compressed stream")
 }
 
 // EncodeFrameStream is byte-identical to EncodeFrame(rawBytes) for the bytes

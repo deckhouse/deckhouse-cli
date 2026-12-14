@@ -71,7 +71,7 @@ func lookupFlag(name string, flags []*pflag.FlagSet) *pflag.Flag {
 func newRestConfig(clientConfig clientcmd.ClientConfig) (*rest.Config, error) {
 	restConfig, err := clientConfig.ClientConfig()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load Kubernetes client configuration: %w", err)
 	}
 
 	if Insecure {
@@ -154,7 +154,7 @@ func (c *SafeClient) HTTPDo(req *http.Request) (*http.Response, error) {
 	if len(req.Header.Get("Authorization")) != 0 {
 		httpClient, err := rest.HTTPClientFor(c.restConfig)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("create Kubernetes HTTP client: %w", err)
 		}
 
 		resp, err := httpClient.Do(req)
@@ -169,7 +169,7 @@ func (c *SafeClient) HTTPDo(req *http.Request) (*http.Response, error) {
 	if len(c.restConfig.Password) != 0 || len(c.restConfig.BearerToken) != 0 || len(c.restConfig.BearerTokenFile) != 0 {
 		httpClient, err := rest.HTTPClientFor(c.restConfig)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("create Kubernetes HTTP client: %w", err)
 		}
 
 		resp, err := httpClient.Do(req)
@@ -185,7 +185,7 @@ func (c *SafeClient) HTTPDo(req *http.Request) (*http.Response, error) {
 		(len(c.restConfig.KeyData) != 0 || len(c.restConfig.KeyFile) != 0) {
 		httpClient, err := rest.HTTPClientFor(c.restConfig)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("create Kubernetes HTTP client: %w", err)
 		}
 
 		resp, err := httpClient.Do(req)
@@ -200,7 +200,7 @@ func (c *SafeClient) HTTPDo(req *http.Request) (*http.Response, error) {
 	if c.restConfig.AuthProvider != nil {
 		httpClient, err := rest.HTTPClientFor(c.restConfig)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("create Kubernetes HTTP client: %w", err)
 		}
 
 		resp, err := httpClient.Do(req)
@@ -227,7 +227,7 @@ func (c *SafeClient) HTTPDo(req *http.Request) (*http.Response, error) {
 
 func (c *SafeClient) NewRTClient(schemeFuncs ...func(s *apiruntime.Scheme) error) (ctrlrtclient.Client, error) {
 	if c.restConfig == nil {
-		return nil, fmt.Errorf("No rest config")
+		return nil, errors.New("No rest config")
 	}
 
 	schemeFuncs = append(schemeFuncs, kubescheme.AddToScheme)

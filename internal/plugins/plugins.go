@@ -22,6 +22,8 @@ import (
 	"log/slog"
 	"os"
 
+	pkgerrors "github.com/pkg/errors"
+
 	dkplog "github.com/deckhouse/deckhouse/pkg/log"
 
 	"github.com/deckhouse/deckhouse-cli/internal"
@@ -99,22 +101,22 @@ func (m *Manager) EnsureInstallRoot() error {
 
 	m.pluginDirectory = fallback
 
-	return os.MkdirAll(layout.PluginsRoot(m.pluginDirectory), 0755)
+	return pkgerrors.WithMessage(os.MkdirAll(layout.PluginsRoot(m.pluginDirectory), 0755), "create plugin directory")
 }
 
 // ensureWritable creates dir and proves the current user can create files in it.
 // MkdirAll alone is not enough: it succeeds on an existing root-owned directory.
 func ensureWritable(dir string) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
+		return fmt.Errorf("create plugin directory: %w", err)
 	}
 
 	probe, err := os.CreateTemp(dir, ".write-probe-*")
 	if err != nil {
-		return err
+		return fmt.Errorf("probe plugin directory permissions: %w", err)
 	}
 
 	_ = probe.Close()
 
-	return os.Remove(probe.Name())
+	return pkgerrors.WithMessage(os.Remove(probe.Name()), "remove plugin directory probe")
 }

@@ -74,7 +74,7 @@ func runAddMember(cmd *cobra.Command, args []string) error {
 
 	dyn, err := utilk8s.NewDynamicClient(cmd)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize dynamic Kubernetes client: %w", err)
 	}
 
 	res, err := EnsureMember(cmd.Context(), dyn, groupName, memberKind, memberName, EnsureMemberOpts{

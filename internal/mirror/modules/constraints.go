@@ -17,6 +17,7 @@ limitations under the License.
 package modules
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 
@@ -174,7 +175,7 @@ func (s *SemanticVersionConstraint) LowerBound() *semver.Version {
 func extractLowerBound(constraintStr string) (*semver.Version, error) {
 	matches := versionLiteralRegex.FindAllString(constraintStr, -1)
 	if len(matches) == 0 {
-		return nil, fmt.Errorf("no version literal found in constraint")
+		return nil, errors.New("no version literal found in constraint")
 	}
 
 	var lowest *semver.Version
@@ -194,7 +195,7 @@ func extractLowerBound(constraintStr string) (*semver.Version, error) {
 	}
 
 	if lowest == nil {
-		return nil, fmt.Errorf("no parseable version literal in constraint")
+		return nil, errors.New("no parseable version literal in constraint")
 	}
 
 	return lowest, nil

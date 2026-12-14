@@ -2,6 +2,7 @@ package gostsum
 
 import (
 	"bufio"
+	"encoding/hex"
 	"fmt"
 	"hash"
 	"io"
@@ -37,7 +38,7 @@ func Gostsum(cmd *cobra.Command, args []string) error {
 		}
 
 		if _, err = fmt.Println(checksum); err != nil {
-			return err
+			return fmt.Errorf("print GOST checksum: %w", err)
 		}
 
 		return nil
@@ -61,7 +62,7 @@ func Gostsum(cmd *cobra.Command, args []string) error {
 		}
 
 		if _, err = fmt.Println(filepath+":", checksum); err != nil {
-			return err
+			return fmt.Errorf("print GOST checksum: %w", err)
 		}
 	}
 
@@ -73,5 +74,5 @@ func digest(blobStream io.Reader, hasher hash.Hash) (string, error) {
 		return "", fmt.Errorf("digest blob: %w", err)
 	}
 
-	return fmt.Sprintf("%x", hasher.Sum(nil)), nil
+	return hex.EncodeToString(hasher.Sum(nil)), nil
 }

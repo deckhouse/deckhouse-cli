@@ -18,6 +18,7 @@ package selfupdate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -26,6 +27,7 @@ import (
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
+	pkgerrors "github.com/pkg/errors"
 )
 
 const (
@@ -227,7 +229,7 @@ func (s *Store) Contains(path string) bool {
 // An existing entry is kept as is: a published version is immutable.
 func (s *Store) install(ctx context.Context, tag string, fetch func(dst string) error) error {
 	if s == nil {
-		return fmt.Errorf("version store is unavailable")
+		return errors.New("version store is unavailable")
 	}
 
 	if _, err := semver.NewVersion(tag); err != nil {
@@ -283,20 +285,20 @@ func (s *Store) Archive(ctx context.Context, srcPath, tag string) error {
 func copyFile(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
-		return err
+		return fmt.Errorf("open source executable: %w", err)
 	}
 	defer in.Close()
 
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o755)
 	if err != nil {
-		return err
+		return fmt.Errorf("open destination executable: %w", err)
 	}
 
 	if _, err := io.Copy(out, in); err != nil {
 		_ = out.Close()
 
-		return err
+		return fmt.Errorf("copy executable: %w", err)
 	}
 
-	return out.Close()
+	return pkgerrors.WithMessage(out.Close(), "close destination executable")
 }

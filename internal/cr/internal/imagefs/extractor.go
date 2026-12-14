@@ -368,7 +368,7 @@ func ensureNoSymlinkComponents(base, absPath string, allowFinalMissing bool) err
 // Relative targets that would escape destAbs are still rejected.
 func resolveSymlinkTarget(destAbs, linkPathAbs, target string) (string, error) {
 	if target == "" {
-		return "", fmt.Errorf("unsafe symlink target (empty)")
+		return "", errors.New("unsafe symlink target (empty)")
 	}
 
 	if err := ensureNoSymlinkComponents(destAbs, filepath.Dir(linkPathAbs), false); err != nil {

@@ -19,6 +19,7 @@ package providerconfig
 import (
 	"fmt"
 
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"k8s.io/kubectl/pkg/util/templates"
 
@@ -51,5 +52,5 @@ func editProviderClusterConfig(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("Error updating secret: %w", err)
 	}
 
-	return err
+	return pkgerrors.WithMessage(err, "edit provider cluster configuration")
 }

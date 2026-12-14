@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +28,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	pkgerrors "github.com/pkg/errors"
 )
 
 // ObservedState is a human-readable, NON-AUTHORITATIVE label describing what the
@@ -167,7 +170,7 @@ func scanNodeContext(
 ) (NodeResumePlan, error) {
 	primaryDir := filepath.Join(parentDir, NodeDirName(id.Kind, nodeDirComponent(id)))
 
-	_, statErr := resumeStat(destination, primaryDir)
+	statErr := resumeStat(destination, primaryDir)
 	if errors.Is(statErr, os.ErrNotExist) {
 		return NodeResumePlan{TargetDir: primaryDir, Observed: ObservedPending}, nil
 	}
@@ -386,17 +389,17 @@ func classifyPartialResumable(destination *RootedDestination, dir string) (NodeR
 	// partials (see volume.downloadChunk's sub-chunk resume) is exactly as
 	// much "in progress" as one with finalized chunk_NNNNN files, and must
 	// resume rather than restart from scratch.
-	if _, err := resumeStat(destination, filepath.Join(dir, BlockChunksDirName)); err == nil {
+	if err := resumeStat(destination, filepath.Join(dir, BlockChunksDirName)); err == nil {
 		return NodeResumePlan{TargetDir: dir, Observed: ObservedBlockPartial}, nil
 	}
 
 	// Flat FS tar staging dir (single-volume filesystem download in progress).
-	if _, err := resumeStat(destination, filepath.Join(dir, FsTarStagingDirName)); err == nil {
+	if err := resumeStat(destination, filepath.Join(dir, FsTarStagingDirName)); err == nil {
 		return NodeResumePlan{TargetDir: dir, Observed: ObservedFSPartial}, nil
 	}
 
 	// Multi-volume data/ directory (multi-volume layout, block or FS).
-	if _, err := resumeStat(destination, filepath.Join(dir, DataDirName)); err == nil {
+	if err := resumeStat(destination, filepath.Join(dir, DataDirName)); err == nil {
 		return NodeResumePlan{TargetDir: dir, Observed: ObservedFSPartial}, nil
 	}
 
@@ -419,7 +422,7 @@ func dirHasNodeArtifacts(destination *RootedDestination, dir string) (bool, erro
 		FsTarName,
 		SnapshotYAMLName,
 	} {
-		_, err := resumeStat(destination, filepath.Join(dir, name))
+		err := resumeStat(destination, filepath.Join(dir, name))
 		if err == nil {
 			return true, nil
 		}
@@ -487,7 +490,7 @@ func scanAbsoluteContext(
 	nodeDir string,
 	id NodeIdentity,
 ) (NodeResumePlan, error) {
-	_, statErr := resumeStat(destination, nodeDir)
+	statErr := resumeStat(destination, nodeDir)
 
 	if errors.Is(statErr, os.ErrNotExist) {
 		return NodeResumePlan{TargetDir: nodeDir, Observed: ObservedPending}, nil
@@ -623,7 +626,7 @@ func writeNodeIdentityMarkerAt(
 ) error {
 	markerPath := filepath.Join(dir, NodeIdentityMarkerName)
 
-	_, statErr := resumeStat(destination, markerPath)
+	statErr := resumeStat(destination, markerPath)
 	if statErr == nil {
 		return nil
 	}
@@ -725,7 +728,7 @@ func identityMarkerShort(m NodeIdentityMarker) string {
 	sum := sha256.Sum256([]byte(strings.Join(
 		[]string{m.APIVersion, m.Kind, m.Name, m.Namespace, m.UID}, "\x00")))
 
-	return ShortChecksum(fmt.Sprintf("%x", sum[:]))
+	return ShortChecksum(hex.EncodeToString(sum[:]))
 }
 
 // removeTmpFiles deletes every stale *.tmp file left by an interrupted
@@ -749,7 +752,7 @@ func removeTmpFilesAt(destination *RootedDestination, dir string) error {
 		return removeRootedTmpFiles(destination, dir)
 	}
 
-	return filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -772,6 +775,8 @@ func removeTmpFilesAt(destination *RootedDestination, dir string) error {
 
 		return nil
 	})
+
+	return pkgerrors.WithMessage(err, "remove temporary archive files")
 }
 
 func removeRootedTmpFiles(destination *RootedDestination, dir string) error {
@@ -806,12 +811,15 @@ func removeRootedTmpFiles(destination *RootedDestination, dir string) error {
 	return nil
 }
 
-func resumeStat(destination *RootedDestination, path string) (os.FileInfo, error) {
+func resumeStat(destination *RootedDestination, path string) error {
+	var err error
 	if destination == nil {
-		return os.Stat(path)
+		_, err = os.Stat(path)
+	} else {
+		_, err = destination.Stat(path)
 	}
 
-	return destination.Stat(path)
+	return pkgerrors.WithMessage(err, "inspect resume state")
 }
 
 func resumeVerifyNode(destination *RootedDestination, path string) error {
@@ -875,7 +883,8 @@ func resumeWriteFileAtomic(
 
 func resumeReadFile(destination *RootedDestination, path string) ([]byte, error) {
 	if destination == nil {
-		return os.ReadFile(path)
+		data, err := os.ReadFile(path)
+		return data, pkgerrors.WithMessage(err, "read resume state")
 	}
 
 	return destination.ReadFile(path)
@@ -883,7 +892,7 @@ func resumeReadFile(destination *RootedDestination, path string) ([]byte, error)
 
 func resumeRemove(destination *RootedDestination, path string) error {
 	if destination == nil {
-		return os.Remove(path)
+		return pkgerrors.WithMessage(os.Remove(path), "remove resume state")
 	}
 
 	return destination.Remove(path)

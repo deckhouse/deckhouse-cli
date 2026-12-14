@@ -135,7 +135,7 @@ func suggestExcludeNames(unknown, accepted []string) string {
 		return fmt.Sprintf("; did you mean one of: %s, ... (%d more)", strings.Join(matches[:maxSuggestions], ", "), len(matches)-maxSuggestions)
 	}
 
-	return fmt.Sprintf("; did you mean: %s", strings.Join(matches, ", "))
+	return "; did you mean: " + strings.Join(matches, ", ")
 }
 
 // GetExcludableFiles returns the tokens accepted by --exclude, one per archive

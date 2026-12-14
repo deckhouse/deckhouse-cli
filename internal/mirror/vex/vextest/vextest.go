@@ -19,6 +19,7 @@ limitations under the License.
 package vextest
 
 import (
+	"errors"
 	"fmt"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -76,7 +77,7 @@ func ReferrersIndex(subject partial.Describable, payload string) (v1.ImageIndex,
 
 	artifact, ok := mutate.Annotations(artifact, annotations).(v1.Image)
 	if !ok {
-		return nil, fmt.Errorf("annotate artifact: unexpected mutate result type")
+		return nil, errors.New("annotate artifact: unexpected mutate result type")
 	}
 
 	subjectDesc, err := partial.Descriptor(subject)
@@ -86,7 +87,7 @@ func ReferrersIndex(subject partial.Describable, payload string) (v1.ImageIndex,
 
 	artifact, ok = mutate.Subject(artifact, *subjectDesc).(v1.Image)
 	if !ok {
-		return nil, fmt.Errorf("set artifact subject: unexpected mutate result type")
+		return nil, errors.New("set artifact subject: unexpected mutate result type")
 	}
 
 	// The descriptor gets its artifactType from the config media type.

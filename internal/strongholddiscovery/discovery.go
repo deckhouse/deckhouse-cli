@@ -18,11 +18,13 @@ package strongholddiscovery
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
 
+	pkgerrors "github.com/pkg/errors"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -138,10 +140,12 @@ func kubeClient() (kubernetes.Interface, error) {
 
 	restConfig, err := configFlags.ToRESTConfig()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load Kubernetes configuration: %w", err)
 	}
 
-	return kubernetes.NewForConfig(restConfig)
+	client, err := kubernetes.NewForConfig(restConfig)
+
+	return client, pkgerrors.WithMessage(err, "create Kubernetes client")
 }
 
 func discoverAddr(ctx context.Context, kubeCl kubernetes.Interface) (string, error) {
@@ -151,7 +155,7 @@ func discoverAddr(ctx context.Context, kubeCl kubernetes.Interface) (string, err
 		metav1.GetOptions{},
 	)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("discover Stronghold address: %w", err)
 	}
 
 	addr, ok := AddrFromIngress(ingress)
@@ -169,7 +173,7 @@ func discoverToken(ctx context.Context, kubeCl kubernetes.Interface) (string, er
 		metav1.GetOptions{},
 	)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("discover Stronghold token: %w", err)
 	}
 
 	return TokenFromSecret(secret)
@@ -182,7 +186,7 @@ func discoverCA(ctx context.Context, kubeCl kubernetes.Interface) (string, error
 		metav1.GetOptions{},
 	)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("discover Stronghold CA: %w", err)
 	}
 
 	return CAFromIngressTLSSecret(secret)
@@ -192,7 +196,7 @@ func discoverCA(ctx context.Context, kubeCl kubernetes.Interface) (string, error
 // Kubernetes stores tls.crt base64-encoded; client-go returns decoded PEM bytes.
 func CAFromIngressTLSSecret(secret *corev1.Secret) (string, error) {
 	if secret == nil {
-		return "", fmt.Errorf("secret is nil")
+		return "", errors.New("secret is nil")
 	}
 
 	certBytes, ok := secret.Data[IngressTLSCertKey]
@@ -211,7 +215,7 @@ func CAFromIngressTLSSecret(secret *corev1.Secret) (string, error) {
 // TokenFromSecret extracts the root token from the stronghold-keys secret.
 func TokenFromSecret(secret *corev1.Secret) (string, error) {
 	if secret == nil {
-		return "", fmt.Errorf("secret is nil")
+		return "", errors.New("secret is nil")
 	}
 
 	tokenBytes, ok := secret.Data[RootTokenKey]

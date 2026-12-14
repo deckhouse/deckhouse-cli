@@ -16,7 +16,12 @@ limitations under the License.
 
 package apiclient
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+
+	pkgerrors "github.com/pkg/errors"
+)
 
 // The types below mirror the JSON the Deckhouse controller's runtime API answers with
 // (deckhouse-controller/internal/packages/api in deckhouse/deckhouse, Module v2).
@@ -172,18 +177,18 @@ type NamedPackage struct {
 func (p *NamedPackage) UnmarshalJSON(data []byte) error {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
-		return err
+		return fmt.Errorf("decode package type: %w", err)
 	}
 
 	if _, ok := fields["namespace"]; ok {
 		p.Application = new(Application)
 
-		return json.Unmarshal(data, p.Application)
+		return pkgerrors.WithMessage(json.Unmarshal(data, p.Application), "decode application package")
 	}
 
 	p.Module = new(Module)
 
-	return json.Unmarshal(data, p.Module)
+	return pkgerrors.WithMessage(json.Unmarshal(data, p.Module), "decode module package")
 }
 
 // GlobalModule is the answer of GET /api/v1/packages/global/dump, null until the

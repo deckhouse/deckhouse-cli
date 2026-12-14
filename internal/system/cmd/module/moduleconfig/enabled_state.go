@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	pkgerrors "github.com/pkg/errors"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -156,7 +157,7 @@ func createModuleConfig(name string, state EnabledState) (*unstructured.Unstruct
 	}
 	content, err := runtime.DefaultUnstructuredConverter.ToUnstructured(newCfg)
 
-	return &unstructured.Unstructured{Object: content}, err
+	return &unstructured.Unstructured{Object: content}, pkgerrors.WithMessage(err, "encode ModuleConfig")
 }
 
 func patchSpec(state EnabledState) ([]byte, error) {

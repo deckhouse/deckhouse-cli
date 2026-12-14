@@ -18,6 +18,7 @@ package farconverter
 
 import (
 	"bytes"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -86,12 +87,12 @@ func Convert(_ *cobra.Command, args []string) error {
 
 	data, err := os.ReadFile(input)
 	if err != nil {
-		return err
+		return fmt.Errorf("read component configuration: %w", err)
 	}
 
 	err = yaml.Unmarshal(data, &rules)
 	if err != nil {
-		return err
+		return fmt.Errorf("decode component configuration: %w", err)
 	}
 
 	buf := bytes.Buffer{}
@@ -99,11 +100,11 @@ func Convert(_ *cobra.Command, args []string) error {
 	enc.SetIndent(2)
 
 	if err := enc.Encode(convert(input, rules)); err != nil {
-		return err
+		return fmt.Errorf("encode converted configuration: %w", err)
 	}
 
 	if _, err = buf.WriteTo(os.Stdout); err != nil {
-		return err
+		return fmt.Errorf("write converted configuration: %w", err)
 	}
 
 	return nil

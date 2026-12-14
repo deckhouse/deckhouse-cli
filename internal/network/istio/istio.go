@@ -89,7 +89,7 @@ func NewCommand() *cobra.Command {
 			if opts.Namespace == "" {
 				opts.Namespace, err = transport.KubeconfigNamespace(kubeconfigPath, contextName)
 				if err != nil {
-					return err
+					return fmt.Errorf("read kubeconfig namespace: %w", err)
 				}
 			}
 

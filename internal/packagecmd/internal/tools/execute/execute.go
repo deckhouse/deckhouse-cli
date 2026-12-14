@@ -2,6 +2,7 @@ package execute
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -49,7 +50,7 @@ func WithPath(path string) Option {
 
 func (c Command) Execute(ctx context.Context, opts ...Option) error {
 	if len(c) == 0 {
-		return fmt.Errorf("no command specified")
+		return errors.New("no command specified")
 	}
 
 	execOpts := new(options)

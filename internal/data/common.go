@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -62,7 +63,9 @@ func ResolveNamespace(cmd *cobra.Command, sc *safeClient.SafeClient) (string, er
 		return namespace, nil
 	}
 
-	return sc.Namespace()
+	namespace, err := sc.Namespace()
+
+	return namespace, pkgerrors.WithMessage(err, "resolve namespace")
 }
 
 // ShouldCleanup decides whether to delete an auto-created DataExport.
@@ -208,7 +211,7 @@ func ParseArgs(args []string) ( /*deName*/ string /*srcPath*/, string, error) {
 		deName = args[0]
 		srcPath = args[1]
 	default:
-		return "", "", fmt.Errorf("invalid arguments")
+		return "", "", errors.New("invalid arguments")
 	}
 
 	if !strings.HasPrefix(srcPath, "/") {

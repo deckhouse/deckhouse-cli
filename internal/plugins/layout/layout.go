@@ -125,7 +125,7 @@ func InstallLockPath(installRoot, pluginName string) string {
 func InstalledNames(root string) ([]string, error) {
 	entries, err := os.ReadDir(PluginsRoot(root))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list installed plugins: %w", err)
 	}
 
 	names := make([]string, 0, len(entries))

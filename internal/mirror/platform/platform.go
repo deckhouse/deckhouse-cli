@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/Masterminds/semver/v3"
+	pkgerrors "github.com/pkg/errors"
 
 	dkplog "github.com/deckhouse/deckhouse/pkg/log"
 	"github.com/deckhouse/deckhouse/pkg/registry/client"
@@ -1195,7 +1196,7 @@ func (svc *Service) pullDeckhouseReleaseChannels(ctx context.Context) error {
 		GetterService:    svc.deckhouseService.ReleaseChannels(),
 	}
 
-	return svc.pullerService.PullImages(ctx, config)
+	return pkgerrors.WithMessage(svc.pullerService.PullImages(ctx, config), "pull Deckhouse release channels")
 }
 
 func (svc *Service) pullInstallers(ctx context.Context) error {
@@ -1236,14 +1237,14 @@ func (svc *Service) pullDeckhouseImages(ctx context.Context) error {
 
 func (svc *Service) pullImagesWithVEX(ctx context.Context, config puller.PullConfig) error {
 	if err := svc.pullerService.PullImages(ctx, config); err != nil {
-		return err
+		return fmt.Errorf("pull images: %w", err)
 	}
 
 	if svc.options.SkipVexImages {
 		return nil
 	}
 
-	return svc.pullerService.PullVEX(ctx, config)
+	return pkgerrors.WithMessage(svc.pullerService.PullVEX(ctx, config), "pull VEX documents")
 }
 
 func (svc *Service) generateDeckhouseReleaseManifests(
@@ -1284,7 +1285,7 @@ func extractDeckhouseReleaseExtraImages(rc io.ReadCloser, rootURL string) (map[s
 	if drr.imageTagsReader.Len() > 0 {
 		err = json.NewDecoder(drr.imageTagsReader).Decode(&tags)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("decode release image tags: %w", err)
 		}
 
 		for _, nameDigestTuple := range tags {
@@ -1300,7 +1301,7 @@ func extractDeckhouseReleaseExtraImages(rc io.ReadCloser, rootURL string) (map[s
 	if drr.imageDigestsReader.Len() > 0 {
 		err = json.NewDecoder(drr.imageDigestsReader).Decode(&digests)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("decode release image digests: %w", err)
 		}
 
 		for _, nameDigestTuple := range digests {
@@ -1312,7 +1313,7 @@ func extractDeckhouseReleaseExtraImages(rc io.ReadCloser, rootURL string) (map[s
 		return images, nil
 	}
 
-	return nil, fmt.Errorf("both files is not found in installer")
+	return nil, errors.New("both files is not found in installer")
 }
 
 // filterVersionsBetween filters release tags to include only versions

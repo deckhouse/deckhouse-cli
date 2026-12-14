@@ -64,7 +64,7 @@ func newRemoveMemberCommand() *cobra.Command {
 
 			dyn, err := utilk8s.NewDynamicClient(cmd)
 			if err != nil {
-				return err
+				return fmt.Errorf("initialize dynamic Kubernetes client: %w", err)
 			}
 
 			removed, err := RemoveMember(cmd.Context(), dyn, groupName, memberKind, memberName)
@@ -138,7 +138,7 @@ func RemoveMember(ctx context.Context, dyn dynamic.Interface,
 		// Surface conflict errors raw so retry.RetryOnConflict can classify
 		// and retry them on a fresh Get.
 		if _, err := groupClient.Update(ctx, obj, metav1.UpdateOptions{}); err != nil {
-			return err
+			return err //nolint:wrapcheck // Return the API error to RetryOnConflict.
 		}
 
 		removed = true
@@ -146,7 +146,7 @@ func RemoveMember(ctx context.Context, dyn dynamic.Interface,
 		return nil
 	})
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("remove group member: %w", err)
 	}
 
 	return removed, nil

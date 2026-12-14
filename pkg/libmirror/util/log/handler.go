@@ -24,6 +24,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	pkgerrors "github.com/pkg/errors"
 )
 
 const (
@@ -105,7 +107,7 @@ func (h *consoleHandler) Handle(_ context.Context, record slog.Record) error {
 
 	_, err := h.out.Write(buf)
 
-	return err
+	return pkgerrors.WithMessage(err, "write log record")
 }
 
 // appendLevel pads INFO and WARN to the width of DEBUG and ERROR so messages line up.

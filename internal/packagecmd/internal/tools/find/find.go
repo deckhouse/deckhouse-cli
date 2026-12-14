@@ -1,6 +1,7 @@
 package find
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -59,7 +60,7 @@ func PackageDir() (string, error) {
 	}
 
 	if foundPath == "" {
-		return "", fmt.Errorf("package.yaml not found")
+		return "", errors.New("package.yaml not found")
 	}
 
 	// Ensure we return an absolute path

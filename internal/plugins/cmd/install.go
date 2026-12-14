@@ -115,7 +115,7 @@ func runInstallAll(cmd *cobra.Command, manager *plugins.Manager, force bool) err
 	}
 
 	if err := manager.UpdateAll(cmd.Context(), opts...); err != nil {
-		return err
+		return fmt.Errorf("update installed plugins: %w", err)
 	}
 
 	fmt.Fprintln(out, "✓ All plugins updated successfully!")

@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 
 	"github.com/deckhouse/deckhouse-cli/internal/cr/cmd/completion"
@@ -61,18 +62,18 @@ selects an entry by tag (the first entry is used if omitted).
 			w := cmd.OutOrStdout()
 			if !fullRef {
 				_, err = fmt.Fprintln(w, digest)
-				return err
+				return pkgerrors.WithMessage(err, "write image digest")
 			}
 			// fullRef branch is reachable only when tarballPath == "" (rejected above)
 			// and len(args) > 0 (rejected above when tarballPath is also empty).
 			ref, err := registry.ParseReference(args[0], opts)
 			if err != nil {
-				return err
+				return fmt.Errorf("parse image reference: %w", err)
 			}
 
 			_, err = fmt.Fprintln(w, ref.Context().Digest(digest))
 
-			return err
+			return pkgerrors.WithMessage(err, "write image digest")
 		},
 	}
 	cmd.Flags().StringVar(&tarballPath, "tarball", "", "Read the digest from a local tarball instead of the registry")
@@ -83,7 +84,8 @@ selects an entry by tag (the first entry is used if omitted).
 
 func resolveDigest(ctx context.Context, tarballPath string, args []string, opts *registry.Options) (string, error) {
 	if tarballPath == "" {
-		return registry.FetchDigest(ctx, args[0], opts)
+		digest, err := registry.FetchDigest(ctx, args[0], opts)
+		return digest, pkgerrors.WithMessage(err, "fetch image digest")
 	}
 
 	tag := ""
@@ -93,7 +95,7 @@ func resolveDigest(ctx context.Context, tarballPath string, args []string, opts 
 
 	img, err := imageio.LoadTarball(tarballPath, tag)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("load image tarball: %w", err)
 	}
 
 	d, err := img.Digest()

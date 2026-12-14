@@ -45,12 +45,12 @@ re-materialized from layer 0.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			img, err := registry.Fetch(cmd.Context(), args[0], opts)
 			if err != nil {
-				return err
+				return fmt.Errorf("fetch image: %w", err)
 			}
 
 			stats, err := imagefs.ExtractMerged(cmd.Context(), img, outputDir)
 			if err != nil {
-				return err
+				return fmt.Errorf("extract image filesystem: %w", err)
 			}
 
 			w := cmd.OutOrStdout()

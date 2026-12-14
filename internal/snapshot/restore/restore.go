@@ -607,7 +607,7 @@ func restageEditedManifests(
 	cfg.logEditedObjectDiff(session, before, after)
 
 	if editedStage.objectCount == 0 {
-		return nil, fmt.Errorf("edited restore manifests are empty")
+		return nil, errors.New("edited restore manifests are empty")
 	}
 
 	return editedStage, nil
@@ -712,29 +712,29 @@ func (cfg Config) controlPlaneTimeout() time.Duration {
 func validate(cfg Config) error {
 	switch {
 	case cfg.Namespace == "":
-		return fmt.Errorf("restore: Namespace must be set")
+		return errors.New("restore: Namespace must be set")
 	case cfg.Snapshot == "":
-		return fmt.Errorf("restore: Snapshot must be set")
+		return errors.New("restore: Snapshot must be set")
 	case (cfg.SelectedNodeKind == "") != (cfg.SelectedNodeName == ""):
-		return fmt.Errorf("restore: SelectedNodeKind and SelectedNodeName must be set together")
+		return errors.New("restore: SelectedNodeKind and SelectedNodeName must be set together")
 	case cfg.SelectedNodeAPIVersion != "" && cfg.SelectedNodeKind == "":
-		return fmt.Errorf("restore: SelectedNodeAPIVersion requires a selected node")
+		return errors.New("restore: SelectedNodeAPIVersion requires a selected node")
 	case cfg.Scope != "" &&
 		cfg.Scope != aggapi.RestoreScopeSubtree &&
 		cfg.Scope != aggapi.RestoreScopeNode:
 		return fmt.Errorf("restore: Scope must be %q or %q", aggapi.RestoreScopeSubtree, aggapi.RestoreScopeNode)
 	case (cfg.FilterKind == "") != (cfg.FilterName == ""):
-		return fmt.Errorf("restore: FilterKind and FilterName must be set together")
+		return errors.New("restore: FilterKind and FilterName must be set together")
 	case cfg.FilterAPIVersion != "" && cfg.FilterKind == "":
-		return fmt.Errorf("restore: FilterAPIVersion requires FilterKind and FilterName")
+		return errors.New("restore: FilterAPIVersion requires FilterKind and FilterName")
 	case cfg.FilterKind != "" && cfg.Scope != aggapi.RestoreScopeNode:
 		return fmt.Errorf("restore: object filter requires Scope=%q", aggapi.RestoreScopeNode)
 	case cfg.Source == nil:
-		return fmt.Errorf("restore: Source must be set")
+		return errors.New("restore: Source must be set")
 	case cfg.Dynamic == nil:
-		return fmt.Errorf("restore: Dynamic client must be set")
+		return errors.New("restore: Dynamic client must be set")
 	case cfg.Mapper == nil:
-		return fmt.Errorf("restore: Mapper must be set")
+		return errors.New("restore: Mapper must be set")
 	default:
 		return ValidateNodeAPIVersion(cfg.SelectedNodeAPIVersion)
 	}
@@ -982,7 +982,7 @@ type manifestStages []*manifestStage
 func newManifestStage(cfg Config) (*manifestStage, error) {
 	file, err := os.CreateTemp("", "d8-restore-stage-*.jsonl")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create manifest staging file: %w", err)
 	}
 
 	closeFile := cfg.manifestStageOps.closeFile
@@ -1377,7 +1377,7 @@ func ValidateNodeAPIVersion(apiVersion string) error {
 	}
 
 	if gv.Version == "" || gv.String() != apiVersion {
-		return fmt.Errorf("must be 'v1' for the core group or '<group>/<version>' for a named group")
+		return errors.New("must be 'v1' for the core group or '<group>/<version>' for a named group")
 	}
 
 	if versionErrors := validation.IsDNS1035Label(gv.Version); len(versionErrors) != 0 {
@@ -1426,12 +1426,12 @@ func preflightRootSnapshotObject(
 				"blocked, but --node <ready child> can restore an intact subtree", reason, message)
 		}
 
-		return nil, fmt.Errorf("snapshot is not Ready=True (cannot restore an incomplete snapshot)")
+		return nil, errors.New("snapshot is not Ready=True (cannot restore an incomplete snapshot)")
 	}
 
 	bound, _, _ := unstructured.NestedString(snap.Object, "status", "boundSnapshotContentName")
 	if bound == "" {
-		return nil, fmt.Errorf("snapshot has no status.boundSnapshotContentName (not yet bound)")
+		return nil, errors.New("snapshot has no status.boundSnapshotContentName (not yet bound)")
 	}
 
 	return snap, nil
@@ -1917,12 +1917,12 @@ func pvcRefFromApplied(
 	expectedName string,
 ) (pvcRef, error) {
 	if result.object == nil {
-		return pvcRef{}, fmt.Errorf("API server returned no object")
+		return pvcRef{}, errors.New("API server returned no object")
 	}
 
 	uid := result.object.GetUID()
 	if uid == "" {
-		return pvcRef{}, fmt.Errorf("API server returned an empty metadata.uid")
+		return pvcRef{}, errors.New("API server returned an empty metadata.uid")
 	}
 
 	ref := pvcRef{
@@ -1968,7 +1968,7 @@ func pvcSourceIdentityFromObject(obj *unstructured.Unstructured) (pvcSourceIdent
 	}
 
 	if dataSourceRef != nil && dataSource != nil && *dataSourceRef != *dataSource {
-		return pvcSourceIdentity{}, fmt.Errorf("spec.dataSourceRef and spec.dataSource identify different volume sources")
+		return pvcSourceIdentity{}, errors.New("spec.dataSourceRef and spec.dataSource identify different volume sources")
 	}
 
 	return identity, nil
@@ -1980,7 +1980,7 @@ func pvcDataSourceIdentityFromObject(
 ) (*pvcDataSourceIdentity, error) {
 	value, found, err := unstructured.NestedMap(obj.Object, "spec", field)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read PVC data source: %w", err)
 	}
 
 	if !found {
@@ -3338,11 +3338,11 @@ func (cfg Config) resolveNodeRefWithLimits(
 	observe func(hierarchyWalkStats),
 ) (aggapi.NodeRef, *unstructured.Unstructured, error) {
 	if limits.maxDepth < 0 {
-		return aggapi.NodeRef{}, nil, fmt.Errorf("snapshot hierarchy max depth must be non-negative")
+		return aggapi.NodeRef{}, nil, errors.New("snapshot hierarchy max depth must be non-negative")
 	}
 
 	if limits.maxNodes <= 0 {
-		return aggapi.NodeRef{}, nil, fmt.Errorf("snapshot hierarchy max nodes must be positive")
+		return aggapi.NodeRef{}, nil, errors.New("snapshot hierarchy max nodes must be positive")
 	}
 
 	rootRef := aggapi.NodeRef{
@@ -4223,7 +4223,7 @@ func proveMissingSnapshotChild(
 func snapshotChildRefValues(obj *unstructured.Unstructured) ([]interface{}, error) {
 	value, found, err := unstructured.NestedFieldNoCopy(obj.Object, "status", "childrenSnapshotRefs")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read child snapshot references: %w", err)
 	}
 
 	if !found {

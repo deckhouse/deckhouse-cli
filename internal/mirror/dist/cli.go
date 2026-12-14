@@ -155,7 +155,7 @@ func (svc *Service) resolveCLITag(ctx context.Context) (versionTag, string, erro
 }
 
 func (svc *Service) packCLI(ctx context.Context) error {
-	return svc.userLogger.Process(fmt.Sprintf("Pack %s", cliBundleName), func() error {
+	return svc.userLogger.Process("Pack "+cliBundleName, func() error {
 		// The tar prefix places the layout at deckhouse-cli inside the bundle -
 		// the path mirror push uploads verbatim and the registry-packages-proxy
 		// expects on the target side.

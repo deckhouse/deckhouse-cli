@@ -18,6 +18,7 @@ package create
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -70,14 +71,14 @@ func parseArgs(args []string) ( /*deName*/ string /*volumeKind*/, string /*volum
 	var deName, volumeKind, volumeName string
 
 	if len(args) != 2 {
-		return "", "", "", fmt.Errorf("invalid arguments")
+		return "", "", "", errors.New("invalid arguments")
 	}
 
 	deName = args[0]
 
 	resourceTypeAndName := strings.Split(args[1], "/")
 	if len(resourceTypeAndName) != 2 {
-		return "", "", "", fmt.Errorf("invalid volume format, expect: <type>/<name>")
+		return "", "", "", errors.New("invalid volume format, expect: <type>/<name>")
 	}
 
 	volumeKind, volumeName = strings.ToLower(resourceTypeAndName[0]), resourceTypeAndName[1]
@@ -91,7 +92,7 @@ func parseArgs(args []string) ( /*deName*/ string /*volumeKind*/, string /*volum
 	case "vds", "virtualdisksnapshot":
 		volumeKind = dataio.VirtualDiskSnapshotKind
 	default:
-		return "", "", "", fmt.Errorf("invalid volume type; valid values: pvc | persistentvolumeclaim | vs | volumesnapshot | vd | virtualdisk | vds | virtualdisksnapshot")
+		return "", "", "", errors.New("invalid volume type; valid values: pvc | persistentvolumeclaim | vs | volumesnapshot | vd | virtualdisk | vds | virtualdisksnapshot")
 	}
 
 	return deName, volumeKind, volumeName, nil
@@ -112,37 +113,37 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 
 	sc, err := safeClient.NewSafeClient(flags)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize Kubernetes client: %w", err)
 	}
 
 	namespace, err := dataio.ResolveNamespace(cmd, sc)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve namespace: %w", err)
 	}
 
 	_, rtClient, err := util.ResolveClientFunc(ctx, sc, namespace, log)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve DataExport client: %w", err)
 	}
 
 	publishFlag, err := dataio.ParsePublishFlag(cmd.Flags())
 	if err != nil {
-		return err
+		return fmt.Errorf("parse publish option: %w", err)
 	}
 
 	publish, err := dataio.ResolvePublish(ctx, publishFlag, rtClient, sc, log)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve publish mode: %w", err)
 	}
 
 	group, err := dataio.KindToGroup(volumeKind)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve source API group: %w", err)
 	}
 
 	err = util.CreateDataExport(ctx, deName, namespace, ttl, group, volumeKind, volumeName, publish, rtClient)
 	if err != nil {
-		return err
+		return fmt.Errorf("create DataExport: %w", err)
 	}
 
 	log.Info("DataExport created", slog.String("name", deName), slog.String("namespace", namespace))

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"text/template"
+
+	pkgerrors "github.com/pkg/errors"
 )
 
 type Options struct {
@@ -23,7 +25,7 @@ func Render(templateFS fs.FS, output string, opts Options) error {
 		return fmt.Errorf("failed to create output directory: %w", err)
 	}
 
-	return fs.WalkDir(templateFS, ".", func(path string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(templateFS, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -64,13 +66,15 @@ func Render(templateFS fs.FS, output string, opts Options) error {
 
 		return nil
 	})
+
+	return pkgerrors.WithMessage(err, "render template tree")
 }
 
 // Clean removes all files and empty directories that Render would produce from the output directory.
 // After removing each file, it attempts to remove parent directories up to the output root.
 // Non-empty directories are silently skipped.
 func Clean(templateFS fs.FS, output string) error {
-	return fs.WalkDir(templateFS, ".", func(path string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(templateFS, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
@@ -93,6 +97,8 @@ func Clean(templateFS fs.FS, output string) error {
 
 		return nil
 	})
+
+	return pkgerrors.WithMessage(err, "clean template tree")
 }
 
 // isExcluded checks if a path matches any of the exclude patterns.

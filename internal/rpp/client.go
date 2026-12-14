@@ -219,6 +219,12 @@ func (c *Client) ListTags(ctx context.Context, ref ImageRef) ([]string, error) {
 	return body.Tags, nil
 }
 
+// ImageStream carries the compressed response size, or -1 for a streamed response of unknown size.
+type ImageStream struct {
+	io.ReadCloser
+	ContentLength int64
+}
+
 // PullImage downloads the image tag as a gzipped tar stream (the binary, and the
 // contract when present, are files inside it). The caller owns the returned
 // reader and must close it.
@@ -226,7 +232,7 @@ func (c *Client) ListTags(ctx context.Context, ref ImageRef) ([]string, error) {
 // No integrity check: the proxy exposes only a manifest digest, not a hash of
 // the gzip-tar body. Trust rests on the TLS-authenticated proxy channel.
 // The caller may want to cap the read with an io.LimitReader.
-func (c *Client) PullImage(ctx context.Context, ref ImageRef, version string) (io.ReadCloser, error) {
+func (c *Client) PullImage(ctx context.Context, ref ImageRef, version string) (*ImageStream, error) {
 	if err := validateTag(version); err != nil {
 		return nil, err
 	}
@@ -244,12 +250,12 @@ func (c *Client) PullImage(ctx context.Context, ref ImageRef, version string) (i
 	// default platform (linux/amd64).
 	req.URL.RawQuery = url.Values{"platform": {platform}}.Encode()
 
-	resp, err := c.do(req)
+	resp, err := c.do(req) //nolint:bodyclose // ImageStream transfers ownership of resp.Body to the caller.
 	if err != nil {
 		return nil, err
 	}
 
-	return resp.Body, nil
+	return &ImageStream{ReadCloser: resp.Body, ContentLength: resp.ContentLength}, nil
 }
 
 // GetManifest fetches the raw image manifest for a version without pulling layers.

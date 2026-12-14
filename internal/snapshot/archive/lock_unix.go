@@ -29,6 +29,7 @@ import (
 	"slices"
 	"sync"
 
+	pkgerrors "github.com/pkg/errors"
 	"golang.org/x/sys/unix"
 )
 
@@ -514,7 +515,7 @@ func tryUnixArchiveLock(file *os.File, exclusive bool) (bool, error) {
 	}
 
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("acquire archive lock: %w", err)
 	}
 
 	return true, nil
@@ -537,13 +538,13 @@ func closeArchiveLockAnchor(anchor *os.File) error {
 	delete(archiveLockCarrier.anchors, anchor)
 	archiveLockCarrier.Unlock()
 
-	return anchor.Close()
+	return pkgerrors.WithMessage(anchor.Close(), "close archive lock anchor")
 }
 
 func unlockArchiveFileLock(file *os.File) error {
-	return unix.Flock(int(file.Fd()), unix.LOCK_UN)
+	return pkgerrors.WithMessage(unix.Flock(int(file.Fd()), unix.LOCK_UN), "unlock archive")
 }
 
 func unlockArchiveRootLock(root *os.File) error {
-	return unix.Flock(int(root.Fd()), unix.LOCK_UN)
+	return pkgerrors.WithMessage(unix.Flock(int(root.Fd()), unix.LOCK_UN), "unlock archive")
 }

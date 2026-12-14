@@ -162,7 +162,7 @@ func collectBundlePathPackages(arg string) error {
 		return nil
 	}
 
-	return fmt.Errorf("invalid images bundle: must be a directory, tar or a chunked package")
+	return errors.New("invalid images bundle: must be a directory, tar or a chunked package")
 }
 
 // collectFilesPackages validates and appends the packages passed via --file.

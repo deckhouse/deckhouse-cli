@@ -216,7 +216,7 @@ func SumTarRawSizes(ctx context.Context, r io.Reader) (int64, error) {
 // (addRawSize) applies to its running upload total.
 func addRawSize(total, size int64) (int64, error) {
 	if size > math.MaxInt64-total {
-		return 0, fmt.Errorf("raw-size total overflows int64")
+		return 0, errors.New("raw-size total overflows int64")
 	}
 
 	return total + size, nil

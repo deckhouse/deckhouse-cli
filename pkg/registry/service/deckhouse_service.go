@@ -140,7 +140,7 @@ func extractDeckhouseReleaseMetadata(rc io.ReadCloser) (*DeckhouseReleaseMetadat
 	if drr.versionReader.Len() > 0 {
 		err = json.NewDecoder(drr.versionReader).Decode(&version)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("decode release metadata: %w", err)
 		}
 
 		meta.Version = version.Version

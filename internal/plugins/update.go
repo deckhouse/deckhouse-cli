@@ -23,6 +23,8 @@ import (
 	"os"
 	"strings"
 
+	pkgerrors "github.com/pkg/errors"
+
 	"github.com/deckhouse/deckhouse-cli/internal/plugins/layout"
 	"github.com/deckhouse/deckhouse-cli/pkg/diagnostic"
 )
@@ -99,5 +101,6 @@ func (m *Manager) switchToFallbackRoot() bool {
 // failed install has no symlink and is excluded, so it cannot become an install
 // target for a plugin the user never had.
 func (m *Manager) InstalledPluginNames() ([]string, error) {
-	return layout.InstalledNames(m.pluginDirectory)
+	names, err := layout.InstalledNames(m.pluginDirectory)
+	return names, pkgerrors.WithMessage(err, "list installed plugins")
 }

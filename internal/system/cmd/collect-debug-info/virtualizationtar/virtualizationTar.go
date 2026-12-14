@@ -17,6 +17,7 @@ limitations under the License.
 package virtualizationtar
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -61,7 +62,7 @@ func NewCommand() *cobra.Command {
 		SilenceUsage:  true,
 		PreRunE: func(_ *cobra.Command, _ []string) error {
 			if term.IsTerminal(int(os.Stdout.Fd())) {
-				return fmt.Errorf("output must be redirected to a file, e.g., \"> dump-logs.tar.gz\"")
+				return errors.New("output must be redirected to a file, e.g., \"> dump-logs.tar.gz\"")
 			}
 
 			return nil
@@ -81,7 +82,7 @@ func NewCommand() *cobra.Command {
 func collectVirtualizationDebugInfo(cmd *cobra.Command, commandTimeout, requestInterval time.Duration, skipDsLogs bool) error {
 	config, kubeCl, err := utilk8s.NewClientSet(cmd)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize debug collection client: %w", err)
 	}
 
 	if err = debugtar.VirtualizationTarball(config, kubeCl, commandTimeout, requestInterval, skipDsLogs); err != nil {

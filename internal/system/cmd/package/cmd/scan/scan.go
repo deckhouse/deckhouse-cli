@@ -133,7 +133,7 @@ func completeRepositoryNames(cmd *cobra.Command, args []string, toComplete strin
 func runScan(cmd *cobra.Command, repositoryName string, opts *scanOptions) error {
 	dynamicClient, err := cli.GetDynamicClient(cmd)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize dynamic Kubernetes client: %w", err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), constants.DefaultAPITimeout)

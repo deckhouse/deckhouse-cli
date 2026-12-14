@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strings"
 
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"k8s.io/cli-runtime/pkg/printers"
 
@@ -36,7 +37,7 @@ import (
 func runInventory(cmd *cobra.Command, fn func(inv *accessInventory, outputFmt string) error) error {
 	dyn, err := utilk8s.NewDynamicClient(cmd)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize dynamic Kubernetes client: %w", err)
 	}
 
 	inv, err := buildInventory(cmd.Context(), dyn)
@@ -216,7 +217,7 @@ func printUsersTable(cmd *cobra.Command, inv *accessInventory) error {
 			summary.String())
 	}
 
-	return tw.Flush()
+	return pkgerrors.WithMessage(tw.Flush(), "flush user table")
 }
 
 func printGroupsTable(cmd *cobra.Command, inv *accessInventory) error {
@@ -249,7 +250,7 @@ func printGroupsTable(cmd *cobra.Command, inv *accessInventory) error {
 			groupName, userCount, nestedCount, len(grants), summary.String())
 	}
 
-	return tw.Flush()
+	return pkgerrors.WithMessage(tw.Flush(), "flush group table")
 }
 
 func printUserDetail(cmd *cobra.Command, inv *accessInventory, userName string, warnings []string) error {
@@ -337,7 +338,7 @@ func printGroupDetail(cmd *cobra.Command, inv *accessInventory, groupName string
 func printGrantToWriter(w io.Writer, g *normalizedGrant, via string) {
 	scope := string(g.ScopeType)
 	if g.ScopeType == iamtypes.ScopeNamespace && len(g.ScopeNamespaces) > 0 {
-		scope = fmt.Sprintf("namespaces %s", strings.Join(g.ScopeNamespaces, ", "))
+		scope = "namespaces " + strings.Join(g.ScopeNamespaces, ", ")
 	}
 
 	managed := ""
@@ -476,13 +477,13 @@ func userWarnings(inv *accessInventory, userName string) []string {
 
 	for _, g := range transitiveGroups {
 		if cycle, ok := cycles[g]; ok {
-			out = append(out, fmt.Sprintf("group cycle detected: %s", strings.Join(cycle, " -> ")))
+			out = append(out, "group cycle detected: "+strings.Join(cycle, " -> "))
 		}
 	}
 
 	for _, g := range directGrants {
 		if !g.ManagedByD8 {
-			out = append(out, fmt.Sprintf("direct grant from manual object: %s", formatGrantSource(&g)))
+			out = append(out, "direct grant from manual object: "+formatGrantSource(&g))
 		}
 	}
 
@@ -507,7 +508,7 @@ func groupWarnings(inv *accessInventory, groupName string) []string {
 
 	var out []string
 	if cycle, ok := cycles[groupName]; ok {
-		out = append(out, fmt.Sprintf("group cycle detected: %s", strings.Join(cycle, " -> ")))
+		out = append(out, "group cycle detected: "+strings.Join(cycle, " -> "))
 	}
 
 	for _, m := range inv.GroupMembers[groupName] {

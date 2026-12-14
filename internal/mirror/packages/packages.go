@@ -37,11 +37,13 @@ import (
 	"io"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Masterminds/semver/v3"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+	pkgerrors "github.com/pkg/errors"
 
 	dkplog "github.com/deckhouse/deckhouse/pkg/log"
 	"github.com/deckhouse/deckhouse/pkg/registry/client"
@@ -299,7 +301,7 @@ func (svc *Service) pullAllVersionImages(ctx context.Context, packageName string
 		GetterService:    pkgSvc.VersionChannels(),
 	}
 
-	return svc.pullerService.PullImages(ctx, config)
+	return pkgerrors.WithMessage(svc.pullerService.PullImages(ctx, config), "pull package version images")
 }
 
 // listAllVersionTags enumerates every tag published under
@@ -592,7 +594,7 @@ func (svc *Service) discoverChannelVersions(ctx context.Context, packageName str
 func (svc *Service) discoverPackageNames(ctx context.Context) ([]string, error) {
 	if svc.options.ProxyRegistry {
 		if svc.options.Filter == nil || !svc.options.Filter.IsWhitelist() {
-			return nil, fmt.Errorf("--proxy-registry requires a whitelist of packages (--include-package)")
+			return nil, errors.New("--proxy-registry requires a whitelist of packages (--include-package)")
 		}
 
 		return svc.options.Filter.ModuleNames(), nil
@@ -876,11 +878,11 @@ func extractVersionJSON(img interface{ Extract() io.ReadCloser }) (*versionJSON,
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
-			return nil, fmt.Errorf("version.json not found in image")
+			return nil, errors.New("version.json not found in image")
 		}
 
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read version metadata archive: %w", err)
 		}
 
 		if hdr.Name == "version.json" {
@@ -937,7 +939,7 @@ func (svc *Service) findExtraImages(ctx context.Context, packageName string, ver
 			case float64:
 				imageTag = fmt.Sprintf("%.0f", v)
 			case int:
-				imageTag = fmt.Sprintf("%d", v)
+				imageTag = strconv.Itoa(v)
 			case string:
 				imageTag = v
 			default:
@@ -994,7 +996,7 @@ func (svc *Service) getExtraImagesJSON(ctx context.Context, packageName, tag str
 				}
 
 				// Transient error: let RunTask retry
-				return err
+				return fmt.Errorf("get extra images list: %w", err)
 			}
 
 			// Read extra_images.json out of the image
@@ -1018,7 +1020,7 @@ func (svc *Service) getExtraImagesJSON(ctx context.Context, packageName, tag str
 
 	// If retry failed
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read extra images metadata: %w", err)
 	}
 
 	// Version has no extra images
@@ -1164,11 +1166,11 @@ func extractImagesDigestsJSON(img interface{ Extract() io.ReadCloser }) ([]strin
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
-			return nil, fmt.Errorf("images_digests.json not found in image")
+			return nil, errors.New("images_digests.json not found in image")
 		}
 
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read image digests archive: %w", err)
 		}
 
 		if hdr.Name == "images_digests.json" {
@@ -1211,7 +1213,7 @@ func (svc *Service) applyChannelAliases(packageName string) error {
 				continue
 			}
 
-			return err
+			return fmt.Errorf("find image for channel alias: %w", err)
 		}
 
 		var channels []string
@@ -1225,7 +1227,7 @@ func (svc *Service) applyChannelAliases(packageName string) error {
 
 		for _, channel := range channels {
 			if err := layouts.TagImage(packageLayout.PackageVersionChannels.Path(), desc.Digest, channel); err != nil {
-				return err
+				return fmt.Errorf("tag channel alias: %w", err)
 			}
 		}
 	}
@@ -1256,7 +1258,7 @@ func (svc *Service) packPackages(ctx context.Context, pkgs []packageData) error 
 			continue
 		}
 
-		if err := logger.Process(fmt.Sprintf("Pack %s", pkgName), func() error {
+		if err := logger.Process("Pack "+pkgName, func() error {
 			// Pack from the package's working directory with prefix to create
 			// the correct registry structure (packages/<name>/index.json ...).
 			packageDir := filepath.Join(svc.layout.workingDir, pkg.name)

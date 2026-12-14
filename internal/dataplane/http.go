@@ -44,6 +44,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	pkgerrors "github.com/pkg/errors"
 )
 
 // Doer executes a single HTTP request and returns the response. *http.Client
@@ -279,7 +281,8 @@ func (f *Fetcher) hintPublish(err error) error {
 // BlockURL returns the block-volume endpoint for a DataExport base URL.
 // The block volume is served at api/v1/block.
 func BlockURL(baseURL string) (string, error) {
-	return url.JoinPath(baseURL, "api/v1/block")
+	endpoint, err := url.JoinPath(baseURL, "api/v1/block")
+	return endpoint, pkgerrors.WithMessage(err, "build block endpoint URL")
 }
 
 // FilesURL returns the filesystem root-listing endpoint for a DataExport base URL.
@@ -287,7 +290,7 @@ func BlockURL(baseURL string) (string, error) {
 func FilesURL(baseURL string) (string, error) {
 	u, err := url.JoinPath(baseURL, "api/v1/files")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("build filesystem endpoint URL: %w", err)
 	}
 
 	if len(u) == 0 || u[len(u)-1] != '/' {
@@ -1180,5 +1183,5 @@ func (r *idleReadCloser) Close() error {
 		return nil
 	}
 
-	return r.body.Close()
+	return pkgerrors.WithMessage(r.body.Close(), "close response body")
 }

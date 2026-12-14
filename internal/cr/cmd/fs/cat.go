@@ -17,6 +17,9 @@ limitations under the License.
 package fs
 
 import (
+	"fmt"
+
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 
 	"github.com/deckhouse/deckhouse-cli/internal/cr/cmd/completion"
@@ -40,17 +43,17 @@ files deleted by upper layers are reported as not-found.`,
 
 			img, err := registry.Fetch(cmd.Context(), ref, opts)
 			if err != nil {
-				return err
+				return fmt.Errorf("fetch image: %w", err)
 			}
 
 			content, err := imagefs.ReadFile(img, filePath)
 			if err != nil {
-				return err
+				return fmt.Errorf("read file from image: %w", err)
 			}
 
 			_, err = cmd.OutOrStdout().Write(content)
 
-			return err
+			return pkgerrors.WithMessage(err, "write file contents")
 		},
 	}
 

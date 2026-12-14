@@ -18,6 +18,7 @@ package push
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/deckhouse/deckhouse-cli/internal/mirror"
@@ -127,5 +128,5 @@ func writePushCount(b *strings.Builder, name string, count int) {
 		return
 	}
 
-	fmt.Fprintf(b, "%s %s %s\n", summaryui.Bar(), label, summaryui.Count(fmt.Sprint(count)))
+	fmt.Fprintf(b, "%s %s %s\n", summaryui.Bar(), label, summaryui.Count(strconv.Itoa(count)))
 }

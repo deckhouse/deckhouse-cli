@@ -17,6 +17,8 @@ limitations under the License.
 package v1alpha1
 
 import (
+	"fmt"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -80,7 +82,7 @@ func ModuleReleaseFromUnstructured(obj *unstructured.Unstructured) (*ModuleRelea
 
 	err := runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, &release)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("decode ModuleRelease: %w", err)
 	}
 
 	return &release, nil

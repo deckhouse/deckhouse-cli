@@ -48,7 +48,7 @@ type RegistryImage interface {
 // ImageGetOption is some configuration that modifies options for a get request.
 type ImageGetOption interface {
 	// ApplyToImageGet applies this configuration to the given image get options.
-	ApplyToImageGet(*ImageGetOptions)
+	ApplyToImageGet(opts *ImageGetOptions)
 }
 
 type ImageGetOptions struct {
@@ -59,7 +59,7 @@ type ImageGetOptions struct {
 // ImagePutOption is some configuration that modifies options for a put request.
 type ImagePutOption interface {
 	// ApplyToImagePut applies this configuration to the given image put options.
-	ApplyToImagePut(*ImagePutOptions)
+	ApplyToImagePut(opts *ImagePutOptions)
 }
 
 type ImagePutOptions struct {

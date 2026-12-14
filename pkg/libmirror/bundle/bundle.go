@@ -388,7 +388,7 @@ func mergeIndexJSON(srcPath, dstPath string) error {
 func readOCIIndex(path string) (*ociIndex, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read OCI index: %w", err)
 	}
 
 	index := &ociIndex{}

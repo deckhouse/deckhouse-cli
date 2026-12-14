@@ -22,6 +22,8 @@ import (
 	"fmt"
 	"log/slog"
 
+	pkgerrors "github.com/pkg/errors"
+
 	"github.com/deckhouse/deckhouse-cli/internal/dataplane"
 	"github.com/deckhouse/deckhouse-cli/internal/snapshot/archive"
 )
@@ -132,11 +134,11 @@ func (r *chunkRetrier) fetchChunk(
 ) error {
 	ledger := &chunkProgressLedger{onProgress: onProgress}
 
-	return r.Resume(ctx, log, fmt.Sprintf("chunk %d", chunkIdx),
+	return pkgerrors.WithMessage(r.Resume(ctx, log, fmt.Sprintf("chunk %d", chunkIdx),
 		func(stepCtx context.Context) (dataplane.Progress, error) {
 			ledger.beginAttempt()
 
 			return fetchChunkRaw(stepCtx, destination, log, fetcher, blockURL, partPath,
 				chunkIdx, startByte, endByte, rawLen, ledger.credit)
-		})
+		}), "fetch block chunk")
 }

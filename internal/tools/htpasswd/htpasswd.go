@@ -24,6 +24,7 @@ import (
 	"os"
 	"strings"
 
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/term"
@@ -244,7 +245,7 @@ func runStdout(cmd *cobra.Command, o *options, args []string) error {
 
 	_, err = fmt.Fprintln(cmd.OutOrStdout(), line)
 
-	return err
+	return pkgerrors.WithMessage(err, "write password entry")
 }
 
 // runAddUpdate adds or replaces a user's entry in a password file.

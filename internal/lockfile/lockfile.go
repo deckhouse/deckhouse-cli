@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"os"
 	"time"
+
+	pkgerrors "github.com/pkg/errors"
 )
 
 // ErrLocked means another process holds a live lock at the path.
@@ -101,5 +103,5 @@ func reclaim(path string, stale os.FileInfo, onReclaim func(age time.Duration)) 
 		onReclaim(time.Since(stale.ModTime()))
 	}
 
-	return os.Remove(reclaimScratch)
+	return pkgerrors.WithMessage(os.Remove(reclaimScratch), "remove reclaimed lock")
 }

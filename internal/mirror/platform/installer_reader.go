@@ -19,6 +19,7 @@ package platform
 import (
 	"archive/tar"
 	"bytes"
+	"fmt"
 	"io"
 	"path/filepath"
 )
@@ -44,19 +45,19 @@ func (rr *deckhouseInstallerReader) untarMetadata(rc io.Reader) error {
 		}
 
 		if err != nil {
-			return err
+			return fmt.Errorf("read metadata archive entry: %w", err)
 		}
 
 		switch filepath.ToSlash(hdr.Name) {
 		case imagesDigestsFile:
 			_, err = io.Copy(rr.imageDigestsReader, tr)
 			if err != nil {
-				return err
+				return fmt.Errorf("copy archive entry: %w", err)
 			}
 		case imagesTagsFile:
 			_, err = io.Copy(rr.imageTagsReader, tr)
 			if err != nil {
-				return err
+				return fmt.Errorf("copy archive entry: %w", err)
 			}
 
 		default:

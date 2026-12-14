@@ -26,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 	corev1 "k8s.io/api/core/v1"
@@ -88,7 +89,7 @@ func newHealthzCommand() *cobra.Command {
 
 			status, err := client.Healthz(cmd.Context())
 			if err != nil {
-				return err
+				return fmt.Errorf("check API health: %w", err)
 			}
 
 			fmt.Fprintln(cmd.OutOrStdout(), status)
@@ -111,7 +112,7 @@ func newReadyzCommand() *cobra.Command {
 
 			readiness, err := client.Readyz(cmd.Context())
 			if err != nil {
-				return err
+				return fmt.Errorf("check API readiness: %w", err)
 			}
 
 			if !readiness.Ready {
@@ -138,7 +139,7 @@ func newEndpointsCommand() *cobra.Command {
 
 			endpoints, err := client.Endpoints(cmd.Context())
 			if err != nil {
-				return err
+				return fmt.Errorf("list API endpoints: %w", err)
 			}
 
 			for _, endpoint := range endpoints {
@@ -163,7 +164,7 @@ func newMetricsCommand() *cobra.Command {
 
 			metrics, err := client.Metrics(cmd.Context())
 			if err != nil {
-				return err
+				return fmt.Errorf("fetch API metrics: %w", err)
 			}
 
 			return writeText(cmd.OutOrStdout(), metrics)
@@ -182,12 +183,12 @@ func newPprofCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			seconds, err := cmd.Flags().GetInt("seconds")
 			if err != nil {
-				return err
+				return fmt.Errorf("read seconds flag: %w", err)
 			}
 
 			debug, err := cmd.Flags().GetInt("debug")
 			if err != nil {
-				return err
+				return fmt.Errorf("read debug flag: %w", err)
 			}
 
 			// Profiles are binary unless debug asks named ones for text; cmdline and symbol are text anyway.
@@ -212,12 +213,12 @@ func newPprofCommand() *cobra.Command {
 
 			profile, err := client.Pprof(cmd.Context(), args[0], query)
 			if err != nil {
-				return err
+				return fmt.Errorf("fetch profile: %w", err)
 			}
 
 			_, err = cmd.OutOrStdout().Write(profile)
 
-			return err
+			return pkgerrors.WithMessage(err, "write profile")
 		},
 	}
 
@@ -247,12 +248,12 @@ func newGetCommand() *cobra.Command {
 
 			body, err := client.Get(cmd.Context(), target.EscapedPath(), target.Query())
 			if err != nil {
-				return err
+				return fmt.Errorf("fetch API resource: %w", err)
 			}
 
 			_, err = cmd.OutOrStdout().Write(body)
 
-			return err
+			return pkgerrors.WithMessage(err, "write API response")
 		},
 	}
 }
@@ -267,13 +268,13 @@ func newQueuesCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			name, err := cmd.Flags().GetString("name")
 			if err != nil {
-				return err
+				return fmt.Errorf("read name flag: %w", err)
 			}
 
 			return runDump(cmd, apiclient.APIPrefix+"/queues/dump", name, func(ctx context.Context, client *apiclient.Client, w io.Writer) error {
 				dump, err := client.Queues(ctx, name)
 				if err != nil {
-					return err
+					return fmt.Errorf("list queues: %w", err)
 				}
 
 				printQueues(w, dump)
@@ -300,14 +301,14 @@ func newSchedulerCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			name, err := cmd.Flags().GetString("name")
 			if err != nil {
-				return err
+				return fmt.Errorf("read name flag: %w", err)
 			}
 
 			return runDump(cmd, apiclient.APIPrefix+"/scheduler/dump", name, func(ctx context.Context, client *apiclient.Client, w io.Writer) error {
 				if name == "" {
 					dump, err := client.Scheduler(ctx)
 					if err != nil {
-						return err
+						return fmt.Errorf("query scheduler: %w", err)
 					}
 
 					return printSchedulerNodes(w, dump.Nodes)
@@ -315,7 +316,7 @@ func newSchedulerCommand() *cobra.Command {
 
 				node, err := client.SchedulerNode(ctx, name)
 				if err != nil {
-					return err
+					return fmt.Errorf("query scheduler node: %w", err)
 				}
 
 				return printSchedulerNodes(w, map[string]apiclient.SchedulerNode{name: *node})
@@ -361,14 +362,14 @@ func newPackagesCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			name, err := cmd.Flags().GetString("name")
 			if err != nil {
-				return err
+				return fmt.Errorf("read name flag: %w", err)
 			}
 
 			return runDump(cmd, apiclient.APIPrefix+"/packages/dump", name, func(ctx context.Context, client *apiclient.Client, w io.Writer) error {
 				if name == "" {
 					dump, err := client.Packages(ctx)
 					if err != nil {
-						return err
+						return fmt.Errorf("list packages: %w", err)
 					}
 
 					return printPackages(w, dump)
@@ -376,7 +377,7 @@ func newPackagesCommand() *cobra.Command {
 
 				pkg, err := client.Package(ctx, name)
 				if err != nil {
-					return err
+					return fmt.Errorf("get package: %w", err)
 				}
 
 				dump := &apiclient.PackagesDump{}
@@ -419,7 +420,7 @@ func newPackagesCommand() *cobra.Command {
 
 			manifests, err := client.Render(cmd.Context(), args[0])
 			if err != nil {
-				return err
+				return fmt.Errorf("render package: %w", err)
 			}
 
 			return writeText(cmd.OutOrStdout(), []byte(manifests))
@@ -461,7 +462,7 @@ func newClient(cmd *cobra.Command) (*apiclient.Client, error) {
 
 	podName, err := cmd.Flags().GetString("pod")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read pod flag: %w", err)
 	}
 
 	var pod *corev1.Pod
@@ -472,15 +473,17 @@ func newClient(cmd *cobra.Command) (*apiclient.Client, error) {
 	}
 
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("find leader pod: %w", err)
 	}
 
-	return apiclient.NewForPod(
+	apiClient, err := apiclient.NewForPod(
 		cmd.Context(),
 		config,
 		kubeCl,
 		pod,
 	)
+
+	return apiClient, pkgerrors.WithMessage(err, "create Deckhouse API client")
 }
 
 // addOutputFlag registers -o; text is offered where a summary view exists.
@@ -498,7 +501,7 @@ func addOutputFlag(cmd *cobra.Command, withText bool) {
 func runDump(cmd *cobra.Command, path, name string, text func(context.Context, *apiclient.Client, io.Writer) error) error {
 	format, err := cmd.Flags().GetString("output")
 	if err != nil {
-		return err
+		return fmt.Errorf("read output format: %w", err)
 	}
 
 	switch {
@@ -526,7 +529,7 @@ func runDump(cmd *cobra.Command, path, name string, text func(context.Context, *
 
 	body, err := client.Get(cmd.Context(), path, query)
 	if err != nil {
-		return err
+		return fmt.Errorf("fetch diagnostic data: %w", err)
 	}
 
 	return writeText(cmd.OutOrStdout(), body)
@@ -535,13 +538,13 @@ func runDump(cmd *cobra.Command, path, name string, text func(context.Context, *
 // writeText writes body and makes sure it ends with a newline.
 func writeText(w io.Writer, body []byte) error {
 	if _, err := w.Write(body); err != nil {
-		return err
+		return fmt.Errorf("write API response: %w", err)
 	}
 
 	if len(body) > 0 && body[len(body)-1] != '\n' {
 		_, err := io.WriteString(w, "\n")
 
-		return err
+		return pkgerrors.WithMessage(err, "write API response")
 	}
 
 	return nil

@@ -210,7 +210,7 @@ func roundTrip(ctx context.Context, stream io.ReadWriter, path string) (string, 
 func dialLeaderPod(config *rest.Config, kubeCl kubernetes.Interface) (httpstream.Connection, error) {
 	podName, err := utilk8s.GetDeckhousePod(kubeCl)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("find Deckhouse pod: %w", err)
 	}
 
 	portForwardURL := kubeCl.CoreV1().RESTClient().Post().

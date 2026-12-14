@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"time"
 
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -160,7 +161,7 @@ func Run(log *slog.Logger, cmd *cobra.Command) error {
 
 		namespace, err = transport.KubeconfigNamespace(kubeconfigPath, contextName)
 		if err != nil {
-			return err
+			return fmt.Errorf("read kubeconfig namespace: %w", err)
 		}
 	}
 
@@ -259,7 +260,7 @@ func listSnapshots(ctx context.Context, dyn dynamic.Interface, namespace string,
 func render(w io.Writer, list *unstructured.UnstructuredList, allNamespaces bool, outputFmt string) error {
 	switch outputFmt {
 	case "json", "yaml":
-		return utilk8s.PrintObject(w, &unstructured.Unstructured{Object: list.UnstructuredContent()}, outputFmt)
+		return pkgerrors.WithMessage(utilk8s.PrintObject(w, &unstructured.Unstructured{Object: list.UnstructuredContent()}, outputFmt), "print snapshot list")
 	case "table", "":
 		return printSnapshotTable(w, buildSnapshotRows(list.Items), allNamespaces)
 	default:
@@ -364,7 +365,7 @@ func printSnapshotTable(w io.Writer, rows []snapshotRow, allNamespaces bool) err
 		}
 	}
 
-	return tw.Flush()
+	return pkgerrors.WithMessage(tw.Flush(), "flush snapshot table")
 }
 
 // humanAge formats a creation timestamp as the compact age column kubectl uses

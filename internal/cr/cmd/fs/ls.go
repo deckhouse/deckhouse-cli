@@ -17,6 +17,8 @@ limitations under the License.
 package fs
 
 import (
+	"fmt"
+
 	"github.com/spf13/cobra"
 
 	"github.com/deckhouse/deckhouse-cli/internal/cr/cmd/completion"
@@ -48,12 +50,12 @@ stripped, so "/etc" and "etc" are equivalent. Output paths are tar-relative
 
 			img, err := registry.Fetch(cmd.Context(), ref, opts)
 			if err != nil {
-				return err
+				return fmt.Errorf("fetch image: %w", err)
 			}
 
 			entries, err := imagefs.MergedFS(img)
 			if err != nil {
-				return err
+				return fmt.Errorf("read merged image filesystem: %w", err)
 			}
 
 			entries = imagefs.FilterBySubpath(entries, subpath)

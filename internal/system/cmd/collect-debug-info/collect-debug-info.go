@@ -17,6 +17,7 @@ limitations under the License.
 package collectdebuginfo
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -67,7 +68,7 @@ func NewCommand() *cobra.Command {
 			}
 
 			if term.IsTerminal(int(os.Stdout.Fd())) {
-				return fmt.Errorf("output must be redirected to a file, e.g., \"> dump-logs.tar.gz\"")
+				return errors.New("output must be redirected to a file, e.g., \"> dump-logs.tar.gz\"")
 			}
 
 			return nil
@@ -102,7 +103,7 @@ func collectDebugInfo(cmd *cobra.Command, listExclude bool, excludeList []string
 
 	config, kubeCl, err := utilk8s.NewClientSet(cmd)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize debug collection client: %w", err)
 	}
 
 	if err = debugtar.Tarball(config, kubeCl, excludeList, commandTimeout, requestInterval); err != nil {

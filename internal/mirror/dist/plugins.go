@@ -72,7 +72,7 @@ func (svc *Service) PullPlugins(ctx context.Context, in PullInput) error {
 		NoCatalog:        svc.options.ProxyRegistry,
 	})
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve plugins to mirror: %w", err)
 	}
 
 	svc.pluginStats.recordResolution(resolution)
@@ -163,7 +163,7 @@ func (svc *Service) packPlugins(ctx context.Context, resolution *Resolution) err
 
 		pkgName := "plugin-" + plugin.Name + ".tar"
 
-		if err := svc.userLogger.Process(fmt.Sprintf("Pack %s", pkgName), func() error {
+		if err := svc.userLogger.Process("Pack "+pkgName, func() error {
 			// The tar prefix places the layout at deckhouse-cli/plugins/<name>
 			// inside the bundle - the path mirror push uploads verbatim and
 			// the registry-packages-proxy expects on the target side.
@@ -200,7 +200,7 @@ func (svc *Service) layoutFor(name pluginName) (*regimage.ImageLayout, error) {
 	// The resolver validates every name it emits; this guard keeps the
 	// filesystem join safe should a new name source bypass it.
 	if err := pluginlayout.ValidatePluginName(name); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate plugin name: %w", err)
 	}
 
 	layout, err := regimage.NewImageLayout(filepath.Join(svc.workingDir, pluginsDirName, name))

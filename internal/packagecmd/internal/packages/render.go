@@ -153,7 +153,7 @@ func buildPlatformValues() any {
 func createTmpValuesFile(name string, values map[string]any) (string, error) {
 	marshalled, err := yaml.Marshal(values)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("encode package values: %w", err)
 	}
 
 	tmpName := fmt.Sprintf("%s.package-values.yaml-%s", name, uuid.New().String())

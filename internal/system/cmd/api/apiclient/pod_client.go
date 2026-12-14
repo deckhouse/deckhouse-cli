@@ -18,6 +18,7 @@ package apiclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -45,7 +46,7 @@ func NewForPod(
 	pod *corev1.Pod,
 ) (*Client, error) {
 	if config == nil {
-		return nil, fmt.Errorf("kubeconfig REST configuration is required")
+		return nil, errors.New("kubeconfig REST configuration is required")
 	}
 
 	viaRBACProxy, err := controllerAPIRequiresRBACProxy(pod)
@@ -84,7 +85,7 @@ func NewForPod(
 // Unknown templates must not silently select a less restrictive transport.
 func controllerAPIRequiresRBACProxy(pod *corev1.Pod) (bool, error) {
 	if pod == nil {
-		return false, fmt.Errorf("controller pod is required")
+		return false, errors.New("controller pod is required")
 	}
 
 	for _, container := range pod.Spec.Containers {

@@ -125,7 +125,7 @@ func EnsureMember(ctx context.Context, dyn dynamic.Interface,
 		// apierrors.IsConflict (which traverses %w chains), and a conflict here
 		// is exactly the case we want to retry on a fresh Get.
 		if _, err := groupClient.Update(ctx, obj, metav1.UpdateOptions{}); err != nil {
-			return err
+			return err //nolint:wrapcheck // Return the API error to RetryOnConflict.
 		}
 
 		result = EnsureMemberResult{Added: true}
@@ -133,7 +133,7 @@ func EnsureMember(ctx context.Context, dyn dynamic.Interface,
 		return nil
 	})
 	if err != nil {
-		return EnsureMemberResult{}, err
+		return EnsureMemberResult{}, fmt.Errorf("add group member: %w", err)
 	}
 
 	return result, nil

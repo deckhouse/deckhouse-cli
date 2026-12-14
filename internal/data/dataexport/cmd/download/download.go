@@ -28,6 +28,7 @@ import (
 	"strings"
 	"sync"
 
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 
 	dataio "github.com/deckhouse/deckhouse-cli/internal/data"
@@ -96,7 +97,7 @@ func NewCommand(ctx context.Context, log *slog.Logger) *cobra.Command {
 		},
 		Args: func(_ *cobra.Command, args []string) error {
 			_, _, err := dataio.ParseArgs(args)
-			return err
+			return pkgerrors.WithMessage(err, "parse transfer arguments")
 		},
 	}
 
@@ -163,7 +164,7 @@ func (d *downloader) downloadPath(ctx context.Context, baseURL, srcPath, dstPath
 
 	fileURL, err := neturl.JoinPath(baseURL, srcPath)
 	if err != nil {
-		return err
+		return fmt.Errorf("build export path URL: %w", err)
 	}
 
 	subject := strings.TrimPrefix(srcPath, "/")
@@ -236,7 +237,7 @@ func (d *downloader) listDir(ctx context.Context, dirURL, srcPath string) ([]lis
 			return nil
 		})
 
-		return dataplane.Progress{Start: 0, Durable: int64(len(entries))}, err
+		return dataplane.Progress{Start: 0, Durable: int64(len(entries))}, pkgerrors.WithMessage(err, "list exported directory")
 	}
 
 	if err := d.retrier.Resume(ctx, d.log, "listing "+strings.TrimPrefix(srcPath, "/"), attempt); err != nil {
@@ -279,7 +280,7 @@ func checkEntryName(srcPath, name string) error {
 func (d *downloader) downloadDir(ctx context.Context, baseURL, srcPath, dstPath string) error {
 	dirURL, err := neturl.JoinPath(baseURL, srcPath)
 	if err != nil {
-		return err
+		return fmt.Errorf("build export path URL: %w", err)
 	}
 
 	entries, err := d.listDir(ctx, dirURL, srcPath)
@@ -379,7 +380,7 @@ func (d *downloader) downloadFile(ctx context.Context, fileURL, dstPath, subject
 
 	switch {
 	case resumeErr != nil:
-		return resumeErr
+		return fmt.Errorf("download exported file: %w", resumeErr)
 	case closeErr != nil:
 		return fmt.Errorf("close %s: %w", dstPath, closeErr)
 	}
@@ -448,7 +449,7 @@ func (s *fileStream) attempt(ctx context.Context) (dataplane.Progress, error) {
 
 	body, declared, err := s.fetcher.OpenStream(ctx, s.url, start)
 	if err != nil {
-		return resumed, err
+		return resumed, fmt.Errorf("open export stream: %w", err)
 	}
 
 	defer func() { _ = body.Close() }()
@@ -490,7 +491,7 @@ func (s *fileStream) open() error {
 
 	out, err := os.Create(s.dstPath)
 	if err != nil {
-		return err
+		return fmt.Errorf("create download destination: %w", err)
 	}
 
 	s.out = out
@@ -504,7 +505,7 @@ func (s *fileStream) close() error {
 		return nil
 	}
 
-	return s.out.Close()
+	return pkgerrors.WithMessage(s.out.Close(), "close download destination")
 }
 
 // noteDeclared records the length the producer declared for the whole object, and
@@ -561,47 +562,47 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 
 	sClient, err := safeClient.NewSafeClient(flags)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize Kubernetes client: %w", err)
 	}
 
 	dataio.ApplySkipTLSVerify(cmd, sClient)
 
 	if err := dataio.ApplyPublishPort(flags, sClient); err != nil {
-		return err
+		return fmt.Errorf("configure publish port: %w", err)
 	}
 
 	namespace, err := dataio.ResolveNamespace(cmd, sClient)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve namespace: %w", err)
 	}
 
 	backend, rtClient, err := util.ResolveClientFunc(ctx, sClient, namespace, log)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve DataExport client: %w", err)
 	}
 
 	publishFlag, err := dataio.ParsePublishFlag(cmd.Flags())
 	if err != nil {
-		return err
+		return fmt.Errorf("parse publish option: %w", err)
 	}
 
 	publish, err := dataio.ResolvePublish(ctx, publishFlag, rtClient, sClient, log)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve publish mode: %w", err)
 	}
 
 	dataio.WarnUnusedPublishPort(log, sClient.PublishPort(), publish)
 
 	deName, err := util.CreateDataExporterIfNeededFunc(ctx, log, dataName, namespace, publish, ttl, rtClient)
 	if err != nil {
-		return err
+		return fmt.Errorf("prepare DataExport: %w", err)
 	}
 
 	log.Info("DataExport created", slog.String("name", deName), slog.String("namespace", namespace))
 
 	url, volumeMode, subClient, err := util.PrepareDownloadFunc(ctx, log, backend, deName, namespace, publish, sClient)
 	if err != nil {
-		return err
+		return fmt.Errorf("prepare download: %w", err)
 	}
 
 	switch volumeMode {

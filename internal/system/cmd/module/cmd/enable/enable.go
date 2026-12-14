@@ -49,14 +49,14 @@ func NewCommand() *cobra.Command {
 
 func enableModule(cmd *cobra.Command, args []string) error {
 	if len(args) != 1 {
-		return fmt.Errorf("this command requires exactly 1 argument: module name")
+		return errors.New("this command requires exactly 1 argument: module name")
 	}
 
 	moduleName := args[0]
 
 	dynamicClient, err := cli.GetDynamicClient(cmd)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize dynamic Kubernetes client: %w", err)
 	}
 
 	result, err := moduleconfig.SetEnabledState(dynamicClient, moduleName, moduleconfig.Enabled)

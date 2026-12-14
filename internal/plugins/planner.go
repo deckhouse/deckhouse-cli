@@ -327,7 +327,7 @@ func (m *Manager) resolveMandatoryDep(
 			return &unsatisfiableReason{
 				pluginName: req.Name,
 				constraint: req.Constraint,
-				detail:     fmt.Sprintf("already planned at %s", version.Original()),
+				detail:     "already planned at " + version.Original(),
 			}, nil
 		}
 		// Installed but out of constraint: fall through to upgrade it.
@@ -392,7 +392,7 @@ func (m *Manager) selectDepVersion(
 				kind:       reasonDepNotPublished,
 				pluginName: depName,
 				path:       depPath,
-				detail:     fmt.Sprintf("not published as deckhouse-cli/plugins/%s", depName),
+				detail:     "not published as deckhouse-cli/plugins/" + depName,
 			}, nil
 		}
 

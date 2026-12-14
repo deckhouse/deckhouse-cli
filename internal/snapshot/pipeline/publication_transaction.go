@@ -29,6 +29,8 @@ import (
 	"path/filepath"
 	"sort"
 
+	pkgerrors "github.com/pkg/errors"
+
 	"github.com/deckhouse/deckhouse-cli/internal/snapshot/archive"
 	"github.com/deckhouse/deckhouse-cli/internal/snapshot/source"
 )
@@ -244,14 +246,14 @@ func readPublicationState(
 	}
 
 	if err != nil {
-		return nil, false, err
+		return nil, false, fmt.Errorf("open publication state: %w", err)
 	}
 
 	info, statErr := file.Stat()
 	if statErr != nil {
 		_ = file.Close()
 
-		return nil, false, statErr
+		return nil, false, fmt.Errorf("inspect publication state: %w", statErr)
 	}
 
 	if info.Size() > maxPublicationStateBytes {
@@ -294,12 +296,12 @@ func writePublicationTransaction(
 	// The record's containing directory is the archive root itself, which
 	// destination already opened and identity-verified, so no directory has to be
 	// created or confirmed before the record can be published into it.
-	return archive.WriteFileAtomicRooted(
+	return pkgerrors.WithMessage(archive.WriteFileAtomicRooted(
 		ctx,
 		destination,
 		publicationStatePath(destination, publicationTransactionName),
 		bytes.NewReader(data),
-	)
+	), "save publication transaction")
 }
 
 // publicationStatePath locates one publication state record (the active
@@ -482,7 +484,7 @@ func authorizePublicationMismatch(
 
 	metadata, err := destination.ReadSnapshotYAML(nodeDir)
 	if err != nil {
-		return err
+		return fmt.Errorf("read publication metadata: %w", err)
 	}
 
 	if !publicationIdentityMatches(entry.Identity, metadata) ||
@@ -541,7 +543,7 @@ func verifyPublicationEntryEnvelope(
 
 	metadata, err := destination.ReadSnapshotYAML(nodeDir)
 	if err != nil {
-		return err
+		return fmt.Errorf("read publication metadata: %w", err)
 	}
 
 	if !publicationIdentityMatches(entry.Identity, metadata) ||
@@ -625,15 +627,15 @@ func writePublicationReceipt(
 
 	data, err := json.Marshal(receipt)
 	if err != nil {
-		return err
+		return fmt.Errorf("encode publication receipt: %w", err)
 	}
 
-	return archive.WriteFileAtomicRooted(
+	return pkgerrors.WithMessage(archive.WriteFileAtomicRooted(
 		ctx,
 		destination,
 		publicationStatePath(destination, publicationReceiptName),
 		bytes.NewReader(data),
-	)
+	), "save publication receipt")
 }
 
 func completePublicationTransaction(

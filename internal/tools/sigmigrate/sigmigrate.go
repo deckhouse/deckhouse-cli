@@ -23,12 +23,14 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/fatih/color"
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -860,7 +862,7 @@ func shouldRetryRequestError(err error) bool {
 		return true
 	}
 
-	if statusErr, ok := err.(*errors.StatusError); ok {
+	if statusErr, ok := stderrors.AsType[*errors.StatusError](err); ok {
 		code := statusErr.Status().Code
 		if code == 429 || code == 408 || code >= 500 {
 			return true
@@ -963,7 +965,7 @@ func processObjectAnnotation(
 ) {
 	objClient := getObjectClient(dynamicClient, obj)
 
-	err := addAnnotation(objClient, obj.Name, annotationKey, fmt.Sprintf("%d", timestamp), logLevel)
+	err := addAnnotation(objClient, obj.Name, annotationKey, strconv.FormatInt(timestamp, 10), logLevel)
 	if err != nil {
 		errStr := err.Error()
 
@@ -972,7 +974,7 @@ func processObjectAnnotation(
 			tracef("retrying with switch account %s for %s/%s/%s", switchAccount, obj.Kind, obj.Namespace, obj.Name)
 			switchObjClient := getObjectClient(switchDynamicClient, obj)
 
-			err = addAnnotation(switchObjClient, obj.Name, annotationKey, fmt.Sprintf("%d", timestamp), logLevel)
+			err = addAnnotation(switchObjClient, obj.Name, annotationKey, strconv.FormatInt(timestamp, 10), logLevel)
 			if err != nil {
 				if errors.IsMethodNotSupported(err) {
 					if logLevel == "TRACE" {
@@ -1007,7 +1009,7 @@ func processObjectAnnotation(
 				color.Cyan("\n[TRACE] MethodNotSupported error: %v\n", err)
 				color.Cyan("[TRACE] Error details for %s/%s/%s: %s\n", obj.Kind, obj.Namespace, obj.Name, errStr)
 
-				if statusErr, ok := err.(*errors.StatusError); ok {
+				if statusErr, ok := stderrors.AsType[*errors.StatusError](err); ok {
 					color.Cyan("[TRACE] Status code: %d\n", statusErr.Status().Code)
 					color.Cyan("[TRACE] Status reason: %s\n", statusErr.Status().Reason)
 					color.Cyan("[TRACE] Status message: %s\n", statusErr.Status().Message)
@@ -1090,7 +1092,7 @@ func addAnnotation(client dynamic.ResourceInterface, name, key, value, logLevel 
 	// Try MergePatchType first
 	err = withRetry("patch merge "+name, logLevel, func(ctx context.Context) error {
 		_, patchErr := client.Patch(ctx, name, types.MergePatchType, patchBytes, metav1.PatchOptions{})
-		return patchErr
+		return pkgerrors.WithMessage(patchErr, "set signature annotation")
 	})
 	if err != nil {
 		// If MergePatchType fails with MethodNotSupported, try StrategicMergePatchType
@@ -1103,7 +1105,7 @@ func addAnnotation(client dynamic.ResourceInterface, name, key, value, logLevel 
 			tracef("merge patch type not supported for %s, retry with StrategicMergePatchType", name)
 			err = withRetry("patch strategic "+name, logLevel, func(ctx context.Context) error {
 				_, patchErr := client.Patch(ctx, name, types.StrategicMergePatchType, patchBytes, metav1.PatchOptions{})
-				return patchErr
+				return pkgerrors.WithMessage(patchErr, "set signature annotation")
 			})
 		}
 
@@ -1166,7 +1168,7 @@ func removeAnnotation(client dynamic.ResourceInterface, name, keyPrefix, logLeve
 
 	err = withRetry("patch remove annotation "+name, logLevel, func(ctx context.Context) error {
 		_, patchErr := client.Patch(ctx, name, types.MergePatchType, patchBytes, metav1.PatchOptions{})
-		return patchErr
+		return pkgerrors.WithMessage(patchErr, "remove signature annotation")
 	})
 
 	return err
@@ -1232,7 +1234,7 @@ func getOrOpenRunWriter(current **os.File, path string) (*os.File, error) {
 
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open log file: %w", err)
 	}
 
 	*current = f
@@ -1379,12 +1381,12 @@ func classifyNotFoundError(err error) (string, string) {
 	serverDetails := formatServerErrorDetails(err)
 	if isResourceEndpointNotFound(err) {
 		tracef("classified not found error as ResourceNotServed: %s", serverDetails)
-		return "ResourceNotServed", fmt.Sprintf("Resource endpoint is not found or not served by API server: %s", serverDetails)
+		return "ResourceNotServed", "Resource endpoint is not found or not served by API server: " + serverDetails
 	}
 
 	tracef("classified not found error as NotFound: %s", serverDetails)
 
-	return "NotFound", fmt.Sprintf("Object not found (it may have been removed): %s", serverDetails)
+	return "NotFound", "Object not found (it may have been removed): " + serverDetails
 }
 
 func isResourceEndpointNotFound(err error) bool {
@@ -1396,7 +1398,7 @@ func isResourceEndpointNotFound(err error) bool {
 		return true
 	}
 
-	statusErr, ok := err.(*errors.StatusError)
+	statusErr, ok := stderrors.AsType[*errors.StatusError](err)
 	if !ok {
 		return false
 	}
@@ -1411,7 +1413,7 @@ func formatServerErrorDetails(err error) string {
 		return ""
 	}
 
-	statusErr, ok := err.(*errors.StatusError)
+	statusErr, ok := stderrors.AsType[*errors.StatusError](err)
 	if !ok {
 		return err.Error()
 	}
@@ -1426,7 +1428,7 @@ func parseObjectIdentifier(objectIdentifier string) (string, string, string, err
 
 	parts := strings.Split(trimmedIdentifier, "/")
 	if len(parts) != 3 {
-		return "", "", "", fmt.Errorf("invalid object format: expected <namespace>/<name>/<kind>")
+		return "", "", "", stderrors.New("invalid object format: expected <namespace>/<name>/<kind>")
 	}
 
 	namespace := strings.TrimSpace(parts[0])
@@ -1434,7 +1436,7 @@ func parseObjectIdentifier(objectIdentifier string) (string, string, string, err
 
 	kind := strings.TrimSpace(parts[2])
 	if namespace == "" || name == "" || kind == "" {
-		return "", "", "", fmt.Errorf("invalid object format: namespace, name and kind must be non-empty")
+		return "", "", "", stderrors.New("invalid object format: namespace, name and kind must be non-empty")
 	}
 
 	return namespace, name, kind, nil

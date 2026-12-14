@@ -20,6 +20,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -83,7 +84,7 @@ func etcd(cmd *cobra.Command, args []string) error {
 	log.SetFlags(log.LstdFlags)
 
 	if len(args) != 1 {
-		return fmt.Errorf("This command requires exactly 1 argument")
+		return errors.New("This command requires exactly 1 argument")
 	}
 
 	kubeconfigPath, err := cmd.Flags().GetString("kubeconfig")
@@ -179,7 +180,7 @@ func etcd(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	return fmt.Errorf("All known etcd replicas are unavailable to snapshot")
+	return errors.New("All known etcd replicas are unavailable to snapshot")
 }
 
 func checkEtcdInstanceSupportsSnapshotStreaming(
@@ -246,7 +247,7 @@ func streamCommand(
 			Stdout: stdout,
 			Stderr: stderr,
 		}); err != nil {
-		return err
+		return fmt.Errorf("stream etcd command: %w", err)
 	}
 
 	return nil
@@ -289,7 +290,7 @@ func findETCDPods(kubeCl kubernetes.Interface) ([]string, error) {
 	}
 
 	if len(podNames) == 0 {
-		return nil, fmt.Errorf("no valid etcd Pods found")
+		return nil, errors.New("no valid etcd Pods found")
 	}
 
 	return podNames, nil

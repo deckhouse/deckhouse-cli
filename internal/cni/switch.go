@@ -67,7 +67,7 @@ func RunSwitch(targetCNI string) error {
 	}
 
 	// Create the CNIMigration resource
-	migrationName := fmt.Sprintf("cni-migration-%s", time.Now().Format("20060102-150405"))
+	migrationName := "cni-migration-" + time.Now().Format("20060102-150405")
 	newMigration := &v1alpha1.CNIMigration{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: migrationName,

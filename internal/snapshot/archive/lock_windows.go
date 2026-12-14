@@ -27,6 +27,7 @@ import (
 	"strings"
 	"unsafe"
 
+	pkgerrors "github.com/pkg/errors"
 	"golang.org/x/sys/windows"
 )
 
@@ -255,7 +256,7 @@ func tryWindowsArchiveLock(file *os.File, exclusive bool) (bool, error) {
 	}
 
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("acquire archive lock: %w", err)
 	}
 
 	return true, nil
@@ -266,7 +267,7 @@ func unlockArchiveAnchorLock(anchor *os.File) error {
 }
 
 func closeArchiveLockAnchor(anchor *os.File) error {
-	return anchor.Close()
+	return pkgerrors.WithMessage(anchor.Close(), "close archive lock anchor")
 }
 
 func unlockArchiveFileLock(file *os.File) error {
@@ -274,13 +275,15 @@ func unlockArchiveFileLock(file *os.File) error {
 }
 
 func unlockWindowsArchiveLock(file *os.File) error {
-	return windows.UnlockFileEx(
+	err := windows.UnlockFileEx(
 		windows.Handle(file.Fd()),
 		0,
 		1,
 		0,
 		&windows.Overlapped{},
 	)
+
+	return pkgerrors.WithMessage(err, "unlock archive")
 }
 
 func unlockArchiveRootLock(_ *os.File) error {

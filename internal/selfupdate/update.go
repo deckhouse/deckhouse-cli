@@ -311,11 +311,11 @@ func withPrivilegeHint(exePath string, err error) error {
 	// HelpfulError so the top-level handler (cmd/d8/root.go) renders it with color
 	// and the actionable solutions, instead of the bare error prefix.
 	return &diagnostic.HelpfulError{
-		Category:    fmt.Sprintf("updating d8 needs write access to %s", dir),
+		Category:    "updating d8 needs write access to " + dir,
 		OriginalErr: err,
 		Suggestions: []diagnostic.Suggestion{
 			{
-				Cause: fmt.Sprintf("%s is not writable by the current user", dir),
+				Cause: dir + " is not writable by the current user",
 				Solutions: []string{
 					"re-run the command with sudo",
 					"or install d8 in a user-writable directory (for example ~/.local/bin) and retry",
@@ -369,7 +369,7 @@ func acquireLock(lockPath string, logger *dkplog.Logger) (func(), error) {
 	}
 
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("acquire CLI update lock: %w", err)
 	}
 
 	return release, nil

@@ -18,6 +18,7 @@ package list
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -79,7 +80,7 @@ func parseArgs(args []string) ( /*deName*/ string /*srcPath*/, string, error) {
 	var deName, srcPath string
 
 	if len(args) < 1 || len(args) > 2 {
-		return "", "", fmt.Errorf("invalid arguments")
+		return "", "", errors.New("invalid arguments")
 	}
 
 	deName, srcPath = args[0], ""
@@ -101,7 +102,7 @@ func downloadFunc(
 ) error {
 	url, volumeMode, subClient, err := util.PrepareDownloadFunc(ctx, log, backend, deName, namespace, publish, sClient)
 	if err != nil {
-		return err
+		return fmt.Errorf("prepare download: %w", err)
 	}
 
 	var req *http.Request
@@ -114,7 +115,7 @@ func downloadFunc(
 
 		dataURL, err := neturl.JoinPath(url, srcPath)
 		if err != nil {
-			return err
+			return fmt.Errorf("build export path URL: %w", err)
 		}
 
 		log.Info("Start listing", slog.String("url", dataURL), slog.String("srcPath", srcPath))
@@ -152,7 +153,7 @@ func downloadFunc(
 			// We deliberately ignore conversion errors and fallback to raw bytes if any.
 			if size, err := strconv.ParseInt(contLen, 10, 64); err == nil {
 				q := resource.NewQuantity(size, resource.BinarySI)
-				body = fmt.Sprintf("Disk size: %s", q.String())
+				body = "Disk size: " + q.String()
 			} else {
 				body = fmt.Sprintf("Disk size: %s bytes", contLen)
 			}
@@ -186,40 +187,40 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 
 	sClient, err := safeClient.NewSafeClient(flags)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize Kubernetes client: %w", err)
 	}
 
 	dataio.ApplySkipTLSVerify(cmd, sClient)
 
 	if err := dataio.ApplyPublishPort(flags, sClient); err != nil {
-		return err
+		return fmt.Errorf("configure publish port: %w", err)
 	}
 
 	namespace, err := dataio.ResolveNamespace(cmd, sClient)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve namespace: %w", err)
 	}
 
 	backend, rtClient, err := util.ResolveClientFunc(ctx, sClient, namespace, log)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve DataExport client: %w", err)
 	}
 
 	publishFlag, err := dataio.ParsePublishFlag(cmd.Flags())
 	if err != nil {
-		return err
+		return fmt.Errorf("parse publish option: %w", err)
 	}
 
 	publish, err := dataio.ResolvePublish(ctx, publishFlag, rtClient, sClient, log)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve publish mode: %w", err)
 	}
 
 	dataio.WarnUnusedPublishPort(log, sClient.PublishPort(), publish)
 
 	deName, err := util.CreateDataExporterIfNeededFunc(ctx, log, dataName, namespace, publish, ttl, rtClient)
 	if err != nil {
-		return err
+		return fmt.Errorf("prepare DataExport: %w", err)
 	}
 
 	log.Info("DataExport created", slog.String("name", deName), slog.String("namespace", namespace))

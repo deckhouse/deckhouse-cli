@@ -25,6 +25,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	pkgerrors "github.com/pkg/errors"
 	"github.com/vbauerster/mpb/v8"
 	"github.com/vbauerster/mpb/v8/decor"
 )
@@ -466,7 +467,7 @@ func (f stateBarFiller) Fill(w io.Writer, stat decor.Statistics) error {
 		return nil
 	}
 
-	return f.inner.Fill(w, stat)
+	return pkgerrors.WithMessage(f.inner.Fill(w, stat), "render progress bar")
 }
 
 // ── Status spinner and outcome marks ──────────────────────────────────────────

@@ -241,7 +241,7 @@ func (m *Manager) checkInstalled(commandName string) (bool, error) {
 	}
 
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("inspect installed plugin: %w", err)
 	}
 
 	return true, nil

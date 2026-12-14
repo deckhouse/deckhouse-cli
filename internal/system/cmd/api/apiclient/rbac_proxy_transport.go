@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -45,7 +46,7 @@ type RBACProxyTransport struct {
 // The request context and config.Timeout bound requests, including long profiles.
 func NewRBACProxyTransport(config *rest.Config, endpoint string, caPEM []byte) (*RBACProxyTransport, error) {
 	if config == nil {
-		return nil, fmt.Errorf("kubeconfig REST configuration is required")
+		return nil, errors.New("kubeconfig REST configuration is required")
 	}
 
 	proxyURL, err := url.Parse(endpoint)
@@ -56,21 +57,21 @@ func NewRBACProxyTransport(config *rest.Config, endpoint string, caPEM []byte) (
 	if proxyURL.Scheme != "https" || proxyURL.Hostname() == "" || proxyURL.User != nil ||
 		(proxyURL.Path != "" && proxyURL.Path != "/") || proxyURL.RawQuery != "" ||
 		proxyURL.ForceQuery || proxyURL.Fragment != "" || proxyURL.Opaque != "" {
-		return nil, fmt.Errorf("protected controller API endpoint must be an HTTPS origin without credentials, path, query or fragment")
+		return nil, errors.New("protected controller API endpoint must be an HTTPS origin without credentials, path, query or fragment")
 	}
 
 	if !x509.NewCertPool().AppendCertsFromPEM(caPEM) {
-		return nil, fmt.Errorf("protected controller API CA must contain a PEM certificate")
+		return nil, errors.New("protected controller API CA must contain a PEM certificate")
 	}
 
 	// The endpoint authorizes the authenticated identity, not Impersonate-* headers.
 	impersonation := config.Impersonate
 	if impersonation.UserName != "" || impersonation.UID != "" || len(impersonation.Groups) != 0 || len(impersonation.Extra) != 0 {
-		return nil, fmt.Errorf("protected controller API access does not support kubeconfig impersonation")
+		return nil, errors.New("protected controller API access does not support kubeconfig impersonation")
 	}
 
 	if config.Transport != nil || config.WrapTransport != nil {
-		return nil, fmt.Errorf("protected controller API access does not support custom kubeconfig transports")
+		return nil, errors.New("protected controller API access does not support custom kubeconfig transports")
 	}
 
 	// Credential plugins need the original Kubernetes cluster information.
@@ -110,16 +111,16 @@ func NewRBACProxyTransport(config *rest.Config, endpoint string, caPEM []byte) (
 func (t *RBACProxyTransport) Get(ctx context.Context, path string, query url.Values) (*Response, error) {
 	route, err := url.ParseRequestURI(path)
 	if err != nil || !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
-		return nil, fmt.Errorf("controller path must be an absolute URL path")
+		return nil, errors.New("controller path must be an absolute URL path")
 	}
 
 	if route.RawQuery != "" || route.ForceQuery || strings.Contains(path, "#") {
-		return nil, fmt.Errorf("controller path must not contain a query or fragment")
+		return nil, errors.New("controller path must not contain a query or fragment")
 	}
 
 	for segment := range strings.SplitSeq(route.Path, "/") {
 		if segment == "." || segment == ".." {
-			return nil, fmt.Errorf("controller path must not contain dot segments")
+			return nil, errors.New("controller path must not contain dot segments")
 		}
 	}
 

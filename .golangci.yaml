@@ -16,12 +16,14 @@ linters:
     - gocritic
     - goprintffuncname
     - govet
+    - inamedparam
     - ineffassign
     - makezero
     - misspell
     - musttag
     - nolintlint
     - nonamedreturns
+    - perfsprint
     - prealloc
     - revive
     - sloglint
@@ -31,6 +33,7 @@ linters:
     - unused
     - usestdlibvars
     - whitespace
+    - wrapcheck
     - wsl_v5
   settings:
     depguard:
@@ -95,6 +98,30 @@ linters:
                 skip-package-name-checks: true
                 skip-package-name-collision-with-go-std: false
                 extra-bad-package-names: []
+    wrapcheck:
+      extra-ignore-sigs:
+        # Forward errors unchanged through the transport and singleflight adapters.
+        - 'func (net/http.RoundTripper).RoundTrip('
+        - 'func (*golang.org/x/sync/singleflight.Group).Do('
+        # client-go checks ErrGroupDiscoveryFailed with a direct type assertion.
+        - 'func (k8s.io/client-go/discovery.ServerResourcesInterface).ServerPreferredResources('
+        - 'func (k8s.io/client-go/discovery.ServerResourcesInterface).ServerGroupsAndResources('
+        - 'func k8s.io/client-go/discovery.ServerPreferredResources('
+        - 'func k8s.io/client-go/discovery.ServerGroupsAndResources('
+        # Cancellation and EOF are part of the context and stream protocols.
+        - 'func (context.Context).Err('
+        - 'func context.Cause('
+        - 'func (io.Reader).Read('
+        - 'func (*bufio.Reader).ReadByte('
+        - 'func (*bufio.Reader).Peek('
+        - 'func io.ReadFull('
+        - 'func (*github.com/klauspost/compress/zstd.Decoder).Read('
+        # These return diagnostics, command exit errors or already contextualized task errors.
+        - ') *github.com/deckhouse/deckhouse-cli/pkg/diagnostic.HelpfulError'
+        - 'func (*github.com/spf13/cobra.Command).Execute('
+        - 'func (*github.com/hashicorp/go-multierror.Error).ErrorOrNil('
+        - 'func (*golang.org/x/sync/errgroup.Group).Wait('
+        - 'func (*github.com/deckhouse/deckhouse-cli/pkg/libmirror/util/log.SLogger).Process('
   exclusions:
     generated: lax
     presets:

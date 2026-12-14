@@ -156,7 +156,7 @@ func readFromLayer(layer v1.Layer, wantPath string) ([]byte, readStatus, error) 
 
 		b, rerr := io.ReadAll(io.LimitReader(r, maxReadFileSize+1))
 		if rerr != nil {
-			return rerr
+			return fmt.Errorf("read file from layer: %w", rerr)
 		}
 
 		if int64(len(b)) > maxReadFileSize {

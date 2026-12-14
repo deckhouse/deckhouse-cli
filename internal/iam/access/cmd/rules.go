@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -150,7 +151,7 @@ func runRulesList(cmd *cobra.Command, _ []string) error {
 
 	dyn, err := utilk8s.NewDynamicClient(cmd)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize dynamic Kubernetes client: %w", err)
 	}
 
 	// Decide which kinds to fetch.
@@ -225,7 +226,7 @@ func runRulesGet(cmd *cobra.Command, args []string) error {
 
 	dyn, err := utilk8s.NewDynamicClient(cmd)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize dynamic Kubernetes client: %w", err)
 	}
 
 	var obj *unstructured.Unstructured
@@ -247,7 +248,7 @@ func runRulesGet(cmd *cobra.Command, args []string) error {
 		// expects a real Kubernetes manifest with apiVersion/kind that they
 		// can pipe back into kubectl apply. printStructured operates on our
 		// internal ruleRow shape and would lose that contract.
-		return utilk8s.PrintObject(cmd.OutOrStdout(), obj, outputFmt)
+		return pkgerrors.WithMessage(utilk8s.PrintObject(cmd.OutOrStdout(), obj, outputFmt), "print access rule")
 	case "text", "":
 		row := ruleRowFromObject(obj)
 
@@ -449,7 +450,7 @@ func printRuleRowsTable(w io.Writer, rows []ruleRow) error {
 		)
 	}
 
-	return tw.Flush()
+	return pkgerrors.WithMessage(tw.Flush(), "flush access rules table")
 }
 
 func truncate(s string, max int) string {

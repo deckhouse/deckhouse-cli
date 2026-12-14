@@ -257,7 +257,7 @@ func (r *RootCommand) Execute() error {
 
 	if shouldTerminate, err := common.ContainerBackendProcessStartupHook(); err != nil {
 		graceful.Terminate(ctx, err, 1)
-		return err
+		return fmt.Errorf("start container backend: %w", err)
 	} else if shouldTerminate {
 		return nil
 	}
@@ -267,7 +267,7 @@ func (r *RootCommand) Execute() error {
 
 	if err := process_exterminator.Init(); err != nil {
 		graceful.Terminate(ctx, fmt.Errorf("process exterminator initialization failed: %w", err), 1)
-		return err
+		return fmt.Errorf("initialize process exterminator: %w", err)
 	}
 
 	// Do early exit if termination is started

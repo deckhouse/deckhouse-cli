@@ -105,7 +105,7 @@ func (u *uploader) run(ctx context.Context) error {
 	subject := fmt.Sprintf("upload of %d bytes", u.totalSize)
 
 	if err := dataplane.NewRetrier(uploadRetryPolicy).Resume(ctx, u.log, subject, u.attempt); err != nil {
-		return err
+		return fmt.Errorf("resume upload: %w", err)
 	}
 
 	// A check, and a reachable one: the offset this compares is whatever the
@@ -152,7 +152,7 @@ func (u *uploader) putChunk(ctx context.Context) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u.url,
 		io.NopCloser(io.NewSectionReader(u.file, offset, sendLen)))
 	if err != nil {
-		return err
+		return fmt.Errorf("build chunk upload request: %w", err)
 	}
 
 	req.Header.Set("X-Content-Length", strconv.FormatInt(u.totalSize, 10))
@@ -399,7 +399,7 @@ func upload(
 	if resume {
 		off, err := util.CheckUploadProgress(ctx, httpClient, url)
 		if err != nil {
-			return err
+			return fmt.Errorf("check upload progress: %w", err)
 		}
 
 		offset = off
@@ -407,19 +407,19 @@ func upload(
 
 	file, err := os.Open(filePath)
 	if err != nil {
-		return err
+		return fmt.Errorf("open upload source: %w", err)
 	}
 
 	defer file.Close()
 
 	fi, err := file.Stat()
 	if err != nil {
-		return err
+		return fmt.Errorf("inspect upload source: %w", err)
 	}
 
 	totalSize := fi.Size()
 	if totalSize < 0 {
-		return fmt.Errorf("invalid file size")
+		return errors.New("invalid file size")
 	}
 
 	chunkSize := totalSize / int64(chunks)

@@ -39,7 +39,7 @@ func newCheckCommand(logger *dkplog.Logger) *cobra.Command {
 
 			latest, newer, err := updater.LatestVersion(cmd.Context(), version.Version)
 			if err != nil {
-				return err
+				return fmt.Errorf("find latest CLI version: %w", err)
 			}
 
 			if newer {

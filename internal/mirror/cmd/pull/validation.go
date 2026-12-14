@@ -26,6 +26,7 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/google/go-containerregistry/pkg/name"
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/cmd/pull/errdetect"
@@ -122,7 +123,7 @@ func validateImagesBundlePathArg(args []string) error {
 
 		return validateImagesBundlePathArg(args)
 	case err != nil:
-		return err
+		return pkgerrors.WithMessage(err, "create bundle directory")
 	}
 
 	if !pathInfo.IsDir() {

@@ -424,7 +424,7 @@ func DiagnoseConstraintParseError(err error, flagName string, rawValues ...strin
 			},
 			{
 				Cause:     "The version came from a variable that expanded to nothing",
-				Solutions: []string{fmt.Sprintf("Check what the calling script puts after '@' in --%s", flagName)},
+				Solutions: []string{"Check what the calling script puts after '@' in --" + flagName},
 			},
 		},
 	}

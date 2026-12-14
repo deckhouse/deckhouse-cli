@@ -22,6 +22,7 @@ import (
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/partial"
+	pkgerrors "github.com/pkg/errors"
 )
 
 // Push writes obj (v1.Image or v1.ImageIndex) under ref and returns the
@@ -48,13 +49,17 @@ func Push(ctx context.Context, ref string, obj partial.WithRawManifest, opts *Op
 			return v1.Hash{}, fmt.Errorf("push image %s: %w", ref, err)
 		}
 
-		return t.Digest()
+		digest, err := t.Digest()
+
+		return digest, pkgerrors.WithMessage(err, "read pushed manifest digest")
 	case v1.ImageIndex:
 		if err := client.PushIndex(ctx, id, t, pushOpts...); err != nil {
 			return v1.Hash{}, fmt.Errorf("push index %s: %w", ref, err)
 		}
 
-		return t.Digest()
+		digest, err := t.Digest()
+
+		return digest, pkgerrors.WithMessage(err, "read pushed manifest digest")
 	default:
 		return v1.Hash{}, fmt.Errorf("push %s: unsupported type %T", ref, obj)
 	}

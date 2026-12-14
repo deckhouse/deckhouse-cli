@@ -17,6 +17,9 @@ limitations under the License.
 package basic
 
 import (
+	"fmt"
+
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 
 	"github.com/deckhouse/deckhouse-cli/internal/cr/cmd/completion"
@@ -34,12 +37,12 @@ registry returned them. Suitable for piping to jq or for signature verification.
 		RunE: func(cmd *cobra.Command, args []string) error {
 			data, err := registry.FetchManifest(cmd.Context(), args[0], opts)
 			if err != nil {
-				return err
+				return fmt.Errorf("fetch image manifest: %w", err)
 			}
 
 			_, err = cmd.OutOrStdout().Write(data)
 
-			return err
+			return pkgerrors.WithMessage(err, "write image manifest")
 		},
 	}
 }

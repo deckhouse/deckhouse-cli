@@ -26,6 +26,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/registry"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+	pkgerrors "github.com/pkg/errors"
 )
 
 type ListableBlobHandler struct {
@@ -42,7 +43,9 @@ func (h *ListableBlobHandler) Get(ctx context.Context, repo string, hash v1.Hash
 
 	h.ingestedBlobs = append(h.ingestedBlobs, hash.String())
 
-	return h.BlobHandler.Get(ctx, repo, hash)
+	reader, err := h.BlobHandler.Get(ctx, repo, hash)
+
+	return reader, pkgerrors.WithMessage(err, "get registry blob")
 }
 
 func (h *ListableBlobHandler) ListBlobs() []string {

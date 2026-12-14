@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/kubectl/pkg/util/templates"
@@ -71,14 +72,14 @@ func applyNowRelease(cmd *cobra.Command, args []string) error {
 
 	dynamicClient, err := cli.GetDynamicClient(cmd)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize dynamic Kubernetes client: %w", err)
 	}
 
 	// Try to get the release
 	release, err := modulereleases.GetModuleRelease(dynamicClient, moduleName, version)
 	if err != nil {
 		if errors.IsNotFound(err) {
-			return cli.SuggestSuitableReleasesOnNotFound(dynamicClient, moduleName, version, modulereleases.CanBeAppliedNow)
+			return pkgerrors.WithMessage(cli.SuggestSuitableReleasesOnNotFound(dynamicClient, moduleName, version, modulereleases.CanBeAppliedNow), "look up suitable module releases")
 		}
 
 		return fmt.Errorf("failed to get module release: %w", err)

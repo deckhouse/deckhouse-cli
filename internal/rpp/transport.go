@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"time"
 
+	pkgerrors "github.com/pkg/errors"
 	"k8s.io/client-go/rest"
 )
 
@@ -82,7 +83,9 @@ func buildHTTPClient(restConfig *rest.Config, opts options) (*http.Client, error
 
 	cfg.WrapTransport = withTunedTransport(cfg.WrapTransport, pool)
 
-	return rest.HTTPClientFor(cfg)
+	client, err := rest.HTTPClientFor(cfg)
+
+	return client, pkgerrors.WithMessage(err, "create Kubernetes HTTP client")
 }
 
 // certPoolWith returns the system certificate pool extended with the given PEM

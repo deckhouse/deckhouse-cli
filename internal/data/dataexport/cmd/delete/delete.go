@@ -18,6 +18,7 @@ package delete
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -66,7 +67,7 @@ func parseArgs(args []string) ( /*deName*/ string, error) {
 		return args[0], nil
 	}
 
-	return "", fmt.Errorf("invalid arguments")
+	return "", errors.New("invalid arguments")
 }
 
 func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []string) error {
@@ -82,22 +83,22 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 
 	safeClient, err := safeClient.NewSafeClient(flags)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize Kubernetes client: %w", err)
 	}
 
 	namespace, err := dataio.ResolveNamespace(cmd, safeClient)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve namespace: %w", err)
 	}
 
 	_, rtClient, err := util.ResolveClientFunc(ctx, safeClient, namespace, log)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve DataExport client: %w", err)
 	}
 
 	err = util.DeleteDataExport(ctx, deName, namespace, rtClient)
 	if err != nil {
-		return err
+		return fmt.Errorf("delete DataExport: %w", err)
 	}
 
 	log.Info("Deleted DataExport", slog.String("name", deName), slog.String("namespace", namespace))

@@ -19,6 +19,7 @@ package imagedigest
 import (
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -65,7 +66,7 @@ func CalculateGostHash(data []byte) []byte {
 func CalculateGostHashFromReader(r io.Reader) ([]byte, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read image data for GOST hash: %w", err)
 	}
 
 	return CalculateGostHash(data), nil
@@ -79,14 +80,14 @@ func CalculateGostHashFromReader(r io.Reader) ([]byte, error) {
 func ExtractSortedLayerDigests(image v1.Image) ([]string, error) {
 	layers, err := image.Layers()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list image layers: %w", err)
 	}
 
 	digests := make([]string, 0, len(layers))
 	for _, layer := range layers {
 		digest, err := layer.Digest()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read layer digest: %w", err)
 		}
 
 		digests = append(digests, digest.String())
@@ -102,7 +103,7 @@ func ExtractSortedLayerDigests(image v1.Image) ([]string, error) {
 func ReadGostAnnotation(image v1.Image) (string, bool, error) {
 	manifest, err := image.Manifest()
 	if err != nil {
-		return "", false, err
+		return "", false, fmt.Errorf("read image manifest: %w", err)
 	}
 
 	digest, ok := manifest.Annotations[GostDigestAnnotationKey]
@@ -132,7 +133,7 @@ func CalculateImageGostDigest(image v1.Image) ([]byte, error) {
 	}
 
 	if len(digests) == 0 {
-		return nil, fmt.Errorf("invalid layers hash data: no layers found")
+		return nil, errors.New("invalid layers hash data: no layers found")
 	}
 
 	return CalculateGostHash([]byte(strings.Join(digests, ""))), nil
@@ -203,7 +204,7 @@ func compareDigests(storedHex string, calculatedHash []byte) error {
 func PullAndCalculate(imageName string, opts ...crane.Option) ([]byte, error) {
 	image, err := crane.Pull(imageName, opts...)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("pull image: %w", err)
 	}
 
 	return CalculateImageGostDigest(image)
@@ -214,7 +215,7 @@ func PullAndCalculate(imageName string, opts ...crane.Option) ([]byte, error) {
 func PullAnnotatePush(imageName string, opts ...crane.Option) (string, error) {
 	image, err := crane.Pull(imageName, opts...)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("pull image: %w", err)
 	}
 
 	annotated, digestHex, err := AnnotateWithGostDigest(image)
@@ -223,7 +224,7 @@ func PullAnnotatePush(imageName string, opts ...crane.Option) (string, error) {
 	}
 
 	if err := crane.Push(annotated, imageName, opts...); err != nil {
-		return "", err
+		return "", fmt.Errorf("push annotated image: %w", err)
 	}
 
 	return digestHex, nil
@@ -233,7 +234,7 @@ func PullAnnotatePush(imageName string, opts ...crane.Option) (string, error) {
 func PullAndValidate(imageName string, opts ...crane.Option) (*ValidationResult, error) {
 	image, err := crane.Pull(imageName, opts...)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("pull image: %w", err)
 	}
 
 	return ValidateGostDigest(image)
@@ -249,7 +250,7 @@ func GetImageInfo(name string, image v1.Image) (*ImageInfo, error) {
 
 	imageDigest, err := image.Digest()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read image digest: %w", err)
 	}
 
 	info.Digest = imageDigest.String()

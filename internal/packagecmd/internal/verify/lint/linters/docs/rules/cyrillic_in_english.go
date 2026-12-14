@@ -104,7 +104,7 @@ func (r *CyrillicInEnglishRule) checkFile(filePath string) {
 func getFileContent(filename string) ([]string, error) {
 	fileBytes, err := os.ReadFile(filename)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read patch file: %w", err)
 	}
 
 	return strings.Split(string(fileBytes), "\n"), nil

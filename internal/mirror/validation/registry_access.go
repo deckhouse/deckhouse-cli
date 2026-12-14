@@ -92,7 +92,7 @@ func (v *RemoteRegistryAccessValidator) ValidateReadAccessForImage(ctx context.C
 			return ErrImageUnavailable
 		}
 
-		return err
+		return fmt.Errorf("check image read access: %w", err)
 	}
 
 	return nil
@@ -105,7 +105,7 @@ func (v *RemoteRegistryAccessValidator) ValidateWriteAccessForRepo(ctx context.C
 
 	ref, err := name.NewTag(repo+":d8WriteCheck", nameOpts...)
 	if err != nil {
-		return err
+		return fmt.Errorf("build write probe tag: %w", err)
 	}
 
 	syntheticImage, err := random.Image(512, 1)
@@ -115,7 +115,7 @@ func (v *RemoteRegistryAccessValidator) ValidateWriteAccessForRepo(ctx context.C
 
 	// We do not delete uploaded synthetic image, not all registries are set up to take DELETE requests kindly
 	if err = remote.Write(ref, syntheticImage, remoteOpts...); err != nil {
-		return err
+		return fmt.Errorf("check repository write access: %w", err)
 	}
 
 	return nil

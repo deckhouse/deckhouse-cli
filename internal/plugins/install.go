@@ -32,6 +32,7 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/fatih/color"
+	pkgerrors "github.com/pkg/errors"
 
 	"github.com/deckhouse/deckhouse-cli/internal"
 	"github.com/deckhouse/deckhouse-cli/internal/lockfile"
@@ -60,7 +61,7 @@ const (
 // MkdirAll / RemoveAll / registry paths. The rule lives in layout so that
 // mirror applies the same one to catalog and contract names.
 func ValidatePluginName(name string) error {
-	return layout.ValidatePluginName(name)
+	return pkgerrors.WithMessage(layout.ValidatePluginName(name), "validate plugin name")
 }
 
 type installOptions struct {
@@ -212,7 +213,7 @@ func (m *Manager) planForExplicit(ctx context.Context, pluginName string, versio
 			Category: fmt.Sprintf("cannot install plugin %q %s", pluginName, version.Original()),
 			Suggestions: []diagnostic.Suggestion{{
 				Cause:     reason.summary(),
-				Solutions: []string{fmt.Sprintf("inspect the plugin's requirements: d8 dist plugins contract %s", pluginName)},
+				Solutions: []string{"inspect the plugin's requirements: d8 dist plugins contract " + pluginName},
 			}},
 		}
 	}
@@ -420,7 +421,7 @@ func (m *Manager) acquireInstallLock(lockFilePath string) (func(), error) {
 	}
 
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("acquire plugin install lock: %w", err)
 	}
 
 	return release, nil

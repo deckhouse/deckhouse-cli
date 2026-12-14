@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/mitchellh/mapstructure"
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/viper"
 
 	"github.com/deckhouse/deckhouse-cli/internal/packagecmd/internal/verify/lint"
@@ -177,7 +178,7 @@ func load(cfg any, dir, configPath string) error {
 	}
 
 	if vi.ConfigFileUsed() == "" {
-		return vi.Unmarshal(cfg, customDecoderHook())
+		return pkgerrors.WithMessage(vi.Unmarshal(cfg, customDecoderHook()), "decode package configuration")
 	}
 
 	return readConfig(vi, cfg, true)
@@ -188,13 +189,13 @@ func readConfig(vi *viper.Viper, cfg any, allowMissing bool) error {
 	if err := vi.ReadInConfig(); err != nil {
 		var configFileNotFoundError viper.ConfigFileNotFoundError
 		if allowMissing && errors.As(err, &configFileNotFoundError) {
-			return vi.Unmarshal(cfg, customDecoderHook())
+			return pkgerrors.WithMessage(vi.Unmarshal(cfg, customDecoderHook()), "decode package configuration")
 		}
 
 		return fmt.Errorf("can't read viper config: %w", err)
 	}
 
-	return vi.Unmarshal(cfg, customDecoderHook())
+	return pkgerrors.WithMessage(vi.Unmarshal(cfg, customDecoderHook()), "decode package configuration")
 }
 
 // customDecoderHook returns decoder hooks used when unmarshaling package lint settings.

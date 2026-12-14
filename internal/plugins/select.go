@@ -43,7 +43,7 @@ func (m *Manager) PluginContract(ctx context.Context, pluginName, tag string) (*
 
 	contract, err := m.service.GetPluginContract(ctx, pluginName, tag)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("get plugin contract: %w", err)
 	}
 
 	if m.contractCache == nil {
@@ -65,7 +65,7 @@ func (m *Manager) listTags(ctx context.Context, pluginName string) ([]string, er
 
 	tags, err := m.service.ListPluginTags(ctx, pluginName)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list plugin tags: %w", err)
 	}
 
 	if m.tagsCache == nil {
@@ -186,7 +186,7 @@ func noCompatibleError(pluginName string, rejected []rejectedCandidate) error {
 	suggestions = append(suggestions, diagnostic.Suggestion{
 		Cause: "no version could be installed",
 		Solutions: []string{
-			fmt.Sprintf("inspect a version's requirements: d8 dist plugins contract %s", pluginName),
+			"inspect a version's requirements: d8 dist plugins contract " + pluginName,
 			fmt.Sprintf("or install an exact version: d8 dist plugins install %s --version <version>", pluginName),
 		},
 	})
@@ -237,7 +237,7 @@ func dependencySuggestion(r *unsatisfiableReason) diagnostic.Suggestion {
 	case reasonDepNotPublished:
 		return diagnostic.Suggestion{
 			Cause:     withChain(fmt.Sprintf("required plugin %q is not published", dep), r.path),
-			Solutions: []string{fmt.Sprintf("publish it under deckhouse-cli/plugins/%s", dep)},
+			Solutions: []string{"publish it under deckhouse-cli/plugins/" + dep},
 		}
 	case reasonDepNoVersion:
 		cause := fmt.Sprintf("no compatible version of required plugin %q", dep)
@@ -251,7 +251,7 @@ func dependencySuggestion(r *unsatisfiableReason) diagnostic.Suggestion {
 		}
 	case reasonDepCycle:
 		return diagnostic.Suggestion{
-			Cause:     fmt.Sprintf("dependency cycle: %s", strings.Join(r.path, " -> ")),
+			Cause:     "dependency cycle: " + strings.Join(r.path, " -> "),
 			Solutions: []string{"break the cycle in the plugins' contracts"},
 		}
 	default:

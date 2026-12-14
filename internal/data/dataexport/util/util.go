@@ -19,6 +19,7 @@ package util
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log/slog"
 	neturl "net/url"
@@ -64,12 +65,12 @@ func ResolveClient(
 ) (dataapi.Backend, ctrlrtclient.Client, error) {
 	backend, err := dataapi.Resolve(ctx, sClient.RESTConfig(), dataapi.ResourceDataExports, namespace, log)
 	if err != nil {
-		return dataapi.Backend{}, nil, err
+		return dataapi.Backend{}, nil, fmt.Errorf("discover DataExport API: %w", err)
 	}
 
 	rtClient, err := sClient.NewRTClient(v1alpha1.AddToSchemeFor(backend.GroupVersion))
 	if err != nil {
-		return dataapi.Backend{}, nil, err
+		return dataapi.Backend{}, nil, fmt.Errorf("create Kubernetes resource client: %w", err)
 	}
 
 	return backend, rtClient, nil
@@ -254,7 +255,7 @@ func CreateDataExporterIfNeeded(ctx context.Context, log *slog.Logger, deName, n
 
 	group, err := dataio.KindToGroup(volumeKind)
 	if err != nil {
-		return deName, err
+		return deName, fmt.Errorf("resolve source API group: %w", err)
 	}
 
 	err = CreateDataExport(ctx, deName, namespace, ttl, group, volumeKind, volumeName, publish, rtClient)
@@ -313,7 +314,7 @@ func DeleteDataExport(ctx context.Context, deName, namespace string, rtClient ct
 
 	err := rtClient.Delete(ctx, deObj)
 	if err != nil {
-		return err
+		return fmt.Errorf("delete DataExport: %w", err)
 	}
 
 	return nil
@@ -354,7 +355,7 @@ func getExportStatus(ctx context.Context, log *slog.Logger, deName, namespace st
 		podURL = deObj.Status.URL
 		internalCAData = deObj.Status.CA
 	default:
-		return "", "", "", fmt.Errorf("invalid URL")
+		return "", "", "", errors.New("invalid URL")
 	}
 
 	if !slices.Contains([]string{
@@ -385,7 +386,7 @@ func PrepareDownload(ctx context.Context, log *slog.Logger, backend dataapi.Back
 
 	rtClient, err := sClient.NewRTClient(v1alpha1.AddToSchemeFor(backend.GroupVersion))
 	if err != nil {
-		return "", "", nil, err
+		return "", "", nil, fmt.Errorf("create Kubernetes resource client: %w", err)
 	}
 
 	podURL, volumeMode, internalCAData, err := getExportStatus(ctx, log, deName, namespace, publish, rtClient)
@@ -396,7 +397,7 @@ func PrepareDownload(ctx context.Context, log *slog.Logger, backend dataapi.Back
 	if publish {
 		podURL, err = dataio.ResolvePublicURL(log, sClient.RESTConfig(), sClient.PublishPort(), podURL)
 		if err != nil {
-			return "", "", nil, err
+			return "", "", nil, fmt.Errorf("resolve public transfer URL: %w", err)
 		}
 	}
 
@@ -405,12 +406,12 @@ func PrepareDownload(ctx context.Context, log *slog.Logger, backend dataapi.Back
 	case "Filesystem":
 		url, err = neturl.JoinPath(podURL, "api/v1/files")
 		if err != nil {
-			return "", "", nil, err
+			return "", "", nil, fmt.Errorf("build filesystem endpoint URL: %w", err)
 		}
 	case "Block":
 		url, err = neturl.JoinPath(podURL, "api/v1/block")
 		if err != nil {
-			return "", "", nil, err
+			return "", "", nil, fmt.Errorf("build block endpoint URL: %w", err)
 		}
 	default:
 		return "", "", nil, fmt.Errorf("%w: '%s'", dataio.ErrUnsupportedVolumeMode, volumeMode)
@@ -445,7 +446,7 @@ func EnsureDataExportPublish(
 	}
 
 	if deObj == nil {
-		return fmt.Errorf("nil DataExport object")
+		return errors.New("nil DataExport object")
 	}
 
 	if deObj.Spec.Publish == publish {

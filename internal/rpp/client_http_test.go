@@ -85,6 +85,8 @@ func TestClientPullImage(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = body.Close() }()
 
+	assert.Equal(t, int64(len(payload)), body.ContentLength)
+
 	got, err := io.ReadAll(body)
 	require.NoError(t, err)
 	assert.Equal(t, payload, string(got))

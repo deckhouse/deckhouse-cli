@@ -52,7 +52,7 @@ func NewCommand() *cobra.Command {
 func listModule(cmd *cobra.Command, _ []string) error {
 	format, err := utilk8s.GetOutputFormat(cmd, outputFormats...)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve output format: %w", err)
 	}
 
 	kubeconfigPath, err := cmd.Flags().GetString("kubeconfig")

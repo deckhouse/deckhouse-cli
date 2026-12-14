@@ -3,9 +3,11 @@ package utilk8s
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
+	pkgerrors "github.com/pkg/errors"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -23,7 +25,7 @@ func GetDeckhousePod(kubeCl kubernetes.Interface) (string, error) {
 	}
 
 	if len(pods.Items) == 0 {
-		return "", fmt.Errorf("no pods deckhouse available in namespace d8-system")
+		return "", errors.New("no pods deckhouse available in namespace d8-system")
 	}
 
 	pod := pods.Items[0]
@@ -117,7 +119,9 @@ func (b *syncBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	return b.buf.Write(p)
+	n, err := b.buf.Write(p)
+
+	return n, pkgerrors.WithMessage(err, "write log data")
 }
 
 // Bytes returns a copy of everything written so far. The copy keeps the caller

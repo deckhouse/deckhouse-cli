@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 
+	pkgerrors "github.com/pkg/errors"
 	"github.com/vbauerster/mpb/v8"
 	"github.com/vbauerster/mpb/v8/decor"
 )
@@ -103,7 +104,7 @@ func CopyWithContext(ctx context.Context, dst io.Writer, src io.Reader) (int64, 
 		}
 	}))
 
-	return written, err
+	return written, pkgerrors.WithMessage(err, "copy stream")
 }
 
 // DownloadBar is a progress bar that implements the scs-library-client ProgressBar interface.

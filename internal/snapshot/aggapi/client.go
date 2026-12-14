@@ -54,6 +54,7 @@ import (
 	"net/http"
 	"time"
 
+	pkgerrors "github.com/pkg/errors"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -199,7 +200,7 @@ type responseLimitRoundTripper struct {
 }
 
 type requestCanceler interface {
-	CancelRequest(*http.Request)
+	CancelRequest(req *http.Request)
 }
 
 func (r *responseLimitRoundTripper) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -247,7 +248,7 @@ func (c *Client) doRaw(ctx context.Context, request *rest.Request) ([]byte, erro
 			ErrResponseTooLarge, c.maxResponseBytes)
 	}
 
-	return body, err
+	return body, pkgerrors.WithMessage(err, "request snapshot API")
 }
 
 // NodeManifestsDownload performs GET <node>/manifests-download and returns the raw

@@ -17,6 +17,7 @@ limitations under the License.
 package gostsums
 
 import (
+	"encoding/hex"
 	"fmt"
 	"io"
 
@@ -29,5 +30,5 @@ func CalculateBlobGostDigest(blobStream io.Reader) (string, error) {
 		return "", fmt.Errorf("digest blob: %w", err)
 	}
 
-	return fmt.Sprintf("%x", hasher.Sum(nil)), nil
+	return hex.EncodeToString(hasher.Sum(nil)), nil
 }

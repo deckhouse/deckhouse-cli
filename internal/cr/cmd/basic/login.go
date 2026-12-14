@@ -18,6 +18,7 @@ package basic
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -75,7 +76,7 @@ func NewLoginCmd(opts *registry.Options) *cobra.Command {
 
 			res, err := registry.Login(cmd.Context(), host, username, password, opts)
 			if err != nil {
-				return err
+				return fmt.Errorf("log in to registry: %w", err)
 			}
 
 			fmt.Fprintf(cmd.OutOrStdout(), "Login succeeded for %s\nCredentials saved in %s\n", res.ServerAddress, res.ConfigFile)
@@ -103,7 +104,7 @@ func resolveCredentials(in io.Reader, out io.Writer, username, password string) 
 
 		username = strings.TrimSpace(line)
 		if username == "" {
-			return "", "", fmt.Errorf("username is required")
+			return "", "", errors.New("username is required")
 		}
 	}
 
@@ -130,7 +131,7 @@ func resolveCredentials(in io.Reader, out io.Writer, username, password string) 
 		}
 
 		if password == "" {
-			return "", "", fmt.Errorf("password is required")
+			return "", "", errors.New("password is required")
 		}
 	}
 

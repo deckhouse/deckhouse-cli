@@ -24,6 +24,8 @@ import (
 	"os"
 	"path/filepath"
 
+	pkgerrors "github.com/pkg/errors"
+
 	"github.com/deckhouse/deckhouse-cli/internal/snapshot/archive"
 	"github.com/deckhouse/deckhouse-cli/internal/snapshot/compress"
 )
@@ -98,10 +100,13 @@ func MeasurePayload(ctx context.Context, destination *archive.RootedDestination,
 // through destination's locked view when set.
 func classifyBlockPayload(destination *archive.RootedDestination, nodeDir string) (archive.BlockPayload, bool, error) {
 	if destination == nil {
-		return archive.ClassifyBlockPayload(nodeDir)
+		payload, found, err := archive.ClassifyBlockPayload(nodeDir)
+		return payload, found, pkgerrors.WithMessage(err, "identify block payload")
 	}
 
-	return destination.FindBlockData(nodeDir)
+	payload, found, err := destination.FindBlockData(nodeDir)
+
+	return payload, found, pkgerrors.WithMessage(err, "identify block payload")
 }
 
 // payloadFileExists reports whether path exists, through destination's locked view when set.
@@ -122,16 +127,19 @@ func payloadFileExists(destination *archive.RootedDestination, path string) (boo
 		return false, nil
 	}
 
-	return false, err
+	return false, pkgerrors.WithMessage(err, "inspect payload file")
 }
 
 // openPayloadFile opens path for reading, through destination's locked view when set.
 func openPayloadFile(destination *archive.RootedDestination, path string) (*os.File, error) {
 	if destination == nil {
-		return os.Open(path)
+		file, err := os.Open(path)
+		return file, pkgerrors.WithMessage(err, "open payload file")
 	}
 
-	return destination.OpenRegular(path)
+	file, err := destination.OpenRegular(path)
+
+	return file, pkgerrors.WithMessage(err, "open payload file")
 }
 
 // measureBlockPayload opens and measures one node's block-volume payload file.

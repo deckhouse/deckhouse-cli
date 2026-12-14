@@ -3,6 +3,7 @@ package builder
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"sort"
 
 	"github.com/Masterminds/semver/v3"
+	pkgerrors "github.com/pkg/errors"
 	"sigs.k8s.io/yaml"
 
 	"github.com/deckhouse/deckhouse-cli/internal/packagecmd/internal/tools/execute"
@@ -139,7 +141,7 @@ type werfTemplateData struct {
 func Build(ctx context.Context, version string, opts Options, logger *logs.Logger) error {
 	path, err := find.PackageDir()
 	if err != nil {
-		return err
+		return fmt.Errorf("package chart directory: %w", err)
 	}
 
 	pkg, err := getPackageNameByDir(path)
@@ -270,7 +272,7 @@ func login(ctx context.Context, registry, username, token string, insecure bool)
 		args = append(args, flagInsecureRegistry)
 	}
 
-	return commandCli.Execute(ctx, execute.WithArgs(args...))
+	return pkgerrors.WithMessage(commandCli.Execute(ctx, execute.WithArgs(args...)), "log in to chart registry")
 }
 
 // build executes the package build process using d8 delivery-kit.
@@ -325,7 +327,7 @@ func build(ctx context.Context, finalRegistry, registry, packageDir, version str
 		env = append(env, execute.NewEnv(envWerfFinalRepository, finalRegistry))
 	}
 
-	return commandCli.Execute(ctx, execute.WithArgs(args...), execute.WithEnv(env...), execute.WithPath(packageDir))
+	return pkgerrors.WithMessage(commandCli.Execute(ctx, execute.WithArgs(args...), execute.WithEnv(env...), execute.WithPath(packageDir)), "build package")
 }
 
 // publishVersionImage reads the build report and copies bundle and release images to their final destinations.
@@ -344,7 +346,7 @@ func publishVersionImage(ctx context.Context, repo, version, path string, opts .
 	// Copy bundle image to repo:version
 	bundle, ok := report.Images[imagePackage]
 	if !ok {
-		return fmt.Errorf("failed to find bundle image")
+		return errors.New("failed to find bundle image")
 	}
 
 	src := bundle.DockerImageName
@@ -357,7 +359,7 @@ func publishVersionImage(ctx context.Context, repo, version, path string, opts .
 	// Copy release image to repo/version:version
 	release, ok := report.Images[imageRelease]
 	if !ok {
-		return fmt.Errorf("failed to find release image")
+		return errors.New("failed to find release image")
 	}
 
 	src = release.DockerImageName
@@ -388,7 +390,7 @@ func getPackageNameByDir(path string) (string, error) {
 	}
 
 	if def.Name == "" {
-		return "", fmt.Errorf("name field missing in package.yaml")
+		return "", errors.New("name field missing in package.yaml")
 	}
 
 	return def.Name, nil

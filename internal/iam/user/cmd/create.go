@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/hashicorp/go-multierror"
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -142,12 +143,12 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	obj := buildUserObject(name, email, encodedPassword, ttl)
 
 	if dryRun {
-		return utilk8s.PrintObject(cmd.OutOrStdout(), obj, outputFmt)
+		return pkgerrors.WithMessage(utilk8s.PrintObject(cmd.OutOrStdout(), obj, outputFmt), "print user")
 	}
 
 	dyn, err := utilk8s.NewDynamicClient(cmd)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize dynamic Kubernetes client: %w", err)
 	}
 
 	created, err := dyn.Resource(iamtypes.UserGVR).Create(cmd.Context(), obj, metav1.CreateOptions{})
@@ -156,7 +157,7 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	}
 
 	if err := utilk8s.PrintObject(cmd.OutOrStdout(), created, outputFmt); err != nil {
-		return err
+		return fmt.Errorf("print user: %w", err)
 	}
 
 	if mode == passwordModeGenerate {

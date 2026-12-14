@@ -22,6 +22,7 @@ import (
 	"io"
 
 	"github.com/klauspost/compress/zstd"
+	pkgerrors "github.com/pkg/errors"
 )
 
 // Level is the zstd compression level.
@@ -71,7 +72,7 @@ func (e *Encoder) EncodeStream(dst io.Writer, src io.Reader) error {
 		return fmt.Errorf("compressing stream: %w", err)
 	}
 
-	return w.Close()
+	return pkgerrors.WithMessage(w.Close(), "finish compressed stream")
 }
 
 // EncodeFrame compresses src into a single independent zstd frame and returns

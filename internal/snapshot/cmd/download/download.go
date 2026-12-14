@@ -327,7 +327,7 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 
 	publishPort, err := dataio.ReadPublishPort(cmd.Flags())
 	if err != nil {
-		return err
+		return fmt.Errorf("read publish port: %w", err)
 	}
 
 	// Probe from the command's already-resolved restConfig, not a fresh parse of

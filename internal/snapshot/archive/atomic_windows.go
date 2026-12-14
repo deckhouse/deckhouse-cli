@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 
+	pkgerrors "github.com/pkg/errors"
 	"golang.org/x/sys/windows"
 )
 
@@ -71,30 +72,30 @@ func renameRootedDurably(oldRoot *os.Root, oldName string, newRoot *os.Root, new
 		return fmt.Errorf("flush rooted published file %s: %w", newName, err)
 	}
 
-	return file.Close()
+	return pkgerrors.WithMessage(file.Close(), "close published file")
 }
 
 func sameRootedDirectory(left, right *os.Root) (bool, error) {
 	leftFile, err := left.Open(".")
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("open directory for comparison: %w", err)
 	}
 	defer func() { _ = leftFile.Close() }()
 
 	rightFile, err := right.Open(".")
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("open directory for comparison: %w", err)
 	}
 	defer func() { _ = rightFile.Close() }()
 
 	leftInfo, err := leftFile.Stat()
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("inspect directory for comparison: %w", err)
 	}
 
 	rightInfo, err := rightFile.Stat()
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("inspect directory for comparison: %w", err)
 	}
 
 	return os.SameFile(leftInfo, rightInfo), nil
@@ -156,7 +157,7 @@ func pathExists(path string) (bool, error) {
 		return false, nil
 	}
 
-	return false, err
+	return false, fmt.Errorf("inspect replacement destination: %w", err)
 }
 
 // syncDir is deliberately a no-op on Windows. FlushFileBuffers requires a

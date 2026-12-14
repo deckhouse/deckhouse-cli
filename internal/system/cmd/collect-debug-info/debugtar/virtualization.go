@@ -74,7 +74,7 @@ func fetchVirtualizationPods(kubeCl kubernetes.Interface, timeout time.Duration)
 
 	list, err := kubeCl.CoreV1().Pods(virtualizationNamespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list virtualization pods: %w", err)
 	}
 
 	pods := make([]virtualizationPod, 0, len(list.Items))

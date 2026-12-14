@@ -117,7 +117,7 @@ func GetModuleRelease(dynamicClient dynamic.Interface, moduleName, version strin
 
 	item, err := resourceClient.Get(ctx, releaseName, metav1.GetOptions{})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("get ModuleRelease: %w", err)
 	}
 
 	mr, err := v1alpha1.ModuleReleaseFromUnstructured(item)

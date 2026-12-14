@@ -1,6 +1,7 @@
 package build
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -154,12 +155,12 @@ func build(cmd *cobra.Command, _ []string) error {
 
 	if sign {
 		if signCert == "" || signKey == "" {
-			return fmt.Errorf("--sign-cert and --sign-key are required with --sign")
+			return errors.New("--sign-cert and --sign-key are required with --sign")
 		}
 	}
 
 	if len(packageVersion) == 0 {
-		return fmt.Errorf("version is required")
+		return errors.New("version is required")
 	}
 
 	opts := builder.Options{

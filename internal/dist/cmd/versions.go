@@ -17,6 +17,7 @@ limitations under the License.
 package distcmd
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -43,11 +44,11 @@ func newVersionsCommand(logger *dkplog.Logger) *cobra.Command {
 
 			versions, err := updater.Versions(cmd.Context())
 			if err != nil {
-				return err
+				return fmt.Errorf("list CLI versions: %w", err)
 			}
 
 			if len(versions) == 0 {
-				return fmt.Errorf("no deckhouse-cli versions found in the registry")
+				return errors.New("no deckhouse-cli versions found in the registry")
 			}
 
 			store, storeErr := selfupdate.NewStore()

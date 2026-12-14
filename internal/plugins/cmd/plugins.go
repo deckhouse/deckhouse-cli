@@ -17,6 +17,7 @@ limitations under the License.
 package pluginscmd
 
 import (
+	"fmt"
 	"log/slog"
 
 	"github.com/spf13/cobra"
@@ -65,7 +66,7 @@ func NewCommand(logger *dkplog.Logger, builtinCommands []string) *cobra.Command 
 					return diag
 				}
 
-				return err
+				return fmt.Errorf("initialize plugin services: %w", err)
 			}
 
 			if err := manager.EnsureInstallRoot(); err != nil {

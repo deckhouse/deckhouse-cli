@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/hashicorp/go-multierror"
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -136,7 +137,7 @@ func runGrant(cmd *cobra.Command, args []string) error {
 
 	dyn, err := utilk8s.NewDynamicClient(cmd)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize dynamic Kubernetes client: %w", err)
 	}
 
 	var subjectPrincipal string
@@ -231,7 +232,7 @@ func applyGrants(cmd *cobra.Command, dyn dynamic.Interface, opts grantOpts) erro
 
 		if opts.dryRun {
 			if err := utilk8s.PrintObject(cmd.OutOrStdout(), obj, opts.outputFmt); err != nil {
-				return err
+				return fmt.Errorf("print grant: %w", err)
 			}
 
 			continue
@@ -246,7 +247,7 @@ func applyGrants(cmd *cobra.Command, dyn dynamic.Interface, opts grantOpts) erro
 		}
 
 		if err := utilk8s.PrintObject(cmd.OutOrStdout(), result, opts.outputFmt); err != nil {
-			return err
+			return fmt.Errorf("print grant: %w", err)
 		}
 	}
 
@@ -443,9 +444,12 @@ func createOrUpdateGrant(cmd *cobra.Command, client dynamic.ResourceInterface,
 
 		obj.SetResourceVersion(existing.GetResourceVersion())
 
-		return client.Update(cmd.Context(), obj, metav1.UpdateOptions{})
+		obj, err := client.Update(cmd.Context(), obj, metav1.UpdateOptions{})
+
+		return obj, pkgerrors.WithMessage(err, "update grant")
 	case apierrors.IsNotFound(err):
-		return client.Create(cmd.Context(), obj, metav1.CreateOptions{})
+		obj, err := client.Create(cmd.Context(), obj, metav1.CreateOptions{})
+		return obj, pkgerrors.WithMessage(err, "create grant")
 	default:
 		return nil, fmt.Errorf("getting %s/%s: %w", scope, name, err)
 	}

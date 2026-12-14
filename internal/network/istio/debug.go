@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	pkgerrors "github.com/pkg/errors"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -389,14 +390,14 @@ func deletePod(ctx context.Context, kube kubernetes.Interface, namespace, name s
 		return nil
 	}
 
-	return err
+	return pkgerrors.WithMessage(err, "delete debug pod")
 }
 
 func waitForPodRunning(ctx context.Context, kube kubernetes.Interface, namespace, name string) error {
-	return wait.PollUntilContextTimeout(ctx, podPollInterval, podReadyTimeout, true, func(ctx context.Context) (bool, error) {
+	err := wait.PollUntilContextTimeout(ctx, podPollInterval, podReadyTimeout, true, func(ctx context.Context) (bool, error) {
 		pod, err := kube.CoreV1().Pods(namespace).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
-			return false, err
+			return false, fmt.Errorf("get debug pod %s/%s: %w", namespace, name, err)
 		}
 
 		switch pod.Status.Phase {
@@ -412,6 +413,8 @@ func waitForPodRunning(ctx context.Context, kube kubernetes.Interface, namespace
 
 		return false, nil
 	})
+
+	return pkgerrors.WithMessage(err, "wait for debug pod")
 }
 
 func podReason(pod *corev1.Pod) string {
@@ -479,7 +482,7 @@ func attachToPod(ctx context.Context, kube kubernetes.Interface, restConfig *res
 		}
 	}
 
-	return tty.Safe(func() error {
+	err = tty.Safe(func() error {
 		streamErr := executor.StreamWithContext(ctx, remotecommand.StreamOptions{
 			Stdin:             os.Stdin,
 			Stdout:            os.Stdout,
@@ -493,6 +496,8 @@ func attachToPod(ctx context.Context, kube kubernetes.Interface, restConfig *res
 
 		return nil
 	})
+
+	return pkgerrors.WithMessage(err, "attach to debug pod")
 }
 
 // terminalSizeQueueAdapter converts kubectl terminal sizes to client-go ones, as kubectl's own attach

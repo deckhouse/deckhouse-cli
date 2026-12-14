@@ -24,6 +24,7 @@ import (
 	"sort"
 
 	"github.com/Masterminds/semver/v3"
+	pkgerrors "github.com/pkg/errors"
 	"sigs.k8s.io/yaml"
 
 	dkplog "github.com/deckhouse/deckhouse/pkg/log"
@@ -79,7 +80,8 @@ func NewCatalog(service *registryservice.PluginsService, logger *dkplog.Logger) 
 }
 
 func (c *registryCatalog) PluginNames(ctx context.Context) ([]string, error) {
-	return c.service.ListTags(ctx)
+	tags, err := c.service.ListTags(ctx)
+	return tags, pkgerrors.WithMessage(err, "list plugin catalog")
 }
 
 func (c *registryCatalog) PluginVersions(ctx context.Context, name string) ([]*semver.Version, error) {

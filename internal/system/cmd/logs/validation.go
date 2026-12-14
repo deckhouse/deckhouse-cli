@@ -17,6 +17,7 @@ limitations under the License.
 package logs
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -25,7 +26,7 @@ import (
 
 func ValidateParameters(_ *cobra.Command, _ []string) error {
 	if Tail < -1 {
-		return fmt.Errorf("invalid --tail must be greater than or equal to -1")
+		return errors.New("invalid --tail must be greater than or equal to -1")
 	}
 
 	if Since != "" {
@@ -43,7 +44,7 @@ func ValidateParameters(_ *cobra.Command, _ []string) error {
 	}
 
 	if Since != "" && SinceTime != "" {
-		return fmt.Errorf("only one of --since-time or --since may be used")
+		return errors.New("only one of --since-time or --since may be used")
 	}
 
 	return nil

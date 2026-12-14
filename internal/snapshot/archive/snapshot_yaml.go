@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,6 +30,7 @@ import (
 	"strings"
 	"sync"
 
+	pkgerrors "github.com/pkg/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	sigsyaml "sigs.k8s.io/yaml"
 )
@@ -272,7 +274,7 @@ func computeSnapshotMetadataChecksum(sy SnapshotYAML) (NodeChecksum, error) {
 	}
 
 	sum := sha256.Sum256(canonical)
-	hexString := fmt.Sprintf("%x", sum)
+	hexString := hex.EncodeToString(sum[:])
 
 	return NodeChecksum{
 		Algorithm: ChecksumAlgorithmSHA256,
@@ -396,10 +398,10 @@ type PinnedDirectory struct {
 
 type archiveDirectory interface {
 	archiveClose() error
-	archiveOpenDirectory(string) (archiveDirectory, error)
-	archiveOpenDirectoryPath(string) (archiveDirectory, error)
-	archiveOpenRegularFile(string) (*os.File, error)
-	archiveOpenRegularPath(string) (*os.File, error)
+	archiveOpenDirectory(name string) (archiveDirectory, error)
+	archiveOpenDirectoryPath(path string) (archiveDirectory, error)
+	archiveOpenRegularFile(name string) (*os.File, error)
+	archiveOpenRegularPath(path string) (*os.File, error)
 	archivePath() string
 	archiveReadDirectory() ([]os.DirEntry, error)
 	// archiveReadDirectoryBounded reads at most maxEntries entries, failing with
@@ -449,7 +451,7 @@ func OpenRootedSourceWithHook(path string, hook OpenBoundaryHook) (*RootedSource
 
 // Close releases the directory descriptor or handle retained by source.
 func (s *RootedSource) Close() error {
-	return s.dir.Close()
+	return pkgerrors.WithMessage(s.dir.Close(), "close archive source")
 }
 
 // Path returns the diagnostic host path represented by source.
@@ -678,7 +680,7 @@ func (s *RootedSource) archiveReadDirectoryBounded(maxEntries int) ([]os.DirEntr
 
 // Close releases the descriptor retained by directory.
 func (d *PinnedDirectory) Close() error {
-	return d.dir.Close()
+	return pkgerrors.WithMessage(d.dir.Close(), "close pinned directory")
 }
 
 // Path returns the diagnostic host path represented by directory.

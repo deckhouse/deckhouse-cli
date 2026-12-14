@@ -70,7 +70,7 @@ func NewDeliveryCommand(ctx context.Context) *cobra.Command {
 
 	werfRootCmd.Use = DeliveryKitCommandName
 	werfRootCmd.Aliases = []string{werfAlias}
-	werfRootCmd = ReplaceCommandName("werf", fmt.Sprintf("d8 %s", werfAlias), werfRootCmd)
+	werfRootCmd = ReplaceCommandName("werf", "d8 "+werfAlias, werfRootCmd)
 	werfRootCmd.Short = "A set of tools for building, distributing, and deploying containerized applications"
 	werfRootCmd.Long = werfRootCmd.Short + "."
 	werfRootCmd.Long += `

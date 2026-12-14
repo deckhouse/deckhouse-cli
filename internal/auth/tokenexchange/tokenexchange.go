@@ -20,6 +20,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -123,31 +124,31 @@ func (c *Config) Validate() error {
 	var errs *multierror.Error
 
 	if c.DexURL == "" {
-		errs = multierror.Append(errs, fmt.Errorf("--dex-url is required"))
+		errs = multierror.Append(errs, errors.New("--dex-url is required"))
 	}
 
 	if c.ClientID == "" {
-		errs = multierror.Append(errs, fmt.Errorf("--client-id is required"))
+		errs = multierror.Append(errs, errors.New("--client-id is required"))
 	}
 
 	if c.ClientSecret == "" {
-		errs = multierror.Append(errs, fmt.Errorf("--client-secret is required"))
+		errs = multierror.Append(errs, errors.New("--client-secret is required"))
 	}
 
 	if c.SubjectToken == "" {
-		errs = multierror.Append(errs, fmt.Errorf("--subject-token is required"))
+		errs = multierror.Append(errs, errors.New("--subject-token is required"))
 	}
 
 	if c.ConnectorID == "" {
-		errs = multierror.Append(errs, fmt.Errorf("--connector-id is required"))
+		errs = multierror.Append(errs, errors.New("--connector-id is required"))
 	}
 
 	if c.SubjectTokenType != "" && c.SubjectTokenType != "id_token" && c.SubjectTokenType != "access_token" {
-		errs = multierror.Append(errs, fmt.Errorf("--subject-token-type must be 'id_token' or 'access_token'"))
+		errs = multierror.Append(errs, errors.New("--subject-token-type must be 'id_token' or 'access_token'"))
 	}
 
 	if c.RequestedTokenType != "" && c.RequestedTokenType != "id_token" && c.RequestedTokenType != "access_token" {
-		errs = multierror.Append(errs, fmt.Errorf("--requested-token-type must be 'id_token' or 'access_token'"))
+		errs = multierror.Append(errs, errors.New("--requested-token-type must be 'id_token' or 'access_token'"))
 	}
 
 	return errs.ErrorOrNil()
@@ -199,7 +200,7 @@ func (c *Client) buildTokenURL() (string, error) {
 
 	tokenURL, err := url.JoinPath(baseURL, "/token")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("build token endpoint URL: %w", err)
 	}
 
 	return tokenURL, nil
@@ -313,7 +314,7 @@ func createHTTPClient(cfg *Config) (*http.Client, error) {
 
 		caCertPool := x509.NewCertPool()
 		if !caCertPool.AppendCertsFromPEM(caCert) {
-			return nil, fmt.Errorf("failed to parse CA certificate")
+			return nil, errors.New("failed to parse CA certificate")
 		}
 
 		tlsConfig.RootCAs = caCertPool

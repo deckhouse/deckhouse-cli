@@ -25,6 +25,7 @@ import (
 	"time"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+	pkgerrors "github.com/pkg/errors"
 
 	dkplog "github.com/deckhouse/deckhouse/pkg/log"
 
@@ -219,7 +220,7 @@ func (ps *PullerService) findVEX(
 			}))
 		if err != nil {
 			if !bestEffort || isContextErr(err) {
-				return nil, err
+				return nil, fmt.Errorf("find VEX documents: %w", err)
 			}
 
 			ps.userLogger.Debugf("Skipping VEX for %s (%s): %v", imageRef, digest, err)
@@ -231,12 +232,13 @@ func (ps *PullerService) findVEX(
 
 func findSubjectVEX(ctx context.Context, subjects PullConfig, imageRef string, meta *ImageMeta, digest v1.Hash) ([]vex.Ref, error) {
 	if digest != *meta.Digest {
-		return vex.FindByDigest(ctx, subjects.GetterService, imageRef, digest)
+		refs, err := vex.FindByDigest(ctx, subjects.GetterService, imageRef, digest)
+		return refs, pkgerrors.WithMessage(err, "find VEX documents for image")
 	}
 
 	found, err := vex.Find(ctx, subjects.GetterService, imageRef, digest)
 	if err != nil || len(found) == 0 {
-		return nil, err
+		return nil, pkgerrors.WithMessage(err, "find VEX documents for image")
 	}
 
 	return found, preserveVEXSubject(ctx, subjects, meta)
@@ -258,7 +260,7 @@ func preserveVEXSubject(ctx context.Context, subjects PullConfig, meta *ImageMet
 		return fmt.Errorf("get VEX subject index %s: %w", meta.Digest, err)
 	}
 
-	return subjects.Layout.PreserveSubjectIndex(index, meta.ImageTag, meta.TagReference)
+	return pkgerrors.WithMessage(subjects.Layout.PreserveSubjectIndex(index, meta.ImageTag, meta.TagReference), "preserve VEX subject index")
 }
 
 // PullIndexes is PullImages for references that name image indexes, such as
@@ -332,7 +334,7 @@ func (ps *PullerService) pullMeta(ctx context.Context, config PullConfig) error 
 			// AllowMissingTags should only mask "tag not found" style errors,
 			// not cancellation: see comment on isContextErr.
 			if isContextErr(err) {
-				return err
+				return fmt.Errorf("resolve image digest: %w", err)
 			}
 
 			if config.AllowMissingTags {

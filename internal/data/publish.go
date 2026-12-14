@@ -17,6 +17,7 @@ limitations under the License.
 package dataio
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/spf13/pflag"
@@ -35,7 +36,7 @@ type PublishFlag struct {
 // Explicit is true only when user provided --publish/--publish=true/--publish=false.
 func ParsePublishFlag(flags *pflag.FlagSet) (PublishFlag, error) {
 	if flags == nil {
-		return PublishFlag{}, fmt.Errorf("publish flag parse: nil flag set")
+		return PublishFlag{}, errors.New("publish flag parse: nil flag set")
 	}
 
 	value, err := flags.GetBool("publish")

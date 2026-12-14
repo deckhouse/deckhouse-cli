@@ -370,7 +370,7 @@ func newD8KubectlWriter(w io.Writer) *d8KubectlWriter {
 func (d *d8KubectlWriter) Write(p []byte) (int, error) {
 	rewritten := rewriteD8Commands(string(p))
 	if _, err := d.w.Write([]byte(rewritten)); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("write kubectl output: %w", err)
 	}
 	// Report the original input length to honor the io.Writer contract even
 	// though the rewritten payload may have a different byte length.

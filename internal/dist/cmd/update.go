@@ -43,7 +43,7 @@ func newUpdateCommand(logger *dkplog.Logger) *cobra.Command {
 			if tag == "" {
 				latest, newer, err := updater.LatestVersion(cmd.Context(), version.Version)
 				if err != nil {
-					return err
+					return fmt.Errorf("find latest CLI version: %w", err)
 				}
 
 				if !newer {
@@ -59,7 +59,7 @@ func newUpdateCommand(logger *dkplog.Logger) *cobra.Command {
 
 			res, err := updater.Apply(cmd.Context(), tag)
 			if err != nil {
-				return err
+				return fmt.Errorf("install CLI version: %w", err)
 			}
 
 			fmt.Printf("%s deckhouse-cli updated to %s.\n", okMark.Sprint("✓"), verNew.Sprint(tag))

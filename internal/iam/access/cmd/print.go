@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 
+	pkgerrors "github.com/pkg/errors"
 	sigsyaml "sigs.k8s.io/yaml"
 )
 
@@ -43,7 +44,7 @@ func printStructured(w io.Writer, v any, format string) error {
 
 		_, err = fmt.Fprintln(w, string(data))
 
-		return err
+		return pkgerrors.WithMessage(err, "write inventory")
 	case "yaml":
 		jsonData, err := json.Marshal(v)
 		if err != nil {
@@ -57,7 +58,7 @@ func printStructured(w io.Writer, v any, format string) error {
 
 		_, err = fmt.Fprint(w, string(yamlData))
 
-		return err
+		return pkgerrors.WithMessage(err, "write inventory")
 	default:
 		return fmt.Errorf("%w %q", errUnsupportedFormat, format)
 	}

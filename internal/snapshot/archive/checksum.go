@@ -21,6 +21,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -28,8 +29,11 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+
+	pkgerrors "github.com/pkg/errors"
 )
 
 const (
@@ -259,7 +263,7 @@ func (a *VerifiedArchive) VerifyNode(ctx context.Context, nodeDir string) (*Veri
 	}
 
 	sum := final.Sum(nil)
-	hexString := fmt.Sprintf("%x", sum)
+	hexString := hex.EncodeToString(sum)
 	checksum := NodeChecksum{
 		Algorithm: ChecksumAlgorithmSHA256,
 		Hex:       hexString,
@@ -473,7 +477,8 @@ func (h *VerifiedHandle) AuthenticatedReadStats() AuthenticatedReadStats {
 
 // Stat returns metadata for the pinned descriptor.
 func (h *VerifiedHandle) Stat() (os.FileInfo, error) {
-	return h.file.Stat()
+	info, err := h.file.Stat()
+	return info, pkgerrors.WithMessage(err, "inspect verified file")
 }
 
 // Verify proves both the pinned descriptor bytes and the current rooted namespace entry still
@@ -893,7 +898,7 @@ func authIndexRecordCount(size int64) (int64, error) {
 func writeFull(writer io.Writer, data []byte) error {
 	written, err := writer.Write(data)
 	if err != nil {
-		return err
+		return fmt.Errorf("write archive data: %w", err)
 	}
 
 	if written != len(data) {
@@ -945,7 +950,7 @@ func copyContext(ctx context.Context, writer io.Writer, reader io.Reader) error 
 		if count > 0 {
 			written, writeErr := writer.Write(buffer[:count])
 			if writeErr != nil {
-				return writeErr
+				return fmt.Errorf("write archive data: %w", writeErr)
 			}
 
 			if written != count {
@@ -1024,7 +1029,7 @@ func ComputeChildrenChecksum(commitments []ChildCommitment) (NodeChecksum, error
 
 	hash := sha256.New()
 	_, _ = hash.Write([]byte("d8-snapshot-children-checksum-v1\x00"))
-	writeLengthPrefixed(hash, fmt.Sprintf("%d", len(canonical)))
+	writeLengthPrefixed(hash, strconv.Itoa(len(canonical)))
 
 	for _, record := range canonical {
 		writeLengthPrefixed(hash, record.APIVersion)
@@ -1036,7 +1041,7 @@ func ComputeChildrenChecksum(commitments []ChildCommitment) (NodeChecksum, error
 		writeLengthPrefixed(hash, record.ChildrenChecksum.Hex)
 	}
 
-	hexString := fmt.Sprintf("%x", hash.Sum(nil))
+	hexString := hex.EncodeToString(hash.Sum(nil))
 
 	return NodeChecksum{
 		Algorithm: ChecksumAlgorithmSHA256,
@@ -1348,7 +1353,7 @@ func computeNodeChecksum(source archiveDirectory) (NodeChecksum, error) {
 	}
 
 	sum := final.Sum(nil)
-	hexStr := fmt.Sprintf("%x", sum)
+	hexStr := hex.EncodeToString(sum)
 
 	return NodeChecksum{
 		Algorithm: ChecksumAlgorithmSHA256,
@@ -1508,7 +1513,7 @@ func collectNodeFiles(source archiveDirectory) ([]string, error) {
 	if blockFound {
 		rel, relErr := filepath.Rel(source.archivePath(), blockPayload.Path)
 		if relErr != nil {
-			return nil, relErr
+			return nil, fmt.Errorf("resolve relative archive path: %w", relErr)
 		}
 
 		paths = append(paths, rel)

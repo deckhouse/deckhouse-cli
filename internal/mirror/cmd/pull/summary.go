@@ -19,6 +19,7 @@ package pull
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -278,7 +279,7 @@ func writeModules(b *strings.Builder, m mirror.ModulesStats, verbose bool) {
 
 	// Aggregate: bare count (the "Modules:" label already names the category),
 	// "extra images only" when applicable, and total VEX. No image count by design.
-	parts := []string{cCount(fmt.Sprint(len(m.Modules)))}
+	parts := []string{cCount(strconv.Itoa(len(m.Modules)))}
 	if m.OnlyExtraImages {
 		parts = append(parts, cDim("extra images only"))
 	}
@@ -334,7 +335,7 @@ func writePackages(b *strings.Builder, p mirror.PackagesStats, verbose bool) {
 
 	// Aggregate: bare count (the "Packages:" label already names the category),
 	// "extra images only" when applicable, and total VEX. No image count by design.
-	parts := []string{cCount(fmt.Sprint(len(p.Packages)))}
+	parts := []string{cCount(strconv.Itoa(len(p.Packages)))}
 	if p.OnlyExtraImages {
 		parts = append(parts, cDim("extra images only"))
 	}
@@ -425,7 +426,7 @@ func writePlugins(b *strings.Builder, p mirror.PluginsStats, verbose bool) {
 	}
 
 	// Aggregate: count plus the provenance breakdown (why plugins are here).
-	parts := []string{cCount(fmt.Sprint(len(p.Plugins)))}
+	parts := []string{cCount(strconv.Itoa(len(p.Plugins)))}
 
 	counts := countPluginProvenance(p.Plugins)
 	if counts.withPlatform > 0 {

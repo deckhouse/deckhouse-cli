@@ -56,7 +56,7 @@ func newRemoveAllCommand(manager *plugins.Manager) *cobra.Command {
 			fmt.Println("Removing all installed plugins...")
 
 			if err := manager.RemoveAll(); err != nil {
-				return err
+				return fmt.Errorf("remove installed plugins: %w", err)
 			}
 
 			fmt.Println("✓ All plugins successfully removed!")

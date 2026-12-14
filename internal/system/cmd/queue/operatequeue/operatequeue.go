@@ -71,12 +71,12 @@ func fetchQueue(ctx context.Context, config *rest.Config, kubeCl *kubernetes.Cli
 
 	podName, err := utilk8s.GetDeckhousePod(kubeCl)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("find Deckhouse pod: %w", err)
 	}
 
 	executor, err := utilk8s.ExecInPod(config, kubeCl, getAPI, podName, namespace, containerName)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("prepare command in Deckhouse pod: %w", err)
 	}
 
 	var (
@@ -90,7 +90,7 @@ func fetchQueue(ctx context.Context, config *rest.Config, kubeCl *kubernetes.Cli
 			Stdout: &stdout,
 			Stderr: &stderr,
 		}); err != nil {
-		return "", err
+		return "", fmt.Errorf("stream queue data: %w", err)
 	}
 
 	return stdout.String(), nil

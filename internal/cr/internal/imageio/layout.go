@@ -24,6 +24,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/partial"
+	pkgerrors "github.com/pkg/errors"
 )
 
 // SaveOCI appends images and indices to an OCI image-layout directory at
@@ -88,9 +89,11 @@ func LoadLocal(path string, asIndex bool) (partial.WithRawManifest, error) {
 		desc := manifest.Manifests[0]
 		switch {
 		case desc.MediaType.IsImage():
-			return idx.Image(desc.Digest)
+			image, err := idx.Image(desc.Digest)
+			return image, pkgerrors.WithMessage(err, "load image from layout")
 		case desc.MediaType.IsIndex():
-			return idx.ImageIndex(desc.Digest)
+			index, err := idx.ImageIndex(desc.Digest)
+			return index, pkgerrors.WithMessage(err, "load image index from layout")
 		default:
 			return nil, fmt.Errorf("layout %s contains non-image entry (mediaType %q)", path, desc.MediaType)
 		}

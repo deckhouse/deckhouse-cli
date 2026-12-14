@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 
+	pkgerrors "github.com/pkg/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/deckhouse/deckhouse-cli/internal/snapshot/archive"
@@ -308,10 +309,10 @@ func writeManifest(
 	obj unstructured.Unstructured,
 ) error {
 	if destination == nil {
-		return archive.WriteManifest(nodeDir, obj)
+		return pkgerrors.WithMessage(archive.WriteManifest(nodeDir, obj), "write snapshot manifest")
 	}
 
-	return archive.WriteManifestRooted(destination, nodeDir, obj)
+	return pkgerrors.WithMessage(archive.WriteManifestRooted(destination, nodeDir, obj), "write snapshot manifest")
 }
 
 func writeSnapshotYAML(
@@ -321,18 +322,18 @@ func writeSnapshotYAML(
 	snapshot archive.SnapshotYAML,
 ) error {
 	if destination == nil {
-		return archive.WriteSnapshotYAMLContext(ctx, nodeDir, snapshot)
+		return pkgerrors.WithMessage(archive.WriteSnapshotYAMLContext(ctx, nodeDir, snapshot), "write snapshot metadata")
 	}
 
-	return archive.WriteSnapshotYAMLRooted(ctx, destination, nodeDir, snapshot)
+	return pkgerrors.WithMessage(archive.WriteSnapshotYAMLRooted(ctx, destination, nodeDir, snapshot), "write snapshot metadata")
 }
 
 func removePath(destination *archive.RootedDestination, path string) error {
 	if destination == nil {
-		return os.Remove(path)
+		return pkgerrors.WithMessage(os.Remove(path), "remove payload file")
 	}
 
-	return destination.Remove(path)
+	return pkgerrors.WithMessage(destination.Remove(path), "remove payload file")
 }
 
 // buildVolumesList constructs the Volumes list for snapshot.yaml from a node.

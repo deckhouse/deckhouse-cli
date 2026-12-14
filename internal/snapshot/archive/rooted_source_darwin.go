@@ -19,6 +19,7 @@ limitations under the License.
 package archive
 
 import (
+	"fmt"
 	"os"
 
 	"golang.org/x/sys/unix"
@@ -43,7 +44,7 @@ func verifyArchiveLockMount(parent, lock *os.File, path string) error {
 func readDarwinArchiveMountStat(fd int) (any, error) {
 	var stat unix.Statfs_t
 	if err := unix.Fstatfs(fd, &stat); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("inspect archive mount: %w", err)
 	}
 
 	return stat, nil

@@ -21,6 +21,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"time"
@@ -286,7 +287,7 @@ func getKubeService(ctx context.Context, rtClient ctrlrtclient.Client) (*corev1.
 		Name:      kubeServiceName,
 		Namespace: kubeServiceNamespace,
 	}, &svc); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("get publish service: %w", err)
 	}
 
 	return &svc, nil

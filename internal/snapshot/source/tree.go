@@ -330,7 +330,7 @@ func fetchUnstructured(ctx context.Context, c client.Client, namespace, apiVersi
 
 	nn := types.NamespacedName{Namespace: namespace, Name: name}
 	if err := c.Get(ctx, nn, obj); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("get snapshot object: %w", err)
 	}
 
 	return obj, nil
@@ -341,7 +341,7 @@ func fetchUnstructured(ctx context.Context, c client.Client, namespace, apiVersi
 func extractChildRefs(obj *unstructured.Unstructured) ([]snapshotapi.SnapshotChildRef, error) {
 	rawRefs, found, err := unstructured.NestedSlice(obj.Object, "status", "childrenSnapshotRefs")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read child snapshot references: %w", err)
 	}
 
 	if !found || len(rawRefs) == 0 {

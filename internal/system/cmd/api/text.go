@@ -25,6 +25,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	pkgerrors "github.com/pkg/errors"
+
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/api/apiclient"
 )
 
@@ -76,7 +78,7 @@ func printSchedulerNodes(w io.Writer, nodes map[string]apiclient.SchedulerNode) 
 			name, node.Version, node.State, node.Order, node.EffectiveOrder, decision, orDash(node.ScheduleReason))
 	}
 
-	return tw.Flush()
+	return pkgerrors.WithMessage(tw.Flush(), "flush scheduler table")
 }
 
 // printPackages tables the applications and modules with the conditions that need attention.
@@ -94,7 +96,7 @@ func printPackages(w io.Writer, dump *apiclient.PackagesDump) error {
 		fmt.Fprintf(tw, "module\t%s\t%s\t%t\t%s\n", name, module.Definition.Version, module.Running, issues(module.Status.Conditions))
 	}
 
-	return tw.Flush()
+	return pkgerrors.WithMessage(tw.Flush(), "flush package table")
 }
 
 // issues lists the conditions that are not in their good state: everything but

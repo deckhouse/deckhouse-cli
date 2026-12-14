@@ -109,7 +109,7 @@ func newUserOpCommand(def userOpDef) *cobra.Command {
 
 			dyn, err := utilk8s.NewDynamicClient(cmd)
 			if err != nil {
-				return err
+				return fmt.Errorf("initialize dynamic Kubernetes client: %w", err)
 			}
 
 			return runUserOperation(cmd, dyn, userOpRequest{

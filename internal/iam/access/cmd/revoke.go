@@ -21,6 +21,7 @@ import (
 	"fmt"
 
 	"github.com/hashicorp/go-multierror"
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
@@ -111,7 +112,7 @@ func runRevoke(cmd *cobra.Command, args []string) error {
 
 	dyn, err := utilk8s.NewDynamicClient(cmd)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize dynamic Kubernetes client: %w", err)
 	}
 
 	var subjectPrincipal string
@@ -245,7 +246,7 @@ func deleteManagedGrant(cmd *cobra.Command, client dynamic.ResourceInterface,
 		// We deliberately reuse utilk8s.PrintObject for the same reason as
 		// grant --dry-run: the operator may want to pipe the result into
 		// `kubectl get -o yaml -f -` or similar.
-		return utilk8s.PrintObject(cmd.OutOrStdout(), obj, outputFmt)
+		return pkgerrors.WithMessage(utilk8s.PrintObject(cmd.OutOrStdout(), obj, outputFmt), "print grant")
 	}
 
 	if err := client.Delete(cmd.Context(), name, metav1.DeleteOptions{}); err != nil {

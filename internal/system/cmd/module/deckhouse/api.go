@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 
+	pkgerrors "github.com/pkg/errors"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/remotecommand"
@@ -33,12 +34,12 @@ func QueryAPI(config *rest.Config, kubeCl kubernetes.Interface, pathFromOption s
 
 	podName, err := utilk8s.GetDeckhousePod(kubeCl)
 	if err != nil {
-		return err
+		return fmt.Errorf("find Deckhouse pod: %w", err)
 	}
 
 	executor, err := utilk8s.ExecInPod(config, kubeCl, getAPI, podName, namespace, containerName)
 	if err != nil {
-		return err
+		return fmt.Errorf("prepare command in Deckhouse pod: %w", err)
 	}
 
 	var (
@@ -52,10 +53,10 @@ func QueryAPI(config *rest.Config, kubeCl kubernetes.Interface, pathFromOption s
 			Stdout: &stdout,
 			Stderr: &stderr,
 		}); err != nil {
-		return err
+		return fmt.Errorf("stream module API response: %w", err)
 	}
 
 	fmt.Printf("%s\n", stdout.String())
 
-	return err
+	return pkgerrors.WithMessage(err, "stream module API response")
 }

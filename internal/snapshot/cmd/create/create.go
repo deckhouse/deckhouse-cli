@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	kubeerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -175,7 +176,7 @@ func resolveOptions(cmd *cobra.Command, name string) (createOptions, error) {
 
 		namespace, err = transport.KubeconfigNamespace(kubeconfigPath, contextName)
 		if err != nil {
-			return createOptions{}, err
+			return createOptions{}, fmt.Errorf("read kubeconfig namespace: %w", err)
 		}
 	}
 
@@ -420,10 +421,10 @@ func readyCondition(obj *unstructured.Unstructured) (string, string, string) {
 func renderCreated(w io.Writer, obj *unstructured.Unstructured, outputFmt string) error {
 	switch outputFmt {
 	case "json", "yaml":
-		return utilk8s.PrintObject(w, obj, outputFmt)
+		return pkgerrors.WithMessage(utilk8s.PrintObject(w, obj, outputFmt), "print created snapshot")
 	case "name", "":
 		_, err := fmt.Fprintf(w, "snapshot.%s/%s created\n", snapshotapi.StorageGroup, obj.GetName())
-		return err
+		return pkgerrors.WithMessage(err, "write snapshot name")
 	default:
 		return fmt.Errorf("unsupported output format %q; use name|json|yaml", outputFmt)
 	}

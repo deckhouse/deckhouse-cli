@@ -95,7 +95,7 @@ func newSwitchCommand(use, short, example string, state moduleconfig.Maintenance
 func switchMaintenance(cmd *cobra.Command, moduleName string, state moduleconfig.MaintenanceState) error {
 	dynamicClient, err := cli.GetDynamicClient(cmd)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize dynamic Kubernetes client: %w", err)
 	}
 
 	result, err := moduleconfig.SetMaintenanceState(dynamicClient, moduleName, state)

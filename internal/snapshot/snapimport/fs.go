@@ -373,12 +373,12 @@ func setFileHeaders(req *http.Request, totalSize, offset int64, attrs fileAttrs)
 func headFileOffset(ctx context.Context, client httpDoer, fileURL string, totalSize int64) (int64, bool, int64, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, fileURL, nil)
 	if err != nil {
-		return 0, false, 0, err
+		return 0, false, 0, fmt.Errorf("build file offset request: %w", err)
 	}
 
 	resp, err := client.HTTPDo(req)
 	if err != nil {
-		return 0, false, 0, err
+		return 0, false, 0, fmt.Errorf("request file offset: %w", err)
 	}
 
 	if err := drainAndCloseResponseBody(resp); err != nil {
@@ -1034,11 +1034,11 @@ func writeFSTarRecord(writer io.Writer, record fsTarRecord) error {
 	binary.BigEndian.PutUint32(header[10:14], uint32(len(record.Path)))
 
 	if _, err := writer.Write(header[:]); err != nil {
-		return err
+		return fmt.Errorf("write tar inventory record: %w", err)
 	}
 
 	if _, err := io.WriteString(writer, record.Path); err != nil {
-		return err
+		return fmt.Errorf("write tar inventory record: %w", err)
 	}
 
 	return nil
@@ -1669,7 +1669,7 @@ func scanVerifiedFSTar(ctx context.Context, node PlannedNode) error {
 
 	handle, err := node.archiveView.OpenVerifiedFile(ctx, node.payloadFile)
 	if err != nil {
-		return err
+		return fmt.Errorf("open verified filesystem tar: %w", err)
 	}
 
 	scan, scanErr := scanFSTarSource(ctx, handle, node.TarFile)
@@ -2184,7 +2184,7 @@ func validateFSTarPathLength(value string) error {
 
 func writeFSTarSequenceDigest(writer io.Writer, digest [sha256.Size]byte) error {
 	if _, err := writer.Write(digest[:]); err != nil {
-		return err
+		return fmt.Errorf("write tar sequence digest: %w", err)
 	}
 
 	return nil
@@ -2282,7 +2282,7 @@ func hashFSTarString(digest hash.Hash, value string) error {
 	}
 
 	if _, err := io.WriteString(digest, value); err != nil {
-		return err
+		return fmt.Errorf("hash tar inventory: %w", err)
 	}
 
 	return nil
@@ -2293,7 +2293,7 @@ func hashFSTarInt64(digest hash.Hash, value int64) error {
 	binary.BigEndian.PutUint64(encoded[:], uint64(value))
 
 	if _, err := digest.Write(encoded[:]); err != nil {
-		return err
+		return fmt.Errorf("hash tar inventory: %w", err)
 	}
 
 	return nil
@@ -2301,7 +2301,7 @@ func hashFSTarInt64(digest hash.Hash, value int64) error {
 
 func hashFSTarByte(digest hash.Hash, value byte) error {
 	if _, err := digest.Write([]byte{value}); err != nil {
-		return err
+		return fmt.Errorf("hash tar inventory: %w", err)
 	}
 
 	return nil
@@ -2350,7 +2350,7 @@ func fsTarTypeName(typeflag byte) string {
 
 func addRawSize(total, size int64) (int64, error) {
 	if size > math.MaxInt64-total {
-		return 0, fmt.Errorf("raw-size total overflows int64")
+		return 0, errors.New("raw-size total overflows int64")
 	}
 
 	return total + size, nil

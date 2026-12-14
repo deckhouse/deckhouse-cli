@@ -39,7 +39,7 @@ func newContractCommand(manager *plugins.Manager, logger *dkplog.Logger) *cobra.
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pluginName := args[0]
 			if err := plugins.ValidatePluginName(pluginName); err != nil {
-				return err
+				return fmt.Errorf("validate plugin name: %w", err)
 			}
 
 			ctx := cmd.Context()

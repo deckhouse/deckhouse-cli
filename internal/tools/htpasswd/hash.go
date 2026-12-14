@@ -126,18 +126,18 @@ func verifyHash(password, stored string) (bool, error) {
 			return false, nil
 		}
 
-		return false, err
+		return false, fmt.Errorf("verify password hash: %w", err)
 	case strings.HasPrefix(stored, magicAPR1), strings.HasPrefix(stored, magicMD5):
 		magic, salt, ok := parseMD5Crypt(stored)
 		if !ok {
-			return false, fmt.Errorf("malformed MD5 hash")
+			return false, errors.New("malformed MD5 hash")
 		}
 
 		return constEq(md5Crypt(password, salt, magic), stored), nil
 	case strings.HasPrefix(stored, "$5$"), strings.HasPrefix(stored, "$6$"):
 		rounds, salt, is512, ok := parseShaCrypt(stored)
 		if !ok {
-			return false, fmt.Errorf("malformed SHA-crypt hash")
+			return false, errors.New("malformed SHA-crypt hash")
 		}
 
 		return constEq(shaCrypt(password, salt, rounds, is512), stored), nil

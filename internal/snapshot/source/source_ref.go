@@ -18,6 +18,7 @@ package source
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 )
 
@@ -37,7 +38,7 @@ type SourceRefIdentity struct {
 // may ignore the returned error. On any parse failure the zero SourceRefIdentity is returned.
 func ParseSourceRef(raw string) (SourceRefIdentity, error) {
 	if raw == "" {
-		return SourceRefIdentity{}, fmt.Errorf("source-ref annotation is empty")
+		return SourceRefIdentity{}, errors.New("source-ref annotation is empty")
 	}
 
 	var id SourceRefIdentity

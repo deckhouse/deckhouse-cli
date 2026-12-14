@@ -17,6 +17,7 @@ limitations under the License.
 package snapshots
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -50,14 +51,14 @@ func NewCommand() *cobra.Command {
 
 func snapshotsModule(cmd *cobra.Command, args []string) error {
 	if len(args) != 1 {
-		return fmt.Errorf("this command requires exactly 1 argument: module name")
+		return errors.New("this command requires exactly 1 argument: module name")
 	}
 
 	moduleName := args[0]
 
 	format, err := utilk8s.GetOutputFormat(cmd, outputFormats...)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve output format: %w", err)
 	}
 
 	kubeconfigPath, err := cmd.Flags().GetString("kubeconfig")

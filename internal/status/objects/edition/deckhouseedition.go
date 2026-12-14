@@ -18,6 +18,7 @@ package deckhouseedition
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -63,7 +64,7 @@ func getDeckhouseEdition(ctx context.Context, kubeCl kubernetes.Interface) (deck
 func deckhouseEditionProcessing(deployment *appsv1.Deployment) (deckhouseEditionInfo, error) {
 	edition, found := deployment.Annotations["core.deckhouse.io/edition"]
 	if !found {
-		return deckhouseEditionInfo{}, fmt.Errorf("annotation 'core.deckhouse.io/edition' not found in deployment")
+		return deckhouseEditionInfo{}, errors.New("annotation 'core.deckhouse.io/edition' not found in deployment")
 	}
 
 	return deckhouseEditionInfo{Edition: edition}, nil

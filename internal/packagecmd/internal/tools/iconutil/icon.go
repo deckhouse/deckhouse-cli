@@ -69,7 +69,7 @@ var ErrNoIcon = errors.New("icon not found")
 func Find(packageDir string) (Icon, error) {
 	matches, err := filepath.Glob(filepath.Join(packageDir, "docs", "icon.*"))
 	if err != nil {
-		return Icon{}, err
+		return Icon{}, fmt.Errorf("find package icon: %w", err)
 	}
 
 	if len(matches) == 0 {
@@ -81,13 +81,13 @@ func Find(packageDir string) (Icon, error) {
 
 	file, err := os.Open(path)
 	if err != nil {
-		return icon, err
+		return icon, fmt.Errorf("open package icon: %w", err)
 	}
 	defer file.Close()
 
 	info, err := file.Stat()
 	if err != nil {
-		return icon, err
+		return icon, fmt.Errorf("inspect package icon: %w", err)
 	}
 
 	icon.Size = info.Size()

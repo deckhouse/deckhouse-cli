@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	pkgerrors "github.com/pkg/errors"
 	"golang.org/x/sync/errgroup"
 	kubeerrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -898,7 +899,9 @@ func marshalManifests(manifests []unstructured.Unstructured) (json.RawMessage, e
 		items = append(items, manifests[i].Object)
 	}
 
-	return json.Marshal(items)
+	data, err := json.Marshal(items)
+
+	return data, pkgerrors.WithMessage(err, "encode snapshot manifests")
 }
 
 // ensureMarker creates the import-mode CR when absent and returns its UID. On idempotent
@@ -1527,17 +1530,17 @@ func runControlRequestNoResult(
 func validate(cfg Config) error {
 	switch {
 	case cfg.Namespace == "":
-		return fmt.Errorf("import: Namespace must be set")
+		return errors.New("import: Namespace must be set")
 	case cfg.InputDir == "":
-		return fmt.Errorf("import: InputDir must be set")
+		return errors.New("import: InputDir must be set")
 	case cfg.Uploader == nil:
-		return fmt.Errorf("import: Uploader must be set")
+		return errors.New("import: Uploader must be set")
 	case cfg.Volumes == nil:
-		return fmt.Errorf("import: Volumes importer must be set")
+		return errors.New("import: Volumes importer must be set")
 	case cfg.Dynamic == nil:
-		return fmt.Errorf("import: Dynamic client must be set")
+		return errors.New("import: Dynamic client must be set")
 	case cfg.Mapper == nil:
-		return fmt.Errorf("import: Mapper must be set")
+		return errors.New("import: Mapper must be set")
 	default:
 		return nil
 	}

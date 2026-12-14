@@ -18,6 +18,7 @@ package image
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -51,7 +52,7 @@ type ResolvedSources struct {
 // yield a single-image tar, not two).
 func Resolve(ctx context.Context, srcList []string, keepMultiArchIndex bool, cachePath string, opts *registry.Options) (*ResolvedSources, error) {
 	if opts == nil {
-		return nil, fmt.Errorf("resolve: registry options must not be nil")
+		return nil, errors.New("resolve: registry options must not be nil")
 	}
 
 	seen := make(map[string]struct{}, len(srcList))
@@ -83,13 +84,13 @@ func Resolve(ctx context.Context, srcList []string, keepMultiArchIndex bool, cac
 		if keepMultiArchIndex && opts.Platform == nil {
 			isIndex, err := registry.IsIndex(ctx, src, opts)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("inspect image media type: %w", err)
 			}
 
 			if isIndex {
 				idx, err := registry.FetchIndex(ctx, src, opts)
 				if err != nil {
-					return nil, err
+					return nil, fmt.Errorf("fetch image index: %w", err)
 				}
 
 				if fsCache != nil {
@@ -106,7 +107,7 @@ func Resolve(ctx context.Context, srcList []string, keepMultiArchIndex bool, cac
 
 		img, err := registry.Fetch(ctx, src, opts)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("fetch image: %w", err)
 		}
 
 		if fsCache != nil {

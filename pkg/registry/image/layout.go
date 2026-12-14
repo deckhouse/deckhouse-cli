@@ -2,6 +2,7 @@ package image
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -248,12 +249,12 @@ func (l *ImageLayout) GetImage(tag string) (pkg.RegistryImage, error) {
 func (l *ImageLayout) TagImage(imageDigest v1.Hash, tag string) error {
 	index, err := l.wrapped.ImageIndex()
 	if err != nil {
-		return err
+		return fmt.Errorf("load layout index: %w", err)
 	}
 
 	indexManifest, err := index.IndexManifest()
 	if err != nil {
-		return err
+		return fmt.Errorf("read index manifest: %w", err)
 	}
 
 	for _, imageDescriptor := range indexManifest.Manifests {
@@ -277,7 +278,7 @@ func (l *ImageLayout) TagImage(imageDigest v1.Hash, tag string) error {
 	return client.ErrImageNotFound
 }
 
-var ErrImageMetaNotFound = fmt.Errorf("image metadata not found")
+var ErrImageMetaNotFound = errors.New("image metadata not found")
 
 func (l *ImageLayout) GetMeta(tag string) (*ImageMeta, error) {
 	// Extract tag part from full reference or use as is

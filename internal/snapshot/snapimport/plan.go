@@ -616,7 +616,7 @@ func hasSnapshotYAML(source *archive.RootedSource) (bool, error) {
 			return false, nil
 		}
 
-		return false, err
+		return false, fmt.Errorf("open snapshot metadata: %w", err)
 	}
 
 	if closeErr := file.Close(); closeErr != nil {

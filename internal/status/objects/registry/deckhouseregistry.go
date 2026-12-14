@@ -18,6 +18,7 @@ package deckhouseregistry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -73,11 +74,11 @@ func deckhouseRegistryProcessing(secret *v1.Secret) (deckhouseRegistry, error) {
 	}
 
 	if dr.Registry == "" {
-		return deckhouseRegistry{}, fmt.Errorf("'imagesRegistry' not found")
+		return deckhouseRegistry{}, errors.New("'imagesRegistry' not found")
 	}
 
 	if dr.Scheme == "" {
-		return deckhouseRegistry{}, fmt.Errorf("'scheme' not found")
+		return deckhouseRegistry{}, errors.New("'scheme' not found")
 	}
 
 	return dr, nil

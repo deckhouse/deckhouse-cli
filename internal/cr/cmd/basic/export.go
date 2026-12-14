@@ -67,7 +67,7 @@ Examples:
 func runExport(cmd *cobra.Command, src, dst string, opts *registry.Options) error {
 	img, err := registry.Fetch(cmd.Context(), src, opts)
 	if err != nil {
-		return err
+		return fmt.Errorf("fetch image: %w", err)
 	}
 
 	w, closeFn, err := openExportSink(cmd, dst)

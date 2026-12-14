@@ -17,7 +17,6 @@ limitations under the License.
 package commands
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 
@@ -27,7 +26,7 @@ import (
 )
 
 func NewVirtualizationCommand() *cobra.Command {
-	virtualizationCmd := command.NewCommand(fmt.Sprintf("%s v", filepath.Base(os.Args[0])))
+	virtualizationCmd := command.NewCommand(filepath.Base(os.Args[0]) + " v")
 	virtualizationCmd.Use = "v [command] [args...]"
 	virtualizationCmd.Aliases = []string{"virtualization"}
 

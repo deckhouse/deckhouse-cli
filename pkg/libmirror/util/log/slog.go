@@ -80,7 +80,7 @@ func (s *SLogger) Process(topic string, run func() error) error {
 			strings.Repeat("║", s.processDepth-1)+topic+" failed",
 			"error", err)
 
-		return err
+		return fmt.Errorf("%s: %w", topic, err)
 	}
 
 	s.delegate.Info(strings.Repeat("║", s.processDepth-1) + "╚ " + topic + " succeeded in " + time.Since(start).String())

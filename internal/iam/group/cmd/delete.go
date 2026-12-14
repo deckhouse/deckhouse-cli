@@ -39,7 +39,7 @@ func newDeleteCommand() *cobra.Command {
 
 			dyn, err := utilk8s.NewDynamicClient(cmd)
 			if err != nil {
-				return err
+				return fmt.Errorf("initialize dynamic Kubernetes client: %w", err)
 			}
 
 			err = dyn.Resource(iamtypes.GroupGVR).Delete(cmd.Context(), name, metav1.DeleteOptions{})

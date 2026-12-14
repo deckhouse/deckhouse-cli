@@ -54,7 +54,7 @@ func newUseCommand(logger *dkplog.Logger) *cobra.Command {
 
 			exePath, err := selfupdate.CurrentExecutable()
 			if err != nil {
-				return err
+				return fmt.Errorf("locate current executable: %w", err)
 			}
 
 			store, err := selfupdate.NewStore()
@@ -79,7 +79,7 @@ func newUseCommand(logger *dkplog.Logger) *cobra.Command {
 			if stored := store.Resolve(requested); stored != "" {
 				res, err := selfupdate.SwitchTo(cmd.Context(), exePath, stored, store, logger, nil)
 				if err != nil {
-					return err
+					return fmt.Errorf("switch CLI version: %w", err)
 				}
 
 				fmt.Printf("%s Switched deckhouse-cli to %s (installed locally).\n", okMark.Sprint("✓"), verNew.Sprint(stored))
@@ -94,7 +94,7 @@ func newUseCommand(logger *dkplog.Logger) *cobra.Command {
 			if cur, err := semver.NewVersion(version.Version); err == nil && cur.Equal(requested) {
 				res, err := selfupdate.SwitchTo(cmd.Context(), exePath, version.Version, store, logger, nil)
 				if err != nil {
-					return err
+					return fmt.Errorf("switch CLI version: %w", err)
 				}
 
 				fmt.Printf("%s Switched deckhouse-cli to %s (taken from the running binary).\n", okMark.Sprint("✓"), verNew.Sprint(version.Version))
@@ -112,7 +112,7 @@ func newUseCommand(logger *dkplog.Logger) *cobra.Command {
 
 			res, err := updater.Apply(cmd.Context(), requested.Original())
 			if err != nil {
-				return err
+				return fmt.Errorf("install CLI version: %w", err)
 			}
 
 			fmt.Printf("%s Switched deckhouse-cli to %s.\n", okMark.Sprint("✓"), verNew.Sprint(requested.Original()))

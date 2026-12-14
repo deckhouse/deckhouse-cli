@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	pkgerrors "github.com/pkg/errors"
 	"k8s.io/apimachinery/pkg/util/wait"
 )
 
@@ -328,7 +329,7 @@ func (r *Retrier) Resume(ctx context.Context, log *slog.Logger, subject string, 
 		return fmt.Errorf("%s: exhausted %d attempts on transport failures: %w",
 			subject, attempts, lastErr)
 	default:
-		return backoffErr
+		return pkgerrors.WithMessage(backoffErr, "retry transfer")
 	}
 }
 

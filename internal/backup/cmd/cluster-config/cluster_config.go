@@ -66,7 +66,7 @@ type BackupFunc func(
 
 func backupConfigs(cmd *cobra.Command, args []string) error {
 	if len(args) != 1 {
-		return fmt.Errorf("This command requires exactly 1 argument")
+		return errors.New("This command requires exactly 1 argument")
 	}
 
 	restConfig, kubeCl, dynamicCl, err := setupK8sClients(cmd)

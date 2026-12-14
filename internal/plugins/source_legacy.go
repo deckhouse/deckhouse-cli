@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -109,7 +110,7 @@ func validateLegacySource(source string) (string, error) {
 
 	u, err := url.ParseRequestURI("docker://" + repo)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("parse registry source: %w", err)
 	}
 
 	if u.Host == "" {
@@ -142,12 +143,43 @@ func newRegistryPluginSource(logger *dkplog.Logger) *registryPluginSource {
 	client := pkgclient.NewFromOptions(
 		source,
 		regclient.WithAuth(auth),
+		regclient.WithMiddleware(registryDownloadProgress),
 		regclient.WithInsecure(d8flags.Insecure),
 		regclient.WithTLSSkipVerify(d8flags.TLSSkipVerify),
 		regclient.WithLogger(logger.Named("registry-client")),
 	)
 
 	return &registryPluginSource{client: client, logger: logger}
+}
+
+// registryDownloadProgress tracks layer GETs, including blobs redirected to object storage.
+func registryDownloadProgress(next http.RoundTripper) http.RoundTripper {
+	if !downloadProgressEnabled() {
+		return next
+	}
+
+	return regclient.RoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		resp, err := next.RoundTrip(req)
+		if err != nil || req.Method != http.MethodGet || (resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent) {
+			return resp, err
+		}
+
+		for r := req; r != nil; {
+			if strings.Contains(r.URL.Path, "/blobs/") {
+				resp.Body = withDownloadProgress(resp.Body, resp.ContentLength)
+
+				break
+			}
+
+			if r.Response == nil {
+				break
+			}
+
+			r = r.Response.Request
+		}
+
+		return resp, nil
+	})
 }
 
 // pluginClient scopes the base client to <source>/plugins/<name>.
@@ -209,13 +241,13 @@ func (s *registryPluginSource) GetPluginContract(ctx context.Context, pluginName
 func (s *registryPluginSource) resolveContractAnnotation(ctx context.Context, client dkpreg.Client, tag string) (string, error) {
 	result, err := client.GetManifest(ctx, tag)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read plugin manifest: %w", err)
 	}
 
 	if !result.GetMediaType().IsIndex() {
 		man, err := result.GetManifest()
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("read plugin manifest: %w", err)
 		}
 
 		return man.GetAnnotations()[contractAnnotation], nil
@@ -223,7 +255,7 @@ func (s *registryPluginSource) resolveContractAnnotation(ctx context.Context, cl
 
 	index, err := result.GetIndexManifest()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read plugin manifest: %w", err)
 	}
 
 	if encoded := index.GetAnnotations()[contractAnnotation]; encoded != "" {
@@ -237,12 +269,12 @@ func (s *registryPluginSource) resolveContractAnnotation(ctx context.Context, cl
 
 	child, err := client.GetManifest(ctx, "@"+children[0].GetDigest().String())
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read plugin manifest: %w", err)
 	}
 
 	childManifest, err := child.GetManifest()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read plugin manifest: %w", err)
 	}
 
 	return childManifest.GetAnnotations()[contractAnnotation], nil

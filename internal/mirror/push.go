@@ -18,6 +18,7 @@ package mirror
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -30,6 +31,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/random"
+	pkgerrors "github.com/pkg/errors"
 
 	dkplog "github.com/deckhouse/deckhouse/pkg/log"
 	client "github.com/deckhouse/deckhouse/pkg/registry"
@@ -282,7 +284,7 @@ func SplitTargetEdition(repoPath string) (string, pkg.Edition) {
 // should already have the correct paths.
 func (svc *PushService) unpackAllPackages(ctx context.Context, dirPath string) error {
 	if len(svc.options.Packages) == 0 {
-		return fmt.Errorf("no packages found to push")
+		return errors.New("no packages found to push")
 	}
 
 	packages := slices.Clone(svc.options.Packages)
@@ -314,7 +316,7 @@ func packageNameFromPath(pkgPath string) string {
 
 // unpackPackage unpacks a single package archive into the unified directory.
 func (svc *PushService) unpackPackage(ctx context.Context, dirPath, pkgPath, pkgName string) error {
-	return svc.userLogger.Process(fmt.Sprintf("Unpack %s", pkgName), func() error {
+	return svc.userLogger.Process("Unpack "+pkgName, func() error {
 		pkg, err := openPackage(pkgPath)
 		if err != nil {
 			return fmt.Errorf("open package: %w", err)
@@ -343,7 +345,9 @@ func openPackage(pkgPath string) (io.ReadCloser, error) {
 	}
 
 	// Try chunked format: chunks live next to the package as <name>.tar.NNNN.chunk
-	return chunked.Open(filepath.Dir(pkgPath), filepath.Base(pkgPath))
+	reader, err := chunked.Open(filepath.Dir(pkgPath), filepath.Base(pkgPath))
+
+	return reader, pkgerrors.WithMessage(err, "open chunked bundle")
 }
 
 // pushAllLayouts recursively walks the directory and pushes each OCI layout found.
@@ -392,7 +396,7 @@ func (svc *PushService) findLayouts(rootDir string) ([]string, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("find OCI layouts: %w", err)
 	}
 
 	slices.Sort(layouts)

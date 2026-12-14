@@ -18,6 +18,7 @@ package v1alpha1
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/pkg/errors"
@@ -101,13 +102,14 @@ type Duration struct {
 }
 
 func (d Duration) MarshalJSON() ([]byte, error) {
-	return json.Marshal(d.String())
+	data, err := json.Marshal(d.String())
+	return data, errors.WithMessage(err, "encode duration")
 }
 
 func (d *Duration) UnmarshalJSON(b []byte) error {
 	var v interface{}
 	if err := json.Unmarshal(b, &v); err != nil {
-		return err
+		return fmt.Errorf("decode duration: %w", err)
 	}
 
 	switch value := v.(type) {
@@ -119,7 +121,7 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 
 		d.Duration, err = time.ParseDuration(value)
 		if err != nil {
-			return err
+			return fmt.Errorf("parse duration: %w", err)
 		}
 
 		return nil

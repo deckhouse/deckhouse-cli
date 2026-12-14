@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,7 +36,7 @@ func schemaNames(packageDir string) ([]string, error) {
 	}
 
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list schema files: %w", err)
 	}
 
 	names := make([]string, 0, len(entries))

@@ -20,7 +20,7 @@ import (
 	"bufio"
 	"cmp"
 	"context"
-	"crypto/md5" //nolint:gosec // not used for security; matches the exporter's own hash.md5 attribute
+	"crypto/md5"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -41,6 +41,7 @@ import (
 	kgzip "github.com/klauspost/compress/gzip"
 	"github.com/klauspost/compress/zstd"
 	"github.com/pierrec/lz4/v4"
+	pkgerrors "github.com/pkg/errors"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/deckhouse/deckhouse-cli/internal/dataplane"
@@ -1809,7 +1810,7 @@ func decodeVolumeStream(dst io.Writer, src io.Reader, ext string) error {
 
 		_, err = io.Copy(dst, zr)
 
-		return err
+		return pkgerrors.WithMessage(err, "decode filesystem volume")
 	case ".gz":
 		gr, err := kgzip.NewReader(src)
 		if err != nil {
@@ -1820,13 +1821,13 @@ func decodeVolumeStream(dst io.Writer, src io.Reader, ext string) error {
 
 		_, err = io.Copy(dst, gr)
 
-		return err
+		return pkgerrors.WithMessage(err, "decode filesystem volume")
 	case ".lz4":
 		return decodeLZ4Frames(dst, src)
 	default:
 		_, err := io.Copy(dst, src)
 
-		return err
+		return pkgerrors.WithMessage(err, "decode filesystem volume")
 	}
 }
 
@@ -2196,7 +2197,7 @@ func scanFSProgressDirectory(
 
 			child, openErr := directory.OpenDirectory(entry.Name())
 			if openErr != nil {
-				return 0, 0, openErr
+				return 0, 0, fmt.Errorf("open filesystem inventory directory: %w", openErr)
 			}
 
 			// A directory is trusted as a chunk leaf ONLY when its name matches
@@ -2232,13 +2233,13 @@ func scanFSProgressDirectory(
 				if metaErr != nil && !errors.Is(metaErr, archive.ErrCorruptChunkMeta) {
 					_ = child.Close()
 
-					return 0, 0, metaErr
+					return 0, 0, fmt.Errorf("read filesystem chunk metadata: %w", metaErr)
 				}
 
 				if closeErr != nil {
 					_ = child.Close()
 
-					return 0, 0, closeErr
+					return 0, 0, fmt.Errorf("close inventory directory: %w", closeErr)
 				}
 
 				if metaErr != nil || !found {
@@ -2255,11 +2256,11 @@ func scanFSProgressDirectory(
 				}
 
 				if closeErr != nil {
-					return 0, 0, closeErr
+					return 0, 0, fmt.Errorf("close inventory directory: %w", closeErr)
 				}
 
 				if committed > math.MaxInt64-fileCommitted {
-					return 0, 0, fmt.Errorf("committed fs chunk bytes overflow int64")
+					return 0, 0, errors.New("committed fs chunk bytes overflow int64")
 				}
 
 				committed += fileCommitted
@@ -2274,7 +2275,7 @@ func scanFSProgressDirectory(
 			}
 
 			if err := child.Close(); err != nil {
-				return 0, 0, err
+				return 0, 0, fmt.Errorf("close inventory directory: %w", err)
 			}
 
 			if err := appendDirectoryRecord(queueFile, fsDirectoryRecord{RelPrefix: childRelPath}); err != nil {
@@ -2459,7 +2460,7 @@ func readLegacyFSSizesSidecar(stagingDir string) (FSSizesSidecar, bool, error) {
 func decodeFSSizesSidecar(path string) (FSSizesSidecar, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return FSSizesSidecar{}, err
+		return FSSizesSidecar{}, fmt.Errorf("open filesystem size index: %w", err)
 	}
 
 	defer func() { _ = f.Close() }()
@@ -2919,66 +2920,78 @@ func isFSSizesJSONSpace(b byte) bool {
 
 func (v filesystemView) stat(path string) (os.FileInfo, error) {
 	if v.destination == nil {
-		return os.Stat(path)
+		info, err := os.Stat(path)
+		return info, pkgerrors.WithMessage(err, "inspect volume file")
 	}
 
-	return v.destination.Stat(path)
+	info, err := v.destination.Stat(path)
+
+	return info, pkgerrors.WithMessage(err, "inspect volume file")
 }
 
 func (v filesystemView) open(path string) (*os.File, error) {
 	if v.destination == nil {
-		return os.Open(path)
+		file, err := os.Open(path)
+		return file, pkgerrors.WithMessage(err, "open volume file")
 	}
 
-	return v.destination.OpenRegular(path)
+	file, err := v.destination.OpenRegular(path)
+
+	return file, pkgerrors.WithMessage(err, "open volume file")
 }
 
 func (v filesystemView) createAppend(path string, perm os.FileMode) (*os.File, error) {
 	if v.destination == nil {
-		return os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_APPEND|os.O_WRONLY, perm)
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_APPEND|os.O_WRONLY, perm)
+		return file, pkgerrors.WithMessage(err, "create volume file for append")
 	}
 
-	return v.destination.CreateExclusive(path, perm)
+	file, err := v.destination.CreateExclusive(path, perm)
+
+	return file, pkgerrors.WithMessage(err, "create volume file for append")
 }
 
 func (v filesystemView) remove(path string) error {
 	if v.destination == nil {
-		return os.Remove(path)
+		return pkgerrors.WithMessage(os.Remove(path), "remove volume file")
 	}
 
-	return v.destination.Remove(path)
+	return pkgerrors.WithMessage(v.destination.Remove(path), "remove volume file")
 }
 
 func (v filesystemView) removeAll(path string) error {
 	if v.destination == nil {
-		return os.RemoveAll(path)
+		return pkgerrors.WithMessage(os.RemoveAll(path), "remove volume directory")
 	}
 
-	return v.destination.RemoveAll(path)
+	return pkgerrors.WithMessage(v.destination.RemoveAll(path), "remove volume directory")
 }
 
 func (v filesystemView) ensureDir(path string) error {
 	if v.destination == nil {
-		return archive.EnsureDir(path)
+		return pkgerrors.WithMessage(archive.EnsureDir(path), "create volume directory")
 	}
 
-	return v.destination.EnsureDir(path)
+	return pkgerrors.WithMessage(v.destination.EnsureDir(path), "create volume directory")
 }
 
 func (v filesystemView) atomicWriter(path string) (*archive.AtomicWriter, error) {
 	if v.destination == nil {
-		return archive.NewAtomicWriter(path)
+		writer, err := archive.NewAtomicWriter(path)
+		return writer, pkgerrors.WithMessage(err, "stage volume file")
 	}
 
-	return archive.NewRootedAtomicWriter(v.destination, path)
+	writer, err := archive.NewRootedAtomicWriter(v.destination, path)
+
+	return writer, pkgerrors.WithMessage(err, "stage volume file")
 }
 
 func (v filesystemView) confirmFileDurability(ctx context.Context, path string) error {
 	if v.destination == nil {
-		return archive.ConfirmFileDurability(ctx, path)
+		return pkgerrors.WithMessage(archive.ConfirmFileDurability(ctx, path), "confirm volume file durability")
 	}
 
-	return archive.ConfirmRootedFileDurability(ctx, v.destination, path)
+	return pkgerrors.WithMessage(archive.ConfirmRootedFileDurability(ctx, v.destination, path), "confirm volume file durability")
 }
 
 func (v filesystemView) downloadBlockChunks(

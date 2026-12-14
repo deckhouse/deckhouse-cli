@@ -254,7 +254,7 @@ func formatLeafEntry(desc string, e pki.PKIRenewEntry) string {
 	)
 	switch {
 	case e.Err == nil:
-		return fmt.Sprintf("%s renewed", desc)
+		return desc + " renewed"
 	case errors.As(e.Err, &missing):
 		return fmt.Sprintf("MISSING! %s: %s", desc, e.Path)
 	case errors.As(e.Err, &caMissing):
@@ -277,7 +277,7 @@ func formatKubeconfigEntry(desc string, e kubeconfig.KubeconfigRenewEntry) strin
 	)
 	switch {
 	case e.Err == nil:
-		return fmt.Sprintf("%s renewed", desc)
+		return desc + " renewed"
 	case errors.As(e.Err, &missing):
 		return fmt.Sprintf("MISSING! %s: %s", desc, e.Path)
 	case errors.As(e.Err, &caMissing):

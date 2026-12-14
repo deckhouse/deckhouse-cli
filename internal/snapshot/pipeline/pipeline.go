@@ -19,6 +19,7 @@ package pipeline
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -28,6 +29,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	pkgerrors "github.com/pkg/errors"
 	"golang.org/x/sync/errgroup"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -182,13 +184,11 @@ func run(
 
 	if cfg.OpenExport == nil && cfg.OpenExportWithAcquisition == nil &&
 		cfg.OpenExportWithTargetAcquisition == nil {
-		return fmt.Errorf(
-			"pipeline: export opener must be set (supply TransportClient+AggClient or set OpenExport directly)",
-		)
+		return errors.New("pipeline: export opener must be set (supply TransportClient+AggClient or set OpenExport directly)")
 	}
 
 	if cfg.ManifestSource == nil {
-		return fmt.Errorf("pipeline: ManifestSource must be set (supply AggClient or set ManifestSource directly)")
+		return errors.New("pipeline: ManifestSource must be set (supply AggClient or set ManifestSource directly)")
 	}
 
 	root, err := source.BuildTree(ctx, cfg.KubeClient, cfg.Namespace, cfg.RootSnapshot)
@@ -749,7 +749,7 @@ func collectNodeTasks(root *source.Node, outputDir string) ([]nodeTask, error) {
 func collectNodeTasksContext(ctx context.Context, root *source.Node, outputDir string) ([]nodeTask, error) {
 	destination, err := archive.OpenRootedDestination(outputDir, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open snapshot destination: %w", err)
 	}
 
 	defer func() { _ = destination.Close() }()
@@ -929,7 +929,7 @@ func computePublicationNodeChecksum(
 ) (archive.NodeChecksum, error) {
 	checksum, err := destination.ComputeNodeChecksum(nodeDir)
 	if err != nil {
-		return archive.NodeChecksum{}, err
+		return archive.NodeChecksum{}, fmt.Errorf("compute snapshot node checksum: %w", err)
 	}
 
 	observer, _ := ctx.Value(payloadChecksumObserverKey{}).(PayloadChecksumObserver)
@@ -1018,7 +1018,7 @@ func dedupeSiblingTargetDirsContext(ctx context.Context, tasks []nodeTask, log *
 
 	destination, err := archive.OpenRootedDestination(tasks[0].nodeDir, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open snapshot destination: %w", err)
 	}
 
 	defer func() { _ = destination.Close() }()
@@ -1152,7 +1152,7 @@ func redirectDuplicateSubtreeRooted(
 	if destination == nil {
 		destination, err = archive.OpenRootedDestination(filepath.Dir(task.nodeDir), nil)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("open snapshot destination: %w", err)
 		}
 
 		defer func() { _ = destination.Close() }()
@@ -1175,7 +1175,7 @@ func nodeCollisionShort(node *source.Node) string {
 	sum := sha256.Sum256([]byte(strings.Join(
 		[]string{node.APIVersion, node.Kind, node.Name, node.Namespace, string(node.UID)}, "\x00")))
 
-	return archive.ShortChecksum(fmt.Sprintf("%x", sum[:]))
+	return archive.ShortChecksum(hex.EncodeToString(sum[:]))
 }
 
 // resolveSubtreeRoot returns the node to start processing from and its on-disk
@@ -1439,7 +1439,7 @@ func downloadOwnData(
 
 	destination, err := archive.OpenRootedDestination(cfg.OutputDir, nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("open snapshot destination: %w", err)
 	}
 
 	defer func() { _ = destination.Close() }()
@@ -1565,7 +1565,7 @@ func ensureNodeSubdirs(
 	withSnapshots bool,
 ) error {
 	if err := destination.EnsureDir(filepath.Join(nodeDir, archive.ManifestsDirName)); err != nil {
-		return err
+		return fmt.Errorf("create manifests directory: %w", err)
 	}
 
 	if err := archive.WriteNodeIdentityMarkerRooted(ctx, destination, nodeDir, id); err != nil {
@@ -1576,7 +1576,7 @@ func ensureNodeSubdirs(
 		return nil
 	}
 
-	return destination.EnsureDir(filepath.Join(nodeDir, archive.SnapshotsDirName))
+	return pkgerrors.WithMessage(destination.EnsureDir(filepath.Join(nodeDir, archive.SnapshotsDirName)), "create snapshots directory")
 }
 
 // volumeDestPaths holds the resolved absolute paths for one volume's output
@@ -1852,7 +1852,7 @@ func downloadBlock(
 		return fmt.Errorf("download block chunks: %w", err)
 	}
 
-	return volume.MergeBlockChunksRooted(
+	return pkgerrors.WithMessage(volume.MergeBlockChunksRooted(
 		ctx,
 		destination,
 		dest.chunkDir,
@@ -1860,7 +1860,7 @@ func downloadBlock(
 		totalSize,
 		volume.DefaultChunkSize,
 		cfg.Compression.Ext(),
-	)
+	), "download block volume")
 }
 
 // downloadFS downloads a filesystem volume's files and assembles the tar.
@@ -1929,7 +1929,7 @@ func downloadFS(
 		}
 	}
 
-	return volume.DownloadFilesystemVolumeRooted(
+	return pkgerrors.WithMessage(volume.DownloadFilesystemVolumeRooted(
 		ctx,
 		destination,
 		cfg.Log,
@@ -1942,7 +1942,7 @@ func downloadFS(
 		cfg.Compression,
 		setTotal,
 		onProgress,
-	)
+	), "download filesystem volume")
 }
 
 // skipSeededBytes wraps onProgress so that credits toward the first `seeded`
@@ -2021,7 +2021,7 @@ func confirmCompletedBlock(
 ) (bool, error) {
 	payload, complete, err := destination.FindBlockData(nodeDir)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("find completed block payload: %w", err)
 	}
 
 	if !complete {

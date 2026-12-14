@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 
 	"github.com/hashicorp/go-multierror"
+	pkgerrors "github.com/pkg/errors"
 )
 
 type FileReader struct {
@@ -41,7 +42,7 @@ func Open(baseDir, baseFileName string) (*FileReader, error) {
 		chunk, err := os.Open(filepath.Join(baseDir, chunkName))
 		switch {
 		case errors.Is(err, os.ErrNotExist) && chunkIndex == 0:
-			return nil, err
+			return nil, pkgerrors.WithMessage(err, "open bundle chunk")
 		case errors.Is(err, os.ErrNotExist) && chunkIndex > 0:
 			readers := make([]io.Reader, len(chunks))
 			for i := range chunks {

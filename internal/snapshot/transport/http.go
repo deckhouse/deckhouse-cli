@@ -34,11 +34,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/pflag"
 	apiruntime "k8s.io/apimachinery/pkg/runtime"
 	utilnet "k8s.io/apimachinery/pkg/util/net"
 	kubescheme "k8s.io/client-go/kubernetes/scheme"
-	_ "k8s.io/client-go/plugin/pkg/client/auth" // load all auth plugins
+	_ "k8s.io/client-go/plugin/pkg/client/auth"
 	"k8s.io/client-go/rest"
 	ctrlrtclient "sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -117,7 +118,7 @@ type NetworkTimeouts struct {
 }
 
 type idleTimer interface {
-	Reset(time.Duration) bool
+	Reset(duration time.Duration) bool
 	Stop() bool
 }
 
@@ -712,7 +713,7 @@ type progressRequestBody struct {
 }
 
 type networkStallNotifier interface {
-	NetworkStall(error)
+	NetworkStall(err error)
 }
 
 func (b *progressRequestBody) Read(p []byte) (int, error) {
@@ -729,7 +730,7 @@ func (b *progressRequestBody) Close() error {
 		b.onClose()
 	})
 
-	return closeErr
+	return pkgerrors.WithMessage(closeErr, "close upload stream")
 }
 
 func (b *progressRequestBody) isClosed() bool {
@@ -825,7 +826,7 @@ func (b *progressResponseBody) Close() error {
 	closeErr := b.body.Close()
 	b.stop()
 
-	return closeErr
+	return pkgerrors.WithMessage(closeErr, "close upload stream")
 }
 
 func (b *progressResponseBody) stop() {
@@ -1075,7 +1076,7 @@ func (c *Client) HTTPDo(req *http.Request) (*http.Response, error) {
 	if len(req.Header.Get("Authorization")) != 0 {
 		httpClient, err := rest.HTTPClientFor(c.restConfig)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("create Kubernetes HTTP client: %w", err)
 		}
 
 		resp, err := httpClient.Do(req)
@@ -1090,7 +1091,7 @@ func (c *Client) HTTPDo(req *http.Request) (*http.Response, error) {
 	if len(c.restConfig.Password) != 0 || len(c.restConfig.BearerToken) != 0 || len(c.restConfig.BearerTokenFile) != 0 {
 		httpClient, err := rest.HTTPClientFor(c.restConfig)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("create Kubernetes HTTP client: %w", err)
 		}
 
 		resp, err := httpClient.Do(req)
@@ -1106,7 +1107,7 @@ func (c *Client) HTTPDo(req *http.Request) (*http.Response, error) {
 		(len(c.restConfig.KeyData) != 0 || len(c.restConfig.KeyFile) != 0) {
 		httpClient, err := rest.HTTPClientFor(c.restConfig)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("create Kubernetes HTTP client: %w", err)
 		}
 
 		resp, err := httpClient.Do(req)
@@ -1121,7 +1122,7 @@ func (c *Client) HTTPDo(req *http.Request) (*http.Response, error) {
 	if c.restConfig.AuthProvider != nil {
 		httpClient, err := rest.HTTPClientFor(c.restConfig)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("create Kubernetes HTTP client: %w", err)
 		}
 
 		resp, err := httpClient.Do(req)
@@ -1153,7 +1154,7 @@ func NewRuntimeClient(
 	schemeFuncs ...func(s *apiruntime.Scheme) error,
 ) (ctrlrtclient.Client, error) {
 	if config == nil {
-		return nil, fmt.Errorf("No rest config")
+		return nil, errors.New("No rest config")
 	}
 
 	schemeFuncs = append(schemeFuncs, kubescheme.AddToScheme)
@@ -1182,7 +1183,7 @@ func NewRuntimeClient(
 // command-scoped configuration.
 func (c *Client) NewRTClient(schemeFuncs ...func(s *apiruntime.Scheme) error) (ctrlrtclient.Client, error) {
 	if c == nil {
-		return nil, fmt.Errorf("No rest config")
+		return nil, errors.New("No rest config")
 	}
 
 	return NewRuntimeClient(c.restConfig, schemeFuncs...)

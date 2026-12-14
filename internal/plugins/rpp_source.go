@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	pkgerrors "github.com/pkg/errors"
 	"sigs.k8s.io/yaml"
 
 	dkplog "github.com/deckhouse/deckhouse/pkg/log"
@@ -72,16 +73,18 @@ func (s *rppPluginSource) Transport() Transport { return TransportRPP }
 func (s *rppPluginSource) ListPluginTags(ctx context.Context, pluginName string) ([]string, error) {
 	ref, err := rpp.PluginImage(pluginName)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve plugin image reference: %w", err)
 	}
 
-	return s.client.ListTags(ctx, ref)
+	tags, err := s.client.ListTags(ctx, ref)
+
+	return tags, pkgerrors.WithMessage(err, "list plugin tags")
 }
 
 func (s *rppPluginSource) GetPluginContract(ctx context.Context, pluginName, tag string) (*internal.Plugin, error) {
 	ref, err := rpp.PluginImage(pluginName)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve plugin image reference: %w", err)
 	}
 
 	// The contract is a manifest annotation, so a manifest fetch is enough - no
@@ -157,13 +160,15 @@ func (s *rppPluginSource) fetchManifest(ctx context.Context, ref rpp.ImageRef, r
 func (s *rppPluginSource) ExtractPlugin(ctx context.Context, pluginName, tag, destination string) error {
 	ref, err := rpp.PluginImage(pluginName)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve plugin image reference: %w", err)
 	}
 
-	body, err := s.client.PullImage(ctx, ref, tag)
+	stream, err := s.client.PullImage(ctx, ref, tag)
 	if err != nil {
-		return err
+		return fmt.Errorf("download plugin image: %w", err)
 	}
+
+	body := withDownloadProgress(stream, stream.ContentLength)
 
 	defer func() { _ = body.Close() }()
 

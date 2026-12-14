@@ -70,12 +70,12 @@ func newVersionsCommand(manager *plugins.Manager) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pluginName := args[0]
 			if err := plugins.ValidatePluginName(pluginName); err != nil {
-				return err
+				return fmt.Errorf("validate plugin name: %w", err)
 			}
 
 			versions, err := manager.PublishedVersions(cmd.Context(), pluginName)
 			if err != nil {
-				return err
+				return fmt.Errorf("list published plugin versions: %w", err)
 			}
 
 			if len(versions) == 0 {

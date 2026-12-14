@@ -68,12 +68,12 @@ The merged filesystem is rendered.`,
 
 			img, err := registry.Fetch(cmd.Context(), ref, opts)
 			if err != nil {
-				return err
+				return fmt.Errorf("fetch image: %w", err)
 			}
 
 			entries, err := imagefs.MergedFS(img)
 			if err != nil {
-				return err
+				return fmt.Errorf("read merged image filesystem: %w", err)
 			}
 
 			tree := buildTree(entries, root)
@@ -156,7 +156,7 @@ func insert(parent *treeNode, rel string, entry imagefs.Entry) {
 
 func writeTreeText(w io.Writer, tree *treeNode, rootLabel string, maxDepth int, dirsFirst, showSize bool) error {
 	if _, err := fmt.Fprintln(w, rootLabel); err != nil {
-		return err
+		return fmt.Errorf("write image directory tree: %w", err)
 	}
 
 	return writeSubtree(w, tree, "", 1, maxDepth, dirsFirst, showSize)
@@ -196,7 +196,7 @@ func writeSubtree(w io.Writer, node *treeNode, prefix string, depth, maxDepth in
 		}
 
 		if _, err := fmt.Fprintln(w, line); err != nil {
-			return err
+			return fmt.Errorf("write image directory tree: %w", err)
 		}
 
 		if child.isDir {

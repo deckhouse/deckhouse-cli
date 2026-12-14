@@ -28,6 +28,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
+	pkgerrors "github.com/pkg/errors"
 )
 
 // LoginResult reports where the credentials ended up so the caller can tell
@@ -116,16 +117,16 @@ func verifyCredentials(ctx context.Context, reg name.Registry, rt http.RoundTrip
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("build registry authentication request: %w", err)
 	}
 
 	resp, err := (&http.Client{Transport: rt}).Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("send registry authentication request: %w", err)
 	}
 	defer resp.Body.Close()
 
-	return transport.CheckError(resp, http.StatusOK)
+	return pkgerrors.WithMessage(transport.CheckError(resp, http.StatusOK), "verify registry credentials")
 }
 
 // loginTransport builds the HTTP transport for the credential probe.

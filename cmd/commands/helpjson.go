@@ -68,7 +68,7 @@ func helpJSON(rootCmd *cobra.Command) func(_ *cobra.Command, _ []string) error {
 
 		jsonData, err := json.MarshalIndent(commandsData, "", "  ")
 		if err != nil {
-			return err
+			return fmt.Errorf("encode command help as JSON: %w", err)
 		}
 
 		// add CI make generate integration

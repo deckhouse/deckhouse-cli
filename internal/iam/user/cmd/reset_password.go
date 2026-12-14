@@ -93,7 +93,7 @@ func runResetPassword(cmd *cobra.Command, args []string) error {
 
 	dyn, err := utilk8s.NewDynamicClient(cmd)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize dynamic Kubernetes client: %w", err)
 	}
 
 	if err := runUserOperation(cmd, dyn, userOpRequest{

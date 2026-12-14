@@ -30,6 +30,7 @@ package exporter
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -160,7 +161,7 @@ func DataExportName(namespace, group, resource, kind, leafName string, targetUID
 
 	identity := strings.Join([]string{namespace, group, resource, kind, leafName, string(targetUID)}, "\x00")
 	sum := sha256.Sum256([]byte(identity))
-	hash := fmt.Sprintf("%x", sum[:])[:hashLength]
+	hash := hex.EncodeToString(sum[:])[:hashLength]
 
 	readable := normalizeDNSLabel(leafName)
 	maxReadable := maxNameBytes - len(prefix) - 1 - len(hash)
@@ -506,7 +507,7 @@ func (o ensureOptions) alignDataExportPublish(
 		if patchErr := c.Patch(ctx, current,
 			client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); patchErr != nil {
 			current = nil
-			return patchErr
+			return patchErr //nolint:wrapcheck // Return the API error to RetryOnConflict.
 		}
 
 		didPatch = true
@@ -518,7 +519,7 @@ func (o ensureOptions) alignDataExportPublish(
 			errors.Is(err, ErrPublishForeignOwner) ||
 			errors.Is(err, ErrTargetRefMismatch) ||
 			errors.Is(err, ErrTargetUIDMismatch) {
-			return nil, err
+			return nil, fmt.Errorf("update DataExport publish settings: %w", err)
 		}
 
 		return nil, fmt.Errorf("patch DataExport %q spec.publish: %w", deName, err)
