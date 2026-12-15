@@ -42,6 +42,11 @@ func TestDiagnose_Unclassified(t *testing.T) {
 	assert.Nil(t, Diagnose(errors.New("some random error")))
 }
 
+func TestDiagnose_FileErrors(t *testing.T) {
+	archive := &os.PathError{Op: "open", Path: "security.tar", Err: syscall.ENOENT}
+	assert.Nil(t, Diagnose(fmt.Errorf("read bundle: %w", archive)))
+}
+
 func TestDiagnose_AlreadyClassified(t *testing.T) {
 	first := Diagnose(io.EOF)
 	require.NotNil(t, first)
@@ -55,11 +60,13 @@ func TestDiagnose_AllCategories(t *testing.T) {
 		category string
 	}{
 		{"EOF", io.EOF, categoryEOF},
+		{"Interrupted upload", fmt.Errorf("upload layer: %w", io.ErrUnexpectedEOF), categoryEOF},
 		{"TLS", fmt.Errorf("reg: %w", x509.UnknownAuthorityError{}), categoryTLS},
 		{"Auth401", &transport.Error{StatusCode: http.StatusUnauthorized}, categoryAuth401},
 		{"Auth403", &transport.Error{StatusCode: http.StatusForbidden}, categoryAuth403},
 		{"RateLimit", &transport.Error{StatusCode: http.StatusTooManyRequests}, categoryRateLimit},
 		{"Server500", &transport.Error{StatusCode: http.StatusInternalServerError}, categoryServerError},
+		{"Network", fmt.Errorf("dial: %w", syscall.ECONNREFUSED), categoryNetwork},
 		{"DiskFull", fmt.Errorf("write temp: %w", syscall.ENOSPC), categoryDiskFull},
 		{"Permission", fmt.Errorf("open bundle: %w", os.ErrPermission), categoryPermission},
 		{"ImageNotFound", errors.New("MANIFEST_UNKNOWN: not found"), categoryImageNotFound},

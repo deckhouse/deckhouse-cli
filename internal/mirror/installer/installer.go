@@ -66,7 +66,7 @@ type Service struct {
 	options *Options
 
 	// pulledImages caches the image-manifest count pulled into the OCI layout,
-	// captured before packing: bundle.Pack deletes each layout file as it tars
+	// captured before packing: bundle.PackOCI deletes each layout file as it tars
 	// it, so the count must be taken now, not in Stats() which runs afterwards.
 	pulledImages int
 
@@ -192,14 +192,14 @@ func (svc *Service) pullInstaller(ctx context.Context) error {
 		return fmt.Errorf("pull installer: %w", err)
 	}
 
-	// Capture the manifest count before packing: bundle.Pack deletes every
+	// Capture the manifest count before packing: bundle.PackOCI deletes every
 	// layout file as it tars it, so counting after the pack step would read an
 	// emptied layout and report zero.
 	svc.pulledImages = image.CountManifests(svc.layout.AsList())
 
 	if err := logger.Process("Pack Deckhouse images into installer.tar", func() error {
 		return pack.Bundle(ctx, svc.options.BundleDir, "installer.tar", svc.options.BundleChunkSize, func(w io.Writer) error {
-			return bundle.Pack(ctx, svc.layout.workingDir, w)
+			return bundle.PackOCI(ctx, w, bundle.PackSource{Dir: svc.layout.workingDir})
 		})
 	}); err != nil {
 		return err

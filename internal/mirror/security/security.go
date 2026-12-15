@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"time"
 
 	dkplog "github.com/deckhouse/deckhouse/pkg/log"
@@ -68,7 +69,7 @@ type Service struct {
 
 	// pulledDatabases caches how many of the security databases actually
 	// received at least one image, captured before packing. The pack step
-	// deletes every layout file as it tars it (see bundle.Pack), so the count
+	// deletes every layout file as it tars it (see bundle.PackOCI), so the count
 	// must be taken before packing, not in Stats() which runs afterwards.
 	pulledDatabases int
 
@@ -210,13 +211,14 @@ func (svc *Service) pullSecurityDatabases(ctx context.Context) error {
 	}
 
 	// Capture how many databases actually received images before packing:
-	// bundle.Pack deletes every layout file as it tars it, so counting after the
+	// bundle.PackOCI deletes every layout file as it tars it, so counting after the
 	// pack step would read emptied layouts and report zero.
 	svc.pulledDatabases = svc.countPulledDatabases()
 
 	if err := logger.Process("Pack security images into security.tar", func() error {
 		return pack.Bundle(ctx, svc.options.BundleDir, "security.tar", svc.options.BundleChunkSize, func(w io.Writer) error {
-			return bundle.Pack(ctx, svc.layout.workingDir, w)
+			dir := filepath.Join(svc.layout.workingDir, internal.SecuritySegment)
+			return bundle.PackOCI(ctx, w, bundle.PackSource{Dir: dir, Prefix: internal.SecuritySegment})
 		})
 	}); err != nil {
 		return err

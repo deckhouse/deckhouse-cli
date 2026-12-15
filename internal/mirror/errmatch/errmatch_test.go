@@ -19,11 +19,20 @@ package errmatch
 import (
 	"errors"
 	"fmt"
+	"net"
+	"syscall"
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/stretchr/testify/assert"
 )
+
+func TestIsNetworkError(t *testing.T) {
+	assert.False(t, IsNetworkError(syscall.ENOENT))
+	assert.True(t, IsNetworkError(&net.OpError{Op: "dial", Net: "unix", Err: syscall.ENOENT}))
+	assert.True(t, IsNetworkError(fmt.Errorf("dial: %w", syscall.ECONNRESET)))
+	assert.False(t, IsNetworkError(errors.New("unexpected failure")))
+}
 
 func TestIsImageNotFound_TypedError(t *testing.T) {
 	err := &transport.Error{

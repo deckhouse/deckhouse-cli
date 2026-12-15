@@ -20,11 +20,33 @@ package errmatch
 
 import (
 	"errors"
+	"net"
 	"net/http"
 	"strings"
+	"syscall"
 
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 )
+
+// IsNetworkError matches network failures after callers handle DNS and timeouts.
+func IsNetworkError(err error) bool {
+	var netErr net.Error
+	if !errors.As(err, &netErr) {
+		return false
+	}
+
+	// syscall.Errno implements net.Error even for local filesystem failures.
+	// Keep the outer network error (e.g. *net.OpError) when one is present.
+	if errno, ok := netErr.(syscall.Errno); ok {
+		return errno == syscall.ECONNREFUSED ||
+			errno == syscall.ECONNRESET ||
+			errno == syscall.ETIMEDOUT ||
+			errno == syscall.ENETUNREACH ||
+			errno == syscall.EHOSTUNREACH
+	}
+
+	return true
+}
 
 // IsImageNotFound returns true if the error indicates that the requested image
 // tag or manifest does not exist in the registry.

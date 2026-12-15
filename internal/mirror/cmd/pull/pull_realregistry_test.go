@@ -81,16 +81,7 @@ func TestDryRunRealRegistry(t *testing.T) {
 		assert.NotEqual(t, ".chunk", ext, "dry-run must not write .chunk to bundle dir, found: %s", e.Name())
 	}
 
-	// tmpDir MUST have content: installer OCI layouts land here
-	var tmpFiles []string
-	_ = filepath.Walk(tmpDir, func(path string, info os.FileInfo, err error) error {
-		if err == nil && !info.IsDir() {
-			tmpFiles = append(tmpFiles, path)
-		}
-		return nil
-	})
-	assert.NotEmpty(t, tmpFiles, "dry-run must write installer OCI layouts to tmpDir so images_digests.json can be read")
-
-	t.Logf("tmpDir files written during dry-run: %d", len(tmpFiles))
-	t.Logf("bundleDir entries (must be 0): %d", len(entries))
+	entries, err = os.ReadDir(tmpDir)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "dry-run must remove temporary layouts")
 }

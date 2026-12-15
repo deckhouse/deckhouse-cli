@@ -298,12 +298,12 @@ func (svc *PushService) unpackAllPackages(ctx context.Context, dirPath string) e
 	for _, pkgPath := range packages {
 		pkgName := packageNameFromPath(pkgPath)
 		if err := svc.unpackPackage(ctx, dirPath, pkgPath, pkgName); err != nil {
-			// Log warning but continue with other packages
-			svc.userLogger.Warnf("Failed to unpack %s: %v", pkgName, err)
+			// All archives share one tree. Never publish a partial extraction.
+			return err
 		}
 	}
 
-	return nil
+	return ctx.Err()
 }
 
 // packageNameFromPath derives the package name (used for legacy module detection
@@ -325,7 +325,7 @@ func (svc *PushService) unpackPackage(ctx context.Context, dirPath, pkgPath, pkg
 
 		// Unpack directly to unified directory
 		if err := bundle.Unpack(ctx, pkg, dirPath, pkgName); err != nil {
-			return fmt.Errorf("unpack: %w", err)
+			return &os.PathError{Op: "unpack", Path: pkgPath, Err: err}
 		}
 
 		return nil

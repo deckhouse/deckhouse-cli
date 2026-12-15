@@ -24,7 +24,6 @@ import (
 	"os"
 	"os/signal"
 	"path"
-	"path/filepath"
 	"syscall"
 	"time"
 
@@ -49,15 +48,20 @@ import (
 // Shared state passed between the command's hooks, relying on cobra's
 // PreRun -> Run -> PostRun ordering:
 //   - PreRunE (parseAndValidateParameters) writes RegistryHost and RegistryPath
-//     from the registry argument, plus Packages, TempDir and ImagesBundlePath
-//     via resolvePackages.
+//     from the registry argument, plus Packages, ImagesBundlePath, and TempDir
+//     with removeEmptyTempDir when --tmp-dir is not set, via resolvePackages.
 //   - RunE (NewPusher().Execute()) reads them to build the push params and the
-//     push service options.
-//   - PostRunE reads TempDir to remove the temporary directory.
+//     push service options. It creates the work dir inside TempDir before the
+//     registry pre-check and removes it before returning (see createWorkDir).
 //
 // The remaining vars are bound to flags by addFlags before Run.
 var (
+	// TempDir is the parent of the work dir, never cleaned itself: it may be
+	// any user directory, including "/".
 	TempDir string
+	// removeEmptyTempDir is set when TempDir is the default one push picked,
+	// which may then be removed once it is empty.
+	removeEmptyTempDir bool
 
 	RegistryHost      string
 	RegistryPath      string
@@ -121,9 +125,6 @@ func NewCommand() *cobra.Command {
 		RunE: func(_ *cobra.Command, _ []string) error {
 			return NewPusher().Execute()
 		},
-		PostRunE: func(_ *cobra.Command, _ []string) error {
-			return os.RemoveAll(TempDir)
-		},
 	}
 
 	addFlags(pushCmd.Flags())
@@ -151,7 +152,6 @@ func buildPushParams(logger params.Logger) *params.PushParams {
 			RegistryPath:        RegistryPath,
 			ModulesPathSuffix:   ModulesPathSuffix,
 			BundleDir:           ImagesBundlePath,
-			WorkingDir:          filepath.Join(TempDir, "push"),
 		},
 
 		Parallelism: params.ParallelismConfig{
@@ -209,7 +209,42 @@ func (p *Pusher) Execute() error {
 		p.pushParams.RegistryAuth = authn.FromConfig(authn.AuthConfig{Username: RegistryUsername, Password: RegistryPassword})
 	}
 
-	if err := p.validateRegistryAccess(); err != nil {
+	// Set up graceful cancellation on Ctrl+C before the work dir is created, so
+	// a signal stops the operation before its work dir is cleaned up.
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+
+	// The work dir is claimed before the registry is contacted, so a leftover
+	// one stops push without any network call or write to the registry.
+	workDir, cleanupWorkDir, err := createWorkDir(TempDir, removeEmptyTempDir)
+	if err != nil {
+		return err
+	}
+
+	cleanupPending := true
+
+	defer func() {
+		if cleanupPending {
+			_ = cleanupWorkDir() // Also clean up if the push panics.
+		}
+	}()
+
+	p.pushParams.WorkingDir = workDir
+	operationErr := p.executeWithWorkDir(ctx)
+	cleanupPending = false
+
+	return errors.Join(operationErr, cleanupWorkDir())
+}
+
+func (p *Pusher) executeWithWorkDir(ctx context.Context) error {
+	if err := p.validateRegistryAccess(ctx); err != nil {
+		// Nothing is pushed yet, so a cancelled pre-check is a clean exit,
+		// like a cancelled push.
+		if errors.Is(err, context.Canceled) {
+			p.logger.WarnLn("Operation cancelled by user")
+			return nil
+		}
+
 		if diag := errdetect.Diagnose(err); diag != nil {
 			return diag
 		}
@@ -217,7 +252,7 @@ func (p *Pusher) Execute() error {
 		return err
 	}
 
-	if err := p.executeNewPush(); err != nil {
+	if err := p.executeNewPush(ctx); err != nil {
 		if diag := errdetect.Diagnose(err); diag != nil {
 			return diag
 		}
@@ -248,11 +283,9 @@ func (p *Pusher) warnNonDefaultModulesPath() {
 // This service expects the bundle to have the exact same structure as the registry:
 // - Each OCI layout's relative path becomes its registry segment
 // - Works with unified bundles where pull saved the structure as-is
-func (p *Pusher) executeNewPush() error {
-	// Set up graceful cancellation on Ctrl+C
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer cancel()
-
+//
+// ctx is cancelled on SIGINT/SIGTERM; p.pushParams.WorkingDir must already exist.
+func (p *Pusher) executeNewPush(ctx context.Context) error {
 	logger := dkplog.NewNop()
 
 	if log.DebugLogLevel() >= 3 {
@@ -329,7 +362,7 @@ func classifyPushOutcome(summary *mirror.PushSummary, err error) error {
 }
 
 // validateRegistryAccess validates access to the registry
-func (p *Pusher) validateRegistryAccess() error {
+func (p *Pusher) validateRegistryAccess(parent context.Context) error {
 	p.logger.InfoLn("Validating registry access")
 
 	// Add timeout to prevent hanging on slow/unreachable registries
@@ -338,10 +371,16 @@ func (p *Pusher) validateRegistryAccess() error {
 		timeout = MirrorTimeout
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
 	err := validateRegistryAccess(ctx, p.pushParams)
+
+	// A cancellation is never bypassed: it stops the run, not just the check.
+	if parentErr := parent.Err(); parentErr != nil {
+		return parentErr
+	}
+
 	if err != nil && os.Getenv("MIRROR_BYPASS_ACCESS_CHECKS") != "1" {
 		return fmt.Errorf("registry credentials validation failure: %w", err)
 	}

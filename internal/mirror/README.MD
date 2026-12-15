@@ -103,7 +103,7 @@ d8 CLI plugins that the mirrored modules need are selected **automatically** (se
 | `--images-bundle-chunk-size` | `-c` | Split resulting bundle into chunks of at most N gigabytes (decimal GB = 1000³ bytes; default: 0 = no splitting). Chunk files are named `<name>.tar.NNNN.chunk` |
 | `--gost-digest` | | Calculate GOST R 34.11-2012 Streebog-256 digest for each downloaded `.tar` and `.chunk` (writes `.gostsum` files) |
 | `--force` | | Overwrite existing bundle packages if they conflict with current pull operation |
-| `--no-pull-resume` | | Do not continue last unfinished pull operation; start from scratch. Otherwise an unfinished pull is resumed automatically for 24 hours (resume state is kept per source registry) |
+| `--no-pull-resume` | | Start fresh by discarding only verified temporary data for this source and bundle. Ignored during a dry-run |
 | `--dry-run` | | Print what would be pulled without downloading any images or writing a bundle. See [Dry Run](../../docs/mirror-pull-dry-run.md) |
 | `--verbose-summary` | | List every module and package (with resolved versions and VEX counts) in the end-of-pull summary instead of only totals. Output only; does not change what is pulled |
 
@@ -119,7 +119,7 @@ d8 CLI plugins that the mirrored modules need are selected **automatically** (se
 |------|-------------|
 | `--tls-skip-verify` | Disable TLS certificate validation |
 | `--insecure` | Interact with registries over HTTP |
-| `--tmp-dir` | Path to temporary directory for processing. Ensure sufficient disk space for the entire bundle |
+| `--tmp-dir` | Parent directory for temporary files (default `<images-bundle-path>/.tmp`). Reserve space for the entire bundle. Pull removes its `.d8-mirror-pull-<hash>` subdirectory on success and keeps it on failure or cancellation. A dry-run uses a disposable subdirectory |
 
 ### Platform Version Filtering
 
@@ -526,6 +526,10 @@ Uploads a previously downloaded Deckhouse Kubernetes Platform distribution bundl
 
 Before uploading, push runs a write-access check against the target repository (15-second timeout, or `D8_MIRROR_TIMEOUT`); set `MIRROR_BYPASS_ACCESS_CHECKS=1` to proceed even if that check fails. Chunked packages (`<name>.tar.NNNN.chunk`) are reassembled transparently, and each image upload is retried up to 4 times. After the layouts are pushed, small discovery-index tags are created at `<repo>/modules:<module>` and `<repo>/packages:<package>` so the mirrored modules and packages can be enumerated by tag listing.
 
+Push unpacks all selected archives before uploading any bundle images. If an archive cannot be opened or unpacked, push stops at the first error, reports the path, removes its working directory and exits with code 1. Check the affected archive and any chunk files before retrying. The write-access check may already have created the `d8WriteCheck` tag.
+
+Ctrl+C or SIGTERM during unpacking stops the operation, cleans up the working directory and reports `Push was cancelled` with exit code 0.
+
 #### Edition targets
 
 When the last segment of the target path is an edition (`ce`, `be`, `se`, `se-plus`, `ee`, `fe`, `cse`), e.g. `registry.company.com/deckhouse/ee`, push lays the bundle out the way the Deckhouse registry does. The platform, security databases, modules and packages are edition-scoped and go under the target. The installer and the d8 CLI with its plugins are published once for all editions, so they go one level up, outside the edition: `registry.company.com/deckhouse/installer` and `registry.company.com/deckhouse/deckhouse-cli`. This is the default, there is no flag for it.
@@ -565,7 +569,7 @@ d8 mirror push <registry> --file platform.tar --file module-foo.tar [flags]
 |------|-------------|
 | `--tls-skip-verify` | Disable TLS certificate validation |
 | `--insecure` | Interact with registries over HTTP |
-| `--tmp-dir` | Path to temporary directory for processing. Ensure sufficient disk space for the entire bundle |
+| `--tmp-dir` | Parent directory for temporary files. Push creates `.d8-mirror-tmp` inside it and removes that subdirectory on success, failure or graceful cancellation. Push stops if the subdirectory already exists. Reserve space for the entire unpacked bundle |
 
 #### Package Selection
 
@@ -698,9 +702,15 @@ The same environment variables used by `d8 mirror pull` are also supported:
 **Problem:** Pull operation keeps retrying from scratch.
 
 **Solution:**
-- The tool automatically resumes incomplete pulls within 24 hours
+- Retry with the same source, bundle path and temporary directory within 24 hours of the last unfinished attempt. Pull reuses cached blobs and rebuilds the OCI indexes. New archives contain only the current layouts and their referenced blobs, even if a tag has changed since the previous attempt. Files already removed during packing may need to be downloaded again.
+- Leave old temporary files from earlier d8 versions in place until you have checked their contents. Pull neither migrates nor deletes them.
+- If d8 reports a lock after a crash, confirm the previous pull has stopped before removing the reported lock. For unknown directories or markers, choose a different `--tmp-dir`.
 - Use `--no-pull-resume` to force starting from scratch
-- Use `--force` to overwrite conflicting bundle packages
+- If the bundle already contains archives, check the destination before retrying with `--force`. This allows conflicting bundle files to be overwritten.
+
+#### Local file errors during pull or push
+
+Check the operation and file path in the error. A missing `.d8-owner` means pull cannot verify the saved directory. Choose another `--tmp-dir` to keep that directory intact. If an archive staging path such as `security.tar.tmp` is a directory, inspect it and choose a suitable output directory. Disk space and permission failures have dedicated diagnostics.
 
 ### Debug Logging
 

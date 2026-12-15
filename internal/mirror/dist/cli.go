@@ -103,7 +103,7 @@ func (svc *Service) PullCLI(ctx context.Context) error {
 	}
 
 	svc.cliStats.version = tag
-	// The image count must be captured before packing: bundle.Pack deletes the
+	// The image count must be captured before packing: bundle.PackOCI deletes the
 	// layout files as it tars them.
 	svc.cliStats.images = regimage.CountManifests([]layout.Path{cliLayout.Path()})
 
@@ -162,7 +162,7 @@ func (svc *Service) packCLI(ctx context.Context) error {
 		cliDir := filepath.Join(svc.workingDir, internal.D8CLISegment)
 
 		return pack.Bundle(ctx, svc.options.BundleDir, cliBundleName, svc.options.BundleChunkSize, func(w io.Writer) error {
-			return bundle.PackWithPrefix(ctx, cliDir, internal.D8CLISegment, w)
+			return bundle.PackOCI(ctx, w, bundle.PackSource{Dir: cliDir, Prefix: internal.D8CLISegment})
 		})
 	})
 }

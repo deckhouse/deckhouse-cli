@@ -254,7 +254,7 @@ func (svc *Service) PullPackageVersions(ctx context.Context) error {
 
 	return logger.Process("Pack package-versions.tar", func() error {
 		return pack.Bundle(ctx, svc.options.BundleDir, "package-versions.tar", svc.options.BundleChunkSize, func(w io.Writer) error {
-			return bundle.PackSourcesWithPrefix(ctx, w, sources...)
+			return bundle.PackOCI(ctx, w, sources...)
 		})
 	})
 }
@@ -484,7 +484,7 @@ func (svc *Service) pullPackages(ctx context.Context) error {
 		}
 	}
 
-	// Capture per-package manifest counts before packing: bundle.Pack deletes
+	// Capture per-package manifest counts before packing: bundle.PackOCI deletes
 	// every layout file as it tars it, so counting after the pack step would
 	// read emptied layouts and report zero.
 	svc.capturePulledImages(filteredPackages)
@@ -1265,7 +1265,7 @@ func (svc *Service) packPackages(ctx context.Context, pkgs []packageData) error 
 			tarPrefix := filepath.Join(internal.PackagesSegment, pkg.name)
 
 			return pack.Bundle(ctx, bundleDir, pkgName, bundleChunkSize, func(w io.Writer) error {
-				return bundle.PackWithPrefix(ctx, packageDir, tarPrefix, w)
+				return bundle.PackOCI(ctx, w, bundle.PackSource{Dir: packageDir, Prefix: tarPrefix})
 			})
 		}); err != nil {
 			return err

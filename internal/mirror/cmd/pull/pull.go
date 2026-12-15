@@ -18,7 +18,6 @@ package pull
 
 import (
 	"context"
-	"crypto/md5"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -158,12 +157,6 @@ func buildPullParams(logger params.Logger) *params.PullParams {
 			ModulesPathSuffix:     pullflags.ModulesPathSuffix,
 			RegistryAuth:          getSourceRegistryAuthProvider(),
 			BundleDir:             pullflags.ImagesBundlePath,
-			WorkingDir: filepath.Join(
-				pullflags.TempDir,
-				mirror.TmpMirrorFolderName,
-				mirror.TmpMirrorPullFolderName,
-				fmt.Sprintf("%x", md5.Sum([]byte(pullflags.SourceRegistryRepo))),
-			),
 		},
 
 		BundleChunkSize: pullflags.ImagesBundleChunkSizeGB * 1000 * 1000 * 1000,
@@ -199,15 +192,6 @@ func getSourceRegistryAuthProvider() authn.Authenticator {
 	}
 
 	return authn.Anonymous
-}
-
-func lastPullWasTooLongAgoToRetry(pullParams *params.PullParams) bool {
-	s, err := os.Lstat(pullParams.WorkingDir)
-	if err != nil {
-		return false
-	}
-
-	return time.Since(s.ModTime()) > 24*time.Hour
 }
 
 // Puller encapsulates the logic for pulling Deckhouse components
@@ -246,13 +230,32 @@ func (p *Puller) Execute(ctx context.Context) error {
 
 	p.warnNonDefaultModulesPath(modulesPath)
 
-	if err := p.cleanupWorkingDirectory(); err != nil {
+	w, err := openWorkDir(pullflags.TempDir, p.params.BundleDir, p.params.DeckhouseRegistryRepo, pullflags.DryRun, pullflags.NoPullResume)
+	if err != nil {
 		return err
 	}
 
+	p.params.WorkingDir = w.path
+	finished := false
+
+	defer func() {
+		if !finished {
+			if cleanupErr := w.finish(false); cleanupErr != nil {
+				p.logger.Warnf("Release pull directory: %v", cleanupErr)
+			}
+		}
+	}()
+
+	success, err := p.executeWithWorkDir(ctx, modulesPath)
+	finished = true
+
+	return errors.Join(err, w.finish(success && ctx.Err() == nil))
+}
+
+func (p *Puller) executeWithWorkDir(ctx context.Context, modulesPath mirror.ModulesPathReport) (bool, error) {
 	svc, err := p.buildPullService()
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	start := time.Now()
@@ -270,12 +273,16 @@ func (p *Puller) Execute(ctx context.Context) error {
 	// pullErr is nil for success and for a graceful Ctrl+C (which still renders a
 	// partial summary); non-nil for a hard failure (which also renders, then
 	// propagates so the exit code is non-zero).
+	if err == nil {
+		err = ctx.Err()
+	}
+
 	pullErr := classifyPullOutcome(summary, err)
 
-	// Dry-run never writes a bundle, so there is nothing to size or clean up.
+	// Dry-run never writes a bundle, so there is nothing to size.
 	if pullflags.DryRun {
 		p.renderSummary(summary)
-		return pullErr
+		return false, pullErr
 	}
 
 	// Size whatever was packed (possibly partial). An unreadable dir just omits
@@ -294,7 +301,7 @@ func (p *Puller) Execute(ctx context.Context) error {
 			p.logger.WarnLn("Operation cancelled by user")
 		}
 
-		return pullErr
+		return false, pullErr
 	}
 
 	// GOST digest failure: the bundle was built but has no valid checksums, so
@@ -303,12 +310,12 @@ func (p *Puller) Execute(ctx context.Context) error {
 		summary.Failed = true
 		p.renderSummary(summary)
 
-		return err
+		return false, err
 	}
 
 	p.renderSummary(summary)
 
-	return p.finalCleanup()
+	return true, nil
 }
 
 // warnNonDefaultModulesPath opens the log with the moved-modules-path warning,
@@ -421,7 +428,7 @@ func (p *Puller) buildPullService() (*mirror.PullService, error) {
 		registryservice.NewService(c, edition, logger,
 			registryservice.WithModulesPathSuffix(p.params.ModulesPathSuffix),
 		),
-		pullflags.TempDir,
+		p.params.WorkingDir,
 		pullflags.DeckhouseTag,
 		&mirror.PullServiceOptions{
 			SinceVersion:       p.params.SinceVersion,
@@ -451,17 +458,6 @@ func (p *Puller) buildPullService() (*mirror.PullService, error) {
 	)
 
 	return svc, nil
-}
-
-// cleanupWorkingDirectory handles cleanup of the working directory if needed
-func (p *Puller) cleanupWorkingDirectory() error {
-	if pullflags.NoPullResume || lastPullWasTooLongAgoToRetry(p.params) {
-		if err := os.RemoveAll(p.params.WorkingDir); err != nil {
-			return fmt.Errorf("Cleanup last unfinished pull data: %w", err)
-		}
-	}
-
-	return nil
 }
 
 // validatePlatformAccess validates access to the platform registry
@@ -690,11 +686,15 @@ func (p *Puller) computeGOSTDigests() error {
 				file, err := os.Open(filepath.Join(p.params.BundleDir, bundlePackage.Name()))
 				if err != nil {
 					appendErr(fmt.Errorf("Read Deckhouse Kubernetes Platform distribution bundle: %w", err))
+					return
 				}
+
+				defer func() { _ = file.Close() }()
 
 				digest, err := gostsums.CalculateBlobGostDigest(file)
 				if err != nil {
 					appendErr(fmt.Errorf("Calculate digest: %w", err))
+					return
 				}
 
 				if err = os.WriteFile(
@@ -711,39 +711,4 @@ func (p *Puller) computeGOSTDigests() error {
 
 		return merr.ErrorOrNil()
 	})
-}
-
-// finalCleanup performs final cleanup of temporary directories
-func (p *Puller) finalCleanup() error {
-	// Check if TempDir contains only the "pull" subdirectory
-	entries, err := os.ReadDir(pullflags.TempDir)
-	if err != nil {
-		return fmt.Errorf("failed to read temp directory: %w", err)
-	}
-
-	pullDirExists := false
-	otherEntries := 0
-
-	for _, entry := range entries {
-		if entry.Name() == mirror.TmpMirrorFolderName && entry.IsDir() {
-			pullDirExists = true
-		} else {
-			otherEntries++
-		}
-	}
-
-	if pullDirExists && otherEntries == 0 {
-		// TempDir contains only the "pull" folder, delete entire TempDir
-		if err := os.RemoveAll(pullflags.TempDir); err != nil {
-			return fmt.Errorf("failed to remove temp directory: %w", err)
-		}
-	} else {
-		// TempDir contains other files/folders, remove only the "pull" subdirectory
-		pullDir := filepath.Join(pullflags.TempDir, mirror.TmpMirrorFolderName)
-		if err := os.RemoveAll(pullDir); err != nil {
-			return fmt.Errorf("failed to remove pull directory: %w", err)
-		}
-	}
-
-	return nil
 }

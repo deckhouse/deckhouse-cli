@@ -18,7 +18,6 @@ package pull
 
 import (
 	"context"
-	"crypto/md5"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -27,7 +26,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/google/go-containerregistry/pkg/authn"
@@ -196,14 +194,7 @@ func TestBuildPullParams(t *testing.T) {
 	assert.Equal(t, pullflags.DeckhouseTag, params.DeckhouseTag)
 	assert.Equal(t, pullflags.SinceVersion, params.SinceVersion)
 
-	// Check working directory calculation
-	expectedWorkingDir := filepath.Join(
-		pullflags.TempDir,
-		mirror.TmpMirrorFolderName,
-		mirror.TmpMirrorPullFolderName,
-		fmt.Sprintf("%x", md5.Sum([]byte(pullflags.SourceRegistryRepo))),
-	)
-	assert.Equal(t, expectedWorkingDir, params.WorkingDir)
+	assert.Empty(t, params.WorkingDir) // Claimed only at execution time.
 }
 
 func TestGetSourceRegistryAuthProvider(t *testing.T) {
@@ -270,56 +261,6 @@ func TestGetSourceRegistryAuthProvider(t *testing.T) {
 				// but we can verify it's not anonymous
 				assert.NotEqual(t, authn.Anonymous, auth)
 			}
-		})
-	}
-}
-
-func TestLastPullWasTooLongAgoToRetry(t *testing.T) {
-	tempDir := t.TempDir()
-	workingDir := filepath.Join(tempDir, "work")
-
-	tests := []struct {
-		name     string
-		modTime  time.Time
-		expected bool
-	}{
-		{
-			name:     "directory doesn't exist",
-			modTime:  time.Time{}, // zero time
-			expected: false,
-		},
-		{
-			name:     "recent modification",
-			modTime:  time.Now().Add(-1 * time.Hour),
-			expected: false,
-		},
-		{
-			name:     "old modification",
-			modTime:  time.Now().Add(-25 * time.Hour),
-			expected: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if !tt.modTime.IsZero() {
-				err := os.MkdirAll(workingDir, 0755)
-				require.NoError(t, err)
-				err = os.Chtimes(workingDir, tt.modTime, tt.modTime)
-				require.NoError(t, err)
-			} else {
-				// Ensure directory doesn't exist
-				os.RemoveAll(workingDir)
-			}
-
-			pullParams := &params.PullParams{
-				BaseParams: params.BaseParams{
-					WorkingDir: workingDir,
-				},
-			}
-
-			result := lastPullWasTooLongAgoToRetry(pullParams)
-			assert.Equal(t, tt.expected, result)
 		})
 	}
 }
@@ -394,33 +335,9 @@ func TestPullParamsValidation(t *testing.T) {
 
 	// Should still create valid params, even with empty strings
 	assert.NotNil(t, params)
-	assert.NotEmpty(t, params.WorkingDir) // Should have some default path
+	assert.Empty(t, params.WorkingDir)
 	assert.Empty(t, params.BundleDir)
 	assert.Empty(t, params.DeckhouseRegistryRepo)
-}
-
-func TestWorkingDirectoryCalculation(t *testing.T) {
-	// Test that working directory is calculated correctly with MD5 hash
-	originalTempDir := pullflags.TempDir
-	originalSourceRegistryRepo := pullflags.SourceRegistryRepo
-
-	defer func() {
-		pullflags.TempDir = originalTempDir
-		pullflags.SourceRegistryRepo = originalSourceRegistryRepo
-	}()
-
-	pullflags.TempDir = "/tmp/test"
-	pullflags.SourceRegistryRepo = "registry.example.com"
-
-	logger := log.NewSLogger(slog.LevelInfo)
-	params := buildPullParams(logger)
-
-	expectedHash := fmt.Sprintf("%x", md5.Sum([]byte(pullflags.SourceRegistryRepo)))
-	expectedPath := filepath.Join(pullflags.TempDir, mirror.TmpMirrorFolderName, mirror.TmpMirrorPullFolderName, expectedHash)
-
-	assert.Equal(t, expectedPath, params.WorkingDir)
-	assert.Contains(t, params.WorkingDir, mirror.TmpMirrorPullFolderName)
-	assert.Contains(t, params.WorkingDir, expectedHash)
 }
 
 func TestAuthProviderPriority(t *testing.T) {
@@ -859,48 +776,6 @@ func TestAddFlags(t *testing.T) {
 	}
 }
 
-func TestPullFunctionErrorPaths(t *testing.T) {
-	// Test error paths in the main pull function
-	tempDir := t.TempDir()
-
-	// Mock the logger setup
-	originalDebugLvl := os.Getenv("MIRROR_DEBUG_LOG")
-	defer func() { os.Setenv("MIRROR_DEBUG_LOG", originalDebugLvl) }()
-
-	// Test with working directory cleanup failure
-	t.Run("working directory cleanup failure", func(t *testing.T) {
-		// This is hard to test directly since os.RemoveAll is called
-		// We can test the logic indirectly through the parameters
-		originalTempDir := pullflags.TempDir
-		originalImagesBundlePath := pullflags.ImagesBundlePath
-		originalNoPullResume := pullflags.NoPullResume
-		originalSourceRegistryRepo := pullflags.SourceRegistryRepo
-
-		defer func() {
-			pullflags.TempDir = originalTempDir
-			pullflags.ImagesBundlePath = originalImagesBundlePath
-			pullflags.NoPullResume = originalNoPullResume
-			pullflags.SourceRegistryRepo = originalSourceRegistryRepo
-		}()
-
-		pullflags.TempDir = tempDir
-		pullflags.ImagesBundlePath = tempDir
-		pullflags.NoPullResume = true
-		pullflags.SourceRegistryRepo = "test-registry"
-
-		// This test is limited since we can't easily mock os.RemoveAll
-		// But we can verify the parameters are set correctly
-		logger := setupLogger()
-		params := buildPullParams(logger)
-
-		assert.Equal(t, tempDir, params.BundleDir)
-		assert.Contains(t, params.WorkingDir, mirror.TmpMirrorPullFolderName)
-		// Check that working directory contains the MD5 hash of "test-registry"
-		expectedHash := fmt.Sprintf("%x", md5.Sum([]byte("test-registry")))
-		assert.Contains(t, params.WorkingDir, expectedHash)
-	})
-}
-
 func TestEnterpriseEditionRepo(t *testing.T) {
 	// Test that the enterprise edition repo constant is properly defined
 	assert.Equal(t, "registry.deckhouse.ru/deckhouse/ee", pullflags.EnterpriseEditionRepo)
@@ -1005,64 +880,6 @@ func TestNewPuller(t *testing.T) {
 	assert.Equal(t, pullflags.OnlyExtraImages, puller.params.OnlyExtraImages)
 	assert.Equal(t, pullflags.DeckhouseTag, puller.params.DeckhouseTag)
 	assert.Equal(t, pullflags.SinceVersion, puller.params.SinceVersion)
-}
-
-func TestPullerCleanupWorkingDirectory(t *testing.T) {
-	tempDir := t.TempDir()
-	workingDir := filepath.Join(tempDir, "work")
-
-	// Create a test working directory
-	err := os.MkdirAll(workingDir, 0755)
-	require.NoError(t, err)
-
-	// Create a file in the working directory
-	testFile := filepath.Join(workingDir, "test.txt")
-	err = os.WriteFile(testFile, []byte("test"), 0644)
-	require.NoError(t, err)
-
-	// Test with NoPullResume = true (should cleanup)
-	originalNoPullResume := pullflags.NoPullResume
-	defer func() { pullflags.NoPullResume = originalNoPullResume }()
-
-	pullflags.NoPullResume = true
-
-	puller := &Puller{
-		params: &params.PullParams{
-			BaseParams: params.BaseParams{
-				WorkingDir: workingDir,
-			},
-		},
-	}
-
-	err = puller.cleanupWorkingDirectory()
-	assert.NoError(t, err)
-
-	// Verify directory was removed
-	_, err = os.Stat(workingDir)
-	assert.True(t, os.IsNotExist(err))
-
-	// Test with NoPullResume = false and recent directory (should not cleanup)
-	pullflags.NoPullResume = false
-	err = os.MkdirAll(workingDir, 0755)
-	require.NoError(t, err)
-
-	err = puller.cleanupWorkingDirectory()
-	assert.NoError(t, err)
-
-	// Verify directory still exists
-	_, err = os.Stat(workingDir)
-	assert.NoError(t, err)
-
-	// Test with old directory (should cleanup)
-	err = os.Chtimes(workingDir, time.Now().Add(-25*time.Hour), time.Now().Add(-25*time.Hour))
-	require.NoError(t, err)
-
-	err = puller.cleanupWorkingDirectory()
-	assert.NoError(t, err)
-
-	// Verify directory was removed
-	_, err = os.Stat(workingDir)
-	assert.True(t, os.IsNotExist(err))
 }
 
 func TestPullerValidatePlatformAccess(t *testing.T) {
@@ -1287,62 +1104,6 @@ func TestPullerComputeGOSTDigests(t *testing.T) {
 	// This is complex to test without extensive mocking, so we'll skip the full integration test
 }
 
-func TestPullerFinalCleanup(t *testing.T) {
-	tempDir := t.TempDir()
-	testDir := filepath.Join(tempDir, "to-cleanup")
-	err := os.MkdirAll(testDir, 0755)
-	require.NoError(t, err)
-
-	// Create a file in the directory
-	testFile := filepath.Join(testDir, "test.txt")
-	err = os.WriteFile(testFile, []byte("test"), 0644)
-	require.NoError(t, err)
-
-	// Test cleanup - since TempDir contains other files besides "pull", only "pull" should be removed
-	originalTempDir := pullflags.TempDir
-	defer func() { pullflags.TempDir = originalTempDir }()
-
-	pullflags.TempDir = testDir
-
-	puller := &Puller{}
-	err = puller.finalCleanup()
-	assert.NoError(t, err)
-
-	// Verify directory still exists (since it contains other files)
-	_, err = os.Stat(testDir)
-	assert.False(t, os.IsNotExist(err))
-
-	// Verify the file still exists
-	_, err = os.Stat(testFile)
-	assert.False(t, os.IsNotExist(err))
-}
-
-func TestPullerFinalCleanupOnlyPullDir(t *testing.T) {
-	tempDir := t.TempDir()
-	testDir := filepath.Join(tempDir, "to-cleanup")
-	err := os.MkdirAll(testDir, 0755)
-	require.NoError(t, err)
-
-	// Create only a "pull" directory in TempDir
-	pullDir := filepath.Join(testDir, mirror.TmpMirrorFolderName)
-	err = os.MkdirAll(pullDir, 0755)
-	require.NoError(t, err)
-
-	// Test cleanup - since TempDir contains only "pull", entire TempDir should be removed
-	originalTempDir := pullflags.TempDir
-	defer func() { pullflags.TempDir = originalTempDir }()
-
-	pullflags.TempDir = testDir
-
-	puller := &Puller{}
-	err = puller.finalCleanup()
-	assert.NoError(t, err)
-
-	// Verify directory was removed
-	_, err = os.Stat(testDir)
-	assert.True(t, os.IsNotExist(err))
-}
-
 func TestPullFunction(t *testing.T) {
 	// Save original global variables
 	originalTempDir := pullflags.TempDir
@@ -1424,12 +1185,6 @@ func TestPullerExecute(t *testing.T) {
 
 	// Should succeed when all operations are skipped
 	assert.NoError(t, err)
-}
-
-func TestPullerExecuteWithCleanupFailure(t *testing.T) {
-	// This test is platform-dependent and may not work reliably
-	// The main cleanup functionality is tested in TestPullerFinalCleanup
-	t.Skip("Skipping platform-dependent cleanup failure test")
 }
 
 // TestClassifyPullOutcome covers the terminal-state decision Execute makes from

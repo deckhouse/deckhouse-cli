@@ -1,6 +1,6 @@
 # `d8 mirror pull --dry-run`
 
-This document specifies the dry-run mode of `d8 mirror pull`: which steps of a pull it runs and where each phase stops, what it requests from the source registry, what it leaves on disk, what it prints, and how its plan relates to the bundle that the same command writes without `--dry-run`. It describes the implementation as of 2026-10-02, and every rule names the code that implements it. Where the implementation breaks the contract, §11 lists the deviation.
+This document specifies the dry-run mode of `d8 mirror pull`: which steps of a pull it runs and where each phase stops, what it requests from the source registry, what it leaves on disk, what it prints, and how its plan relates to the bundle that the same command writes without `--dry-run`. Every rule names the code that implements it. Where the implementation breaks the contract, §11 lists the deviation.
 
 The key words MUST NOT and SHOULD are used as in RFC 2119 and bind the operator: whoever runs a dry-run or acts on its output, a person or a script. The other rules describe what `d8 mirror pull --dry-run` does.
 
@@ -45,7 +45,7 @@ A dry-run is a real pull that stops every phase before it stores its first image
 - it runs the phases of a real pull in the same order and honours the same skip flags (§4);
 - in every phase it makes the same access checks and the same selection of platform versions, release channels, modules, packages and their versions, so these versions are the ones a real pull selects; the plugin selection is the same as long as every module with a selected version stores an image in the real pull (§7.9);
 - it reads tag lists, manifests and metadata images, and stores nothing (§5);
-- it writes nothing into `<dir>` outside `<tmp>`, and leaves scaffolding in `<tmp>` (§6);
+- it writes scaffolding in a unique temporary directory below `<tmp>` and removes that directory on exit (§6).
 - it prints the plan (§7) and a summary (§8).
 
 The plan is what selection produced, not a rehearsal of the real pull: it omits every image a real pull finds only by reading the images it stores, and it lists references whose existence the dry-run never establishes (§7.10). An operator MUST NOT use the plan as the list, the count or the size of what a real pull stores, and MUST NOT take a successful dry-run as proof that the real pull succeeds (§9).
@@ -68,7 +68,7 @@ A dry-run validates exactly as a real pull does, in this order:
    - `validateTmpPath`: creates `<tmp>`;
    - `validateChunkSizeFlag`: rejects a negative `--images-bundle-chunk-size`.
 2. Cobra's `ValidateFlagGroups`, which runs after `PreRunE`: rejects the pairs that `NewCommand` in [cmd/pull/pull.go](../internal/mirror/cmd/pull/pull.go) marks mutually exclusive, that is `--include-module` with `--exclude-module`, `--include-package` with `--exclude-package`, `--include-platform` with `--deckhouse-tag` or `--since-version`, and `--proxy-registry` with `--deckhouse-tag` or `--since-version`.
-3. `Puller.Execute` in [cmd/pull/pull.go](../internal/mirror/cmd/pull/pull.go): `cleanupWorkingDirectory` (§3.2), then `buildPullService`, which rejects a malformed constraint in `--include-module`, `--exclude-module`, `--include-package`, `--exclude-package` or `--include-plugin`.
+3. `Puller.Execute` in [cmd/pull/pull.go](../internal/mirror/cmd/pull/pull.go): creates a disposable working directory (§6), then calls `buildPullService`, which rejects a malformed constraint in `--include-module`, `--exclude-module`, `--include-package`, `--exclude-package` or `--include-plugin`.
 
 A failure at any step exits 1 and prints no summary (§8). A failure after `validateTmpPath` leaves `<dir>` and `<tmp>` created.
 
@@ -80,10 +80,10 @@ In a dry-run these flags do no more than the table says:
 |---|---|
 | `--gost-digest` | no effect: `Puller.Execute` returns before `computeGOSTDigests` |
 | `--images-bundle-chunk-size` | validation only (§3.1): no archive is written |
-| `--force` | relaxes the bundle directory check only; no file in `<dir>` is touched |
+| `--force` | relaxes the bundle directory check only (§3.1) |
 | `--skip-vex-images` | only the warning `The skip-vex-images flag was detected: Vulnerability scanning may not work correctly when this flag is used.` (`PullService.Pull` in [pull.go](../internal/mirror/pull.go)); the plan lists no VEX attestation anyway (§7.10) |
 
-Every other flag acts as in a real pull. `--verbose-summary` changes the summary as in a real pull (§8). `--no-pull-resume` deletes `<tmp>/mirror/pull/<md5 of --source>`, and so does any pull when that directory was last modified more than 24 hours ago (`cleanupWorkingDirectory`, `lastPullWasTooLongAgoToRetry` in [cmd/pull/pull.go](../internal/mirror/cmd/pull/pull.go)). No current code writes that directory, and the scaffolding of §6, which lives directly in `<tmp>`, is not touched.
+`--no-pull-resume` has no effect in a dry-run. A dry-run never reads, resets or locks the working directory of an unfinished pull. The dry-run leaves cached blobs and `oci-layout` markers intact and skips [OCI archive selection](mirror-bundle-layout.md#72-working-directory). Local file errors report the affected path. Every other flag acts as in a real pull.
 
 ## 4. Phases
 
@@ -100,7 +100,7 @@ Every other flag acts as in a real pull. `--verbose-summary` changes the summary
 | 7 | d8 CLI: `PullCLI` in [dist/cli.go](../internal/mirror/dist/cli.go) | version selection (`resolveCLITag`) | reading, `deckhouse-cli.tar` |
 | 8 | plugins: `PullPlugins` in [dist/plugins.go](../internal/mirror/dist/plugins.go) | catalog and contract resolution (`Resolve` in [dist/resolver.go](../internal/mirror/dist/resolver.go)) against the versions that phases 1 and 4 selected (`pluginsInput` in [pull.go](../internal/mirror/pull.go)) | reading, `plugin-<name>.tar` |
 
-Before the phases `Puller.Execute` ([cmd/pull/pull.go](../internal/mirror/cmd/pull/pull.go)) runs `cleanupWorkingDirectory` and `buildPullService` (§3.1); after them it prints the summary and returns. It collects no bundle statistics, computes no GOST checksums and skips `finalCleanup`.
+After the phases, `Puller.Execute` prints the summary and returns without collecting bundle statistics or computing GOST checksums.
 
 ## 5. Registry access
 
@@ -125,18 +125,20 @@ Apart from the access check of a pinned tag (`HEAD E:<tag>`) and the `--proxy-re
 
 ## 6. Files
 
+`<work>` is a new temporary directory inside `<tmp>` for each dry-run.
+
 | Path | In a dry-run |
 |---|---|
 | `<dir>` | created when missing (§3.1); nothing is written into it outside `<tmp>` |
 | `<tmp>` | created (§3.1) |
-| `<tmp>/installer/installer/` | scaffolding, written at start even with `--no-installer` (`NewImageLayouts` from `NewService` in [installer/installer.go](../internal/mirror/installer/installer.go)); a failure to write it is only a warning |
-| `<tmp>/security/<db>/` for the four databases | scaffolding, written at start even with `--no-security-db` (`createOCIImageLayoutsForSecurity` from `NewService` in [security/security.go](../internal/mirror/security/security.go)); a failure to write it is only a warning |
-| `<tmp>/modules/<name>/`, `<tmp>/modules/<name>/release/` | scaffolding for every module that passed the filter (`createOCIImageLayoutsForModules`); a failure to write it fails the dry-run |
-| `<tmp>/packages/<name>/`, `<tmp>/packages/<name>/version/` | scaffolding for every package that passed the filter (`createOCIImageLayoutsForPackages`); a failure to write it fails the dry-run |
-| `<tmp>/platform/`, `<tmp>/package-versions/`, `<tmp>/deckhouse-cli/`, `<tmp>/plugins/` | not written: `NewService` in [platform/platform.go](../internal/mirror/platform/platform.go) skips its layouts in dry-run, and the others are written only right before a read |
+| `<work>/installer/installer/` | scaffolding, written at start even with `--no-installer` (`NewImageLayouts` from `NewService` in [installer/installer.go](../internal/mirror/installer/installer.go)); a failure to write it is only a warning |
+| `<work>/security/<db>/` for the four databases | scaffolding, written at start even with `--no-security-db` (`createOCIImageLayoutsForSecurity` from `NewService` in [security/security.go](../internal/mirror/security/security.go)); a failure to write it is only a warning |
+| `<work>/modules/<name>/`, `<work>/modules/<name>/release/` | scaffolding for every module that passed the filter (`createOCIImageLayoutsForModules`); a failure to write it fails the dry-run |
+| `<work>/packages/<name>/`, `<work>/packages/<name>/version/` | scaffolding for every package that passed the filter (`createOCIImageLayoutsForPackages`); a failure to write it fails the dry-run |
+| `<work>/platform/`, `<work>/package-versions/`, `<work>/deckhouse-cli/`, `<work>/plugins/` | not written: `NewService` in [platform/platform.go](../internal/mirror/platform/platform.go) skips its layouts in dry-run, and the others are written only right before a read |
 | archives, chunks, `.tmp` staging files, `.gostsum` files, `deckhousereleases.yaml` | never written |
 
-No cleanup removes the scaffolding: a dry-run runs `cleanupWorkingDirectory` (§3.2), which does not touch it, and skips `finalCleanup`, and the `finalCleanup` of a real pull keeps `<tmp>` (bundle format [§7.2](mirror-bundle-layout.md#72-working-directory)). A later real pull that shares `<tmp>`, which by default is any pull into the same `<dir>`, consumes it instead. Its security phase, which runs before the modules phase, packs every file of `<tmp>` into `security.tar` and deletes it (§11.1); without a `security.tar`, the modules and packages phases pack and delete the layouts of the items that store images and leave the rest. A real pull leaves scaffolding too, for every module and package that stored no image (bundle format [§7.2](mirror-bundle-layout.md#72-working-directory)). An operator SHOULD therefore start every real pull with a `<tmp>` that no earlier pull or dry-run used, for example by deleting `<tmp>` first or by giving the dry-run a `--tmp-dir` of its own.
+The command removes `<work>` and all its scaffolding on success, failure or graceful cancellation. A forced termination can leave it behind. Subsequent pulls use separate working directories.
 
 ## 7. The plan
 
@@ -422,7 +424,7 @@ Other runs print the platform versions in another order, with other digest count
 
 ## 8. The summary
 
-After the phases `Puller.Execute` prints the framed block of `renderPullSummary` ([cmd/pull/summary.go](../internal/mirror/cmd/pull/summary.go)), titled `Pull plan (dry-run)`, or `Pull failed` when a phase returned an error. A failure in validation, `cleanupWorkingDirectory` or `buildPullService` prints no block (§3.1). The block never contains `Bundle artifacts`, and its state line is `No images were downloaded (dry-run).`, `Pull failed; the above reflects what completed before the error.` or `Pull was cancelled; the above reflects what completed.`. Unlike a real pull, a cancelled dry-run does not log `Operation cancelled by user`. The component lines read:
+After the phases `Puller.Execute` prints the framed block of `renderPullSummary` ([cmd/pull/summary.go](../internal/mirror/cmd/pull/summary.go)), titled `Pull plan (dry-run)`, or `Pull failed` when a phase returned an error. A failure in validation, working directory creation or `buildPullService` prints no block (§3.1). The block never contains `Bundle artifacts`, and its state line is `No images were downloaded (dry-run).`, `Pull failed; the above reflects what completed before the error.` or `Pull was cancelled; the above reflects what completed.`. Unlike a real pull, a cancelled dry-run does not log `Operation cancelled by user`. The component lines read:
 
 | Line | In a dry-run | In a real pull |
 |---|---|---|
@@ -489,13 +491,13 @@ D8_TEST_REGISTRY=registry.deckhouse.io/deckhouse/fe D8_TEST_LICENSE_TOKEN=<token
   go test -count=1 -run TestDryRunRealRegistry -v -timeout 300s ./internal/mirror/cmd/pull/
 ```
 
-No test compares a plan with the bundle a real pull writes from the same registry, and none covers the module or package scaffolding or the skipped platform layouts, so no item of §11 is caught by the suite.
+No test compares a plan with the bundle a real pull writes from the same registry, and none covers the module or package scaffolding or the skipped platform layouts.
 
 ## 11. Known deviations
 
 Verified on 2026-10-01 and 2026-10-02 by running `PullService` with and without `DryRun` against an in-memory OCI registry served over HTTP (go-containerregistry `pkg/registry`) through the production registry client with every request logged, by running the `d8 mirror pull` command code (`NewCommand`) against the same registry and against the stub registry (`STUB_REGISTRY_CLIENT=true`), and by pushing the resulting bundles with `PushService`. Each item contradicts the `--dry-run` help text ("Print what would be pulled without downloading any images. Useful for fast validation of flags and filters."), README ("Print what would be pulled without downloading any images or writing a bundle"), the summary line `No images were downloaded (dry-run).`, a rule above, or the expectation that a dry-run changes nothing a later pull depends on.
 
-1. A dry-run leaves scaffolding that corrupts the next real pull sharing its `<tmp>`. Any earlier run that shares `<tmp>` does this: a real pull leaves the layouts of every module and package that stored no image (bundle format [§7.2](mirror-bundle-layout.md#72-working-directory)), and a dry-run leaves them for every module and package that passed its filter (§6). The next real pull that writes `security.tar` packs them into it before its modules phase starts (bundle format [§11.1](mirror-bundle-layout.md#11-implementation-notes-and-known-deviations)). Push skips the empty layouts (bundle format [§8.6](mirror-bundle-layout.md#86-layouts-and-destinations)) but writes a discovery tag for every directory under `modules/` and `packages/` (bundle format [§8.8](mirror-bundle-layout.md#88-discovery-tags)). Since `<tmp>` defaults to `<dir>/.tmp`, `d8 mirror pull --dry-run bundle/` followed by `d8 mirror pull bundle/` is enough. Verified with modules `foo` and `bar` and packages `pkg1` and `pkg2`, where `bar` and `pkg2` publish nothing: after a dry-run, the real pull with the same flags wrote a `security.tar` holding `modules/{bar,foo}/…` and `packages/{pkg1,pkg2}/…`, and its push gave the target the tags `modules:bar` and `packages:pkg2` without any `modules/bar` or `packages/pkg2` repository; the same pull with a fresh `<tmp>` gave only `modules:foo` and `packages:pkg1`. After an unfiltered dry-run, a real pull with `--include-module` and `--include-package` filters gave a tag for every module and package the dry-run had passed, also for one that publishes images but that the real pull filtered out. Two real pulls in a row with the same `<tmp>` and no dry-run gave the tags of the items that publish nothing as well, and a real pull that writes no `security.tar` (`--no-security-db`, or no `trivy-db:2` in the source) leaves the scaffolding it did not pack itself to the next one.
+1. Fixed. A dry-run used to leave layouts that a later pull could include in `security.tar`. Dry-runs now use disposable directories (§6), and [security packing](mirror-bundle-layout.md#63-securitytar) reads only the security subtree.
 2. A dry-run reads every selected install image (§5). For each selected tag, `extractImageDigestsFromRemote` walks `E/install:<tag>` from the top for `deckhouse/candi/images_tags.json`, reading each layer that lacks it to its end, and, when that walk fails or finds the file empty, walks again from the top for `deckhouse/candi/images_digests.json`. The install images of deckhouse/deckhouse carry no `images_tags.json` and hold `images_digests.json` below the layers of later build stages (§5), so each one is read once in full and its layers from the top down to the file a second time. The second walk never closes its responses, so more than that crosses the wire. Verified: with single-layer install images every layer was requested twice; with three-layer ones holding the file in the bottom, middle or top layer, the layers from the top down to that one were requested twice and those below it once; an `images_tags.json` in the top layer was found with a single partial read; and in one probe the server sent a 1.1 MB layer in full a second time while the client read 98 KB of it. The release-channel images of the platform, the modules and the packages are read too; selection needs them. This makes the summary line `No images were downloaded (dry-run).` untrue as well.
 3. The plan omits images a real pull stores (§7.10): the VEX attestations of the Deckhouse image, its components and the installers; for every module and package version, its `release:<version>` or `version:<version>` image, the images its `images_digests.json` lists and its extra images; the VEX attestations of the version, internal and extra images; and the images of `package-versions.tar` that no package block lists. The only hint, `(extra images discovery requires a real pull)`, names extra images alone. Verified with the registry of §7.11: of the 45 descriptors the real pull stored, 13 are not in the plan. Five are the channel aliases of `install/`, which are descriptors rather than images; the other eight are seven images, namely the platform VEX attestation, the internal image, the VEX attestation, the extra image, `release:v1.2.0` and `release:v1.3.0` of `foo`, and `version:v0.3.0` of `pkg1`, which is stored both in `package-pkg1.tar` and in `package-versions.tar`. The remaining 32 descriptors are 31 planned references, `version:stable` of `pkg1` being stored in the same two archives.
 4. For every module and package with a version constraint, `--only-extra-images` inverts the plan. A real pull in this mode stores only the extra images of the selected versions and their VEX attestations, reading each version image for `extra_images.json` without storing it, while the plan lists these version images `<E>/<M>/<name>:<version>` and no extra image. Without a constraint no version is selected in this mode: the block is empty, and the real pull stores nothing for the module. Verified with `--only-extra-images --include-module foo@~1.2.0 --no-packages --no-platform --no-installer --no-security-db`: the plan named `modules/foo:v1.2.0`, and of the module images the real pull stored only `modules/foo/extra/scanner:v3`, besides which it wrote only `package-versions.tar`. The packages phase ran despite `--no-packages` (§7.6) and listed `pkg1` and `pkg2` with empty blocks, so the dry-run summary read `Packages:   2  ·  extra images only` where the real pull's read `Packages:   0  ·  extra images only`.

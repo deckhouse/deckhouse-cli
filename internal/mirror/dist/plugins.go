@@ -101,7 +101,7 @@ func (svc *Service) PullPlugins(ctx context.Context, in PullInput) error {
 		return err
 	}
 
-	// Image counts must be captured before packing: bundle.Pack deletes the
+	// Image counts must be captured before packing: bundle.PackOCI deletes the
 	// layout files as it tars them.
 	svc.pluginStats.captureImages(svc.layouts)
 
@@ -171,7 +171,7 @@ func (svc *Service) packPlugins(ctx context.Context, resolution *Resolution) err
 			tarPrefix := filepath.Join(internal.D8CLISegment, internal.D8PluginsSegment, plugin.Name)
 
 			return pack.Bundle(ctx, svc.options.BundleDir, pkgName, svc.options.BundleChunkSize, func(w io.Writer) error {
-				return bundle.PackWithPrefix(ctx, pluginDir, tarPrefix, w)
+				return bundle.PackOCI(ctx, w, bundle.PackSource{Dir: pluginDir, Prefix: tarPrefix})
 			})
 		}); err != nil {
 			return err

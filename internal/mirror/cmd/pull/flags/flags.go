@@ -348,7 +348,7 @@ Cannot be combined with --deckhouse-tag or --since-version (use --include-platfo
 		&TempDir,
 		"tmp-dir",
 		"",
-		"Path to a temporary directory to use for image pulling and pushing. All processing is done in this directory, so make sure there is enough free disk space to accommodate the entire bundle you are downloading;",
+		"Directory for temporary files (default <bundle>/.tmp). Pull uses a private subdirectory per source and bundle, retained for 24-hour resume on failure or cancellation. Allow space for the entire bundle.",
 	)
 }
 

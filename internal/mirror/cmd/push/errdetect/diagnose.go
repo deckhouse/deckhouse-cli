@@ -64,8 +64,10 @@ func Diagnose(err error) *diagnostic.HelpfulError {
 		return nil
 	}
 
+	var pathErr *os.PathError
+
 	switch {
-	case isEOF(err):
+	case isEOF(err) && !errors.As(err, &pathErr):
 		return &diagnostic.HelpfulError{
 			Category:    categoryEOF,
 			OriginalErr: err,
@@ -273,7 +275,7 @@ func Diagnose(err error) *diagnostic.HelpfulError {
 			},
 		}
 
-	case isNetworkError(err):
+	case errmatch.IsNetworkError(err):
 		category := categoryNetwork
 		if addr := networkAddr(err); addr != "" {
 			category = fmt.Sprintf("%s to %s", categoryNetwork, addr)
@@ -465,36 +467,6 @@ func dnsHostname(err error) string {
 
 func isTimeoutError(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded)
-}
-
-func isNetworkError(err error) bool {
-	if isDNSError(err) || isTimeoutError(err) {
-		return false
-	}
-
-	var (
-		netErr     net.Error
-		opErr      *net.OpError
-		syscallErr syscall.Errno
-	)
-
-	if errors.As(err, &opErr) {
-		return true
-	}
-
-	if errors.As(err, &netErr) {
-		return true
-	}
-
-	if errors.As(err, &syscallErr) {
-		return syscallErr == syscall.ECONNREFUSED ||
-			syscallErr == syscall.ECONNRESET ||
-			syscallErr == syscall.ETIMEDOUT ||
-			syscallErr == syscall.ENETUNREACH ||
-			syscallErr == syscall.EHOSTUNREACH
-	}
-
-	return false
 }
 
 func networkAddr(err error) string {

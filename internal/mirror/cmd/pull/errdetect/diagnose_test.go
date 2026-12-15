@@ -46,6 +46,14 @@ func TestDiagnose_Unclassified(t *testing.T) {
 	assert.Nil(t, Diagnose(errors.New("some random error")))
 }
 
+func TestDiagnose_FileErrors(t *testing.T) {
+	marker := &os.PathError{Op: "lstat", Path: ".d8-owner", Err: syscall.ENOENT}
+	assert.Nil(t, Diagnose(fmt.Errorf("cannot verify d8 ownership: %w", marker)))
+
+	archive := &os.PathError{Op: "open", Path: "security.tar.tmp", Err: syscall.EISDIR}
+	assert.Nil(t, Diagnose(errors.Join(fmt.Errorf("create security.tar: %w", archive), nil)))
+}
+
 func TestDiagnose_AlreadyClassified(t *testing.T) {
 	first := Diagnose(io.EOF)
 	require.NotNil(t, first)
@@ -64,6 +72,7 @@ func TestDiagnose_AllCategories(t *testing.T) {
 		{"Auth403", &transport.Error{StatusCode: http.StatusForbidden}, categoryAuth403},
 		{"RateLimit", &transport.Error{StatusCode: http.StatusTooManyRequests}, categoryRateLimit},
 		{"Server500", &transport.Error{StatusCode: http.StatusInternalServerError}, categoryServerError},
+		{"Network", fmt.Errorf("dial: %w", syscall.ECONNREFUSED), categoryNetwork},
 		{"DiskFull", fmt.Errorf("write bundle: %w", syscall.ENOSPC), categoryDiskFull},
 		{"Permission", fmt.Errorf("create file: %w", os.ErrPermission), categoryPermission},
 		{"ImageNotFound", errors.New("MANIFEST_UNKNOWN: not found"), categoryImageNotFound},

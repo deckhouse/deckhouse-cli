@@ -1,6 +1,6 @@
 # `d8 mirror` bundle format
 
-This document specifies the bundle that `d8 mirror pull` writes and `d8 mirror push` reads: the files of the bundle directory, the archive and OCI layout formats, the content of every archive, how pull produces it, and how push maps every image to a registry reference. It describes the implementation as of 2026-10-01, and every rule names the code that implements it. Where the implementation breaks the contract, §11 lists the deviation.
+This document specifies the bundle that `d8 mirror pull` writes and `d8 mirror push` reads: the files of the bundle directory, the archive and OCI layout formats, the content of every archive, how pull produces it, and how push maps every image to a registry reference. Every rule names the code that implements it. Where the implementation breaks the contract, §11 lists the deviation.
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119. Rules for producers apply to anything that writes a bundle, `d8 mirror pull` or a hand-built archive; rules for the consumer describe what `d8 mirror push` does.
 
@@ -60,7 +60,7 @@ Pull therefore writes the destination of every image into the archive, and push 
 | `<archive>.NNNN.chunk` | chunk | replaces `<archive>` when `--images-bundle-chunk-size` is above 0 (§4.3) | yes |
 | `<file>.gostsum` | checksum | `--gost-digest`, one per `.tar` and `.chunk` file (§4.4) | no |
 | `deckhousereleases.yaml` | YAML | the platform phase ran in discovery mode: no `--deckhouse-tag` and no exact `--include-platform "=…"` (§6.1) | no |
-| `.tmp/` | directory | default working directory of pull and push (§7.2, §8.5) | no |
+| `.tmp/` | directory | default parent of the pull and push working directories (§7.2, §8.5) | no |
 | `<archive>.tmp`, `<archive>.NNNN.chunk.tmp` | staging | while pull writes that archive (§7.6); left behind when pull is killed or renaming a part fails; ignored by `--gost-digest` too | no |
 
 Push reads only regular files at the top level of the bundle directory whose names match §8.3, so the entries marked "no" are ignored by name.
@@ -80,9 +80,9 @@ Producers write archives with Go's `archive/tar` in GNU format (`packFuncWithPre
 
 - an uncompressed tar with the GNU header magic `ustar  \0`, terminated by two zero blocks;
 - regular-file entries only (typeflag `0`), no entries for directories, links or devices;
-- entry names are slash-separated paths relative to the archive root, with no leading `/` and no `.` or `..` segments (except in `security.tar` with a `--tmp-dir` that is not a clean path, §11.1); names longer than 100 bytes use GNU long-name records (typeflag `L`, `././@LongLink`);
+- entry names are slash-separated paths relative to the archive root, with no leading `/` and no `.` or `..` segments; names longer than 100 bytes use GNU long-name records (typeflag `L`, `././@LongLink`);
 - normalized metadata: mode `0777`, uid and gid `0`, empty user and group names, mtime `0` (1970-01-01T00:00:00Z);
-- entries follow a depth-first walk of the staging directory with lexically sorted directory entries (`filepath.Walk`); push does not depend on the order.
+- entries are sorted by file path within each source directory. Push does not depend on entry order.
 
 The consumer accepts any tar that Go's `archive/tar` reads (ustar, PAX, GNU), skips every entry that is not a regular file, re-roots absolute names under its extraction root, and aborts the archive at the first regular-file entry whose cleaned path leaves that root (§8.5).
 
@@ -162,7 +162,7 @@ A digest-form image is pushed as `<repo>:<hex>`, which makes it addressable by t
 
 ## 6. Archive contents
 
-E and Rs are the edition root and the source root of pull, M the source modules path (§7.1). Every tag is classed by what a failure to pull it does:
+`<work>` is the private pull directory (§7.2). E and Rs are the edition root and the source root of pull, M the source modules path (§7.1). Every tag is classed by what a failure to pull it does:
 
 - required: the pull fails;
 - tolerated: a tag the registry does not resolve, for any reason other than cancellation (not found, access denied, a server error), is skipped with a `Not found in registry, skipping pull` warning; a download that fails after the tag resolved still fails the pull;
@@ -170,7 +170,7 @@ E and Rs are the edition root and the source root of pull, M the source modules 
 
 ### 6.1. `platform.tar`
 
-Staged in `<tmp>/platform` and packed without a prefix ([platform/platform.go](../internal/mirror/platform/platform.go)). The archive always holds all four layouts, some possibly empty.
+Staged in `<work>/platform` and packed without a prefix ([platform/platform.go](../internal/mirror/platform/platform.go)). The archive always holds all four layouts, some possibly empty.
 
 | Layout path | Source repository | Short tags |
 |---|---|---|
@@ -194,7 +194,7 @@ Re-pointed channels in `release-channel/`: in a tag-pinned pull, when the source
 
 ### 6.2. `installer.tar`
 
-Staged with its layout at `<tmp>/installer/installer` and packed without a prefix from `<tmp>/installer` ([installer/installer.go](../internal/mirror/installer/installer.go)).
+Staged with its layout at `<work>/installer/installer` and packed without a prefix from `<work>/installer` ([installer/installer.go](../internal/mirror/installer/installer.go)).
 
 | Layout path | Source repository | Short tags |
 |---|---|---|
@@ -204,7 +204,7 @@ The phase checks first that the tag exists. When it does not, or the check fails
 
 ### 6.3. `security.tar`
 
-Staged in `<tmp>/security/<db>` and packed without a prefix from `<tmp>` itself ([security/security.go](../internal/mirror/security/security.go)), see §11.1.
+Staged in `<work>/security/<db>`. Pull packs only `<work>/security` with the prefix `security` ([security/security.go](../internal/mirror/security/security.go)).
 
 | Layout path | Source repository | Short tags |
 |---|---|---|
@@ -217,7 +217,7 @@ Pull writes the archive only when the source has `trivy-db:2`. The other three d
 
 ### 6.4. `module-<name>.tar`
 
-`<name>` is a tag of the source modules catalog `E/M`, one tag per module; with `--proxy-registry` the names come from `--include-module` instead. Staged in `<tmp>/modules/<name>` and packed with the prefix `modules/<name>` (`packModules` in [modules/modules.go](../internal/mirror/modules/modules.go)). The prefix is always `modules`, whatever `--modules-path-suffix` says.
+`<name>` is a tag of the source modules catalog `E/M`, one tag per module; with `--proxy-registry` the names come from `--include-module` instead. Staged in `<work>/modules/<name>` and packed with the prefix `modules/<name>` (`packModules` in [modules/modules.go](../internal/mirror/modules/modules.go)). The prefix is always `modules`, whatever `--modules-path-suffix` says.
 
 | Layout path | Source repository | Short tags |
 |---|---|---|
@@ -235,7 +235,7 @@ As §6.4, with these differences ([packages/packages.go](../internal/mirror/pack
 
 ### 6.6. `package-versions.tar`
 
-One archive for all packages, packed from the staging directories `<tmp>/package-versions/<name>/version`, each with the prefix `packages/<name>/version` (`PullPackageVersions`).
+One archive for all packages, packed from the staging directories `<work>/package-versions/<name>/version`, each with the prefix `packages/<name>/version` (`PullPackageVersions`).
 
 | Layout path | Source repository | Short tags |
 |---|---|---|
@@ -245,7 +245,7 @@ The archive ignores `--no-packages`, `--include-package` and `--exclude-package`
 
 ### 6.7. `deckhouse-cli.tar`
 
-Staged in `<tmp>/deckhouse-cli` and packed with the prefix `deckhouse-cli` ([dist/cli.go](../internal/mirror/dist/cli.go)).
+Staged in `<work>/deckhouse-cli` and packed with the prefix `deckhouse-cli` ([dist/cli.go](../internal/mirror/dist/cli.go)).
 
 | Layout path | Source repository | Short tags |
 |---|---|---|
@@ -255,7 +255,7 @@ A multi-platform index stays an index with all its platform children (`pullTag` 
 
 ### 6.8. `plugin-<name>.tar`
 
-Staged in `<tmp>/plugins/<name>` and packed with the prefix `deckhouse-cli/plugins/<name>` ([dist/plugins.go](../internal/mirror/dist/plugins.go)). `<name>` matches `^[a-z0-9]+(?:[._-][a-z0-9]+)*$`.
+Staged in `<work>/plugins/<name>` and packed with the prefix `deckhouse-cli/plugins/<name>` ([dist/plugins.go](../internal/mirror/dist/plugins.go)). `<name>` matches `^[a-z0-9]+(?:[._-][a-z0-9]+)*$`.
 
 | Layout path | Source repository | Short tags |
 |---|---|---|
@@ -277,20 +277,28 @@ M is `--modules-path-suffix` of pull with surrounding `/` removed, by default `m
 
 ### 7.2. Working directory
 
-`<tmp>` is `--tmp-dir`, by default `<bundle>/.tmp`. Pull stages every component in a fixed subdirectory:
+`<tmp>` is `--tmp-dir`, by default `<bundle>/.tmp`. Pull creates `<work>` at `<tmp>/.d8-mirror-pull-<hash>` with mode `0700`. The hash is SHA-256 over the source repository, a NUL byte and the canonical bundle path. The versioned `.d8-owner` marker identifies the pull without storing credentials. The bundle must stay outside `<work>`.
+
+Pull exclusively creates `<work>.lock` before using or resetting the directory. A conflicting lock, a missing or mismatched marker in an existing directory, or a symlink in the working tree stops the pull. A normal exit releases the lock. A process killed with SIGKILL can leave a lock behind. Check that the pull has stopped before removing its lock. Locks never expire automatically.
+
+Each component has its own staging directory.
 
 | Component | Staging directory | Created |
 |---|---|---|
-| platform | `<tmp>/platform`, with `install`, `install-standalone`, `release-channel` inside | at start, even with `--no-platform` |
-| installer | `<tmp>/installer/installer` | at start, even with `--no-installer` |
-| security | `<tmp>/security/<db>` | at start |
-| modules | `<tmp>/modules/<name>` | in the modules phase |
-| packages | `<tmp>/packages/<name>` | in the packages phase |
-| package versions | `<tmp>/package-versions/<name>/version` | in the package versions phase |
-| d8 CLI | `<tmp>/deckhouse-cli` | on first use |
-| plugins | `<tmp>/plugins/<name>` | on first use |
+| platform | `<work>/platform`, with `install`, `install-standalone`, `release-channel` inside | at start, even with `--no-platform` |
+| installer | `<work>/installer/installer` | at start, even with `--no-installer` |
+| security | `<work>/security/<db>` | at start |
+| modules | `<work>/modules/<name>` | in the modules phase |
+| packages | `<work>/packages/<name>` | in the packages phase |
+| package versions | `<work>/package-versions/<name>/version` | in the package versions phase |
+| d8 CLI | `<work>/deckhouse-cli` | on first use |
+| plugins | `<work>/plugins/<name>` | on first use |
 
-Packing deletes every file it adds to an archive (`packFuncWithPrefix`), so a packed staging directory remains as an empty tree. A component that wrote no archive keeps its staging files: a module or package without images, the d8 CLI after a failed automatic download, and the installer after a failed tag check or the platform with `--no-platform` unless the security phase swept their empty layouts into `security.tar` (§11.1). Pull never removes `<tmp>` itself: the final cleanup deletes it only when it holds nothing but a `mirror` directory, and the platform, installer and security staging directories exist from the start (`finalCleanup` in [cmd/pull/pull.go](../internal/mirror/cmd/pull/pull.go)).
+After a successful pull, including any requested GOST checksums, d8 removes only `<work>`. On error or cancellation, it keeps the remaining files for reuse for 24 hours after the last unfinished attempt. Packing removes files as it writes them (`packFuncWithPrefix`), so retries may download some data again. The bundle directory check (§3.2) still applies.
+
+On resume, pull clears the previous `oci-layout` markers after verifying the working tree. It keeps cached blobs and recreates the markers and indexes for the layouts selected in this attempt. If a tag moves, only the blobs referenced by the new selection enter the new archive. This does not remove existing archives from the bundle directory when using `--force`.
+
+After 24 hours or with `--no-pull-resume`, pull resets only its verified working directory. Legacy files directly under `<tmp>` stay untouched, so the first pull after upgrading may need to download the data again.
 
 ### 7.3. Phases
 
@@ -325,7 +333,7 @@ Before packing: the platform layouts get their channel aliases and are then sort
 
 ### 7.6. Packing and atomicity
 
-- The platform, installer and security layouts sit under their final layout paths in the staging directory and are packed without a prefix (`bundle.Pack`). Modules, packages, package versions, the d8 CLI and plugins are staged per item and packed with the prefix that makes their layout path (`bundle.PackWithPrefix`, `bundle.PackSourcesWithPrefix`).
+- All components use [`bundle.PackOCI`](../pkg/libmirror/bundle/oci.go) with the layout paths and prefixes in §6. Each active layout contributes `oci-layout`, `index.json` and the blobs reachable through its descriptors, including nested image indexes, manifests, configurations and layers. Unreferenced blobs and unrelated files are skipped. A missing referenced file fails packing.
 - Every archive goes through `pack.Bundle` ([pack/pack.go](../internal/mirror/pack/pack.go)): it is written to `<archive>.tmp`, or to `<archive>.NNNN.chunk.tmp` parts, and renamed to its final name only after packing succeeded and the operation was not cancelled; on failure or cancellation the staged files are deleted. An archive in the bundle directory is therefore always a complete tar, and an interrupted pack leaves no truncated archive behind.
 - A cancelled modules or packages phase stops pulling and then packs, with cancellation suppressed, every item that has at least one image, the item that was interrupted mid-pull included. That last archive is a complete tar with partial content, for example module channel tags without the version images they point to.
 
@@ -365,20 +373,20 @@ T is the host followed by the path.
 
 ### 8.4. Pre-check
 
-Before unpacking anything, push writes a random image, whose single layer holds one random 512-byte file, to `T:d8WriteCheck` and leaves it there (`ValidateWriteAccessForRepo` in [validation/registry_access.go](../internal/mirror/validation/registry_access.go)). A failure stops the push unless `MIRROR_BYPASS_ACCESS_CHECKS=1` is set. The check times out after 15 s, or after `D8_MIRROR_TIMEOUT`. R is not checked (§11.8).
+After creating its work directory W (§8.5) and before unpacking anything, push writes a random image, whose single layer holds one random 512-byte file, to `T:d8WriteCheck` and leaves it there (`ValidateWriteAccessForRepo` in [validation/registry_access.go](../internal/mirror/validation/registry_access.go)). A failure stops the push unless `MIRROR_BYPASS_ACCESS_CHECKS=1` is set. The check times out after 15 s, or after `D8_MIRROR_TIMEOUT`. R is not checked (§11.8).
 
 ### 8.5. Unpacking
 
-Push unpacks into U, which is `<tmp>/push/unified`, where `<tmp>` is `--tmp-dir`, by default `<bundle>/.tmp/mirror` when the bundle argument is a directory and otherwise `<directory>/.tmp/mirror` for the first archive given on the command line (the bundle file, else the first `--file`). U is not emptied first (§11.12). For each archive, in the order of §8.3 (`bundle.Unpack` in [pkg/libmirror/bundle/bundle.go](../pkg/libmirror/bundle/bundle.go)):
+Push unpacks into U, which is `W/unified`. W is the work directory `<tmp>/.d8-mirror-tmp`, where `<tmp>` is `--tmp-dir` made absolute, by default `<bundle>/.tmp` when the bundle argument is a directory and otherwise `<directory>/.tmp` for the first archive given on the command line (the bundle file, else the first `--file`). Push creates `<tmp>` if needed and W with an exclusive create, before the pre-check (§8.4), so U always starts empty; if W already exists, empty or not, the command fails before contacting the registry and leaves it as is (`createWorkDir` in [cmd/push/workdir.go](../internal/mirror/cmd/push/workdir.go)). For each archive, in the order of §8.3 (`bundle.Unpack` in [pkg/libmirror/bundle/bundle.go](../pkg/libmirror/bundle/bundle.go)):
 
 1. Open `<name>.tar`, or concatenate its chunks when the file does not exist (§4.3).
-2. Extract every regular-file entry to `U/tmp/<entry name>` and skip the other entry types. An absolute entry name is re-rooted under `U/tmp`; a regular-file entry whose cleaned path leaves `U/tmp` aborts the archive at that entry, and what was extracted before it stays (§11.3).
+2. Extract every regular-file entry to `U/tmp/<entry name>` and skip the other entry types. An absolute entry name is re-rooted under `U/tmp`. A regular-file entry whose cleaned path leaves `U/tmp` stops the push.
 3. Move the extracted tree into U at the same relative paths. Files are renamed over existing ones, except `index.json`, which is merged into an existing one (below).
 4. Legacy rule: for a file named `module-<x>.tar`, where `<x>` is everything between `module-` and `.tar`, when no regular-file entry name starts with the string `modules/<x>`, the tree is moved to `U/modules/<x>/` instead. This keeps archives from before modules carried their prefix working. The test is a plain string prefix: `module-foo-v2.tar` holding `modules/foo/…` is relocated to `U/modules/foo-v2/modules/foo/…`, and `module-foo.tar` holding `modules/foobar/…` is not relocated.
 
 The `index.json` merge (`mergeIndexJSON`) takes the existing descriptors followed by the incoming ones, drops repeated (digest, `ref.name`) pairs keeping the first occurrence, and sorts the result by `ref.name` with a sort that is not stable. It keeps the `annotations` and `subject` of the existing file and takes `schemaVersion` and `mediaType` from the incoming file only where the existing one lacks them; every other top-level field of either file is dropped. Archives that cover one layout path thus combine their tags. Two descriptors with one short tag and different digests both survive, and which of them push publishes (§8.7) depends on archive order and on the sort, so producers MUST NOT give a tag of a layout different digests in different archives.
 
-A failure in any of these steps is reported as `Failed to unpack <name>`, and push continues with the next archive (§11.3).
+The first error opening, extracting or merging an archive stops the push. The command reports the affected path, marks the summary as failed, cleans up W and exits with code 1. An unexpected EOF while reading a local archive appears as an unpack error. A graceful cancellation during unpacking reports `Push was cancelled`, cleans up W and exits with code 0. In both cases the registry may contain the access probe (§8.4), but push uploads no images from the bundle, including archives already unpacked.
 
 ### 8.6. Layouts and destinations
 
@@ -389,7 +397,7 @@ Every directory of U that contains a file named `index.json`, at any depth, is a
 3. The registry path is P with a leading `modules` segment replaced by MP (`remapModulesSegment`). MP is `--modules-path-suffix` of push with surrounding `/` removed, by default `modules`; `/` makes it empty, which puts modules directly under T.
 4. The destination repository is the base joined with the registry path; an empty registry path means the base itself.
 
-The base is chosen from P before the modules rewrite, so `installer/` and `deckhouse-cli/` never move with `--modules-path-suffix`. A relative `<tmp>` whose path starts with `module-` breaks this mapping for every layout (§11.11).
+The base is chosen from P before the modules rewrite, so `installer/` and `deckhouse-cli/` never move with `--modules-path-suffix`.
 
 ### 8.7. Tags
 
@@ -418,7 +426,9 @@ The tagged image is a fresh random image whose single layer holds one random 32-
 
 ### 8.9. Order, atomicity, cleanup
 
-Push processes layouts sequentially in path order, publishes referrers indexes last within each layout (§8.7), then writes the module, package and plugin discovery tags. It is not transactional, so a failure leaves everything written before it in the registry. Once the pre-check has passed, SIGINT and SIGTERM cancel gracefully and the command exits 0 with a partial result; before that, and for any other signal, the signal's default action terminates the process. U is removed when `PushService.Push` returns, and whenever the command exits 0, cancellation included, it also removes `<tmp>` recursively (§11.2); a killed push leaves both behind (§11.12).
+Push is sequential: layouts in path order, descriptors in index order, then the module, package and plugin discovery tags. It is not transactional, so a failure leaves everything written before it in the registry. From the moment W is about to be created, SIGINT and SIGTERM cancel gracefully and the command exits 0, with nothing pushed when the pre-check is cancelled and with a partial result after it; before that, and for any other signal, the signal's default action terminates the process. Push removes W on success, failure and graceful cancellation. It removes the default `.tmp` only if it created it and the directory is empty. Pre-existing directories, links and explicit `--tmp-dir` paths remain in place. A killed push may leave W behind. The next push with the same `<tmp>` stops until W is removed by hand.
+
+The descriptor order has one exception. Push publishes referrers indexes last within each layout so the target receives the subject before its attestations (§8.7).
 
 ### 8.10. Routing table
 
@@ -500,9 +510,9 @@ registry.example.com/deckhouse/deckhouse-cli/plugins:foo-tool :package :system
 
 These notes cover platform selection and known deviations from the rules above. The deviations were verified on 2026-10-01 by running `PullService`, `PushService` and `d8 mirror push` against test registries.
 
-1. `security.tar` takes the whole `<tmp>`. The security layouts are rooted at `<tmp>` itself and the archive is packed from there (`createOCIImageLayoutsForSecurity(workingDir)` and `bundle.Pack(ctx, svc.layout.workingDir, …)` in [security/security.go](../internal/mirror/security/security.go)). Every file under `<tmp>` at that moment goes into `security.tar` and is deleted from disk: foreign files when `--tmp-dir` points at a shared directory, the empty `platform/…` and `installer/installer/` layouts when those phases are skipped, and leftovers of an earlier interrupted pull, whose layouts push then publishes. Because the raw `--tmp-dir` value is used as the pack root, a value that is not a clean path also breaks the entry names: with `--tmp-dir /mnt/tmp/` every entry is the absolute path `/mnt/tmp/security/trivy-db/…` and push publishes the databases at `T/mnt/tmp/security/…`; with `./scratch` the entries start with `scratch/`, and with `tmp/` they fall under the reserved `tmp/` and are lost (§4.2).
-2. Whenever push exits 0, the command deletes `<tmp>` itself with everything in it (`PostRunE` calls `os.RemoveAll(TempDir)` in [cmd/push/push.go](../internal/mirror/cmd/push/push.go)), files d8 did not create included, for example all of `--tmp-dir /mnt/large-disk/tmp`.
-3. A damaged archive does not fail the push. A truncation on an entry boundary, which a missing chunk can produce because parts end on whole writes, reads as a clean end of the tar: the archive unpacks without any message and its remaining entries are lost. Any other damage (truncated inside an entry, corrupt data, an escaping entry) yields only a `Failed to unpack` warning, and push exits 0. What was extracted before the error stays in `U/tmp`: the move of the next archive (§8.5, step 3) carries it into U, or into `U/modules/<x>/` when the next archive falls under the legacy rule, and when no archive follows, push publishes it under `T/tmp/…`. A truncated `platform.tar` pushed alone produced `T/tmp`, `T/tmp/install` and `T/tmp/install-standalone`.
+1. Fixed. Pull used to include unrelated files from `<tmp>` in `security.tar` and delete them while packing. Security now packs only its own subtree (§6.3).
+2. Fixed: push used to delete `<tmp>` recursively on exit 0, files d8 did not create included. It now removes only its work directory W (§8.5, §8.9).
+3. Push now stops on detected unpack errors (§8.5). A tar truncated exactly between entries can still look complete to the reader. A missing chunk can cause this (§4.3). Verify that all parts are present before pushing.
 4. A custom `--deckhouse-tag` that has no release-channel image ships every upstream channel unchanged, even when the bundle does not hold the versions they reference (§6.1).
 5. The channels of an exact package pin are not reliably re-pointed. `package-<name>.tar` re-points the channels of `packages/<name>/version/` to the pinned version, `package-versions.tar` carries the upstream channels of the same layout, and the merge (§8.5) keeps both under the same `ref.name`. Which one push publishes is decided per channel by the archive order and, for merged layouts of more than 12 descriptors, by the unstable sort, so a pin can end up with a mix of pinned and upstream channels. With small layouts, `--include-package aaa@=v0.2.0` published `packages/aaa/version:stable` as the upstream v0.3.0 and `--include-package zzz@=v0.2.0` as v0.2.0, because `package-zzz.tar` sorts after `package-versions.tar`. With a source that has a port, the alias `ref.name` of §11.9 sorts after every upstream one, and the pin wins.
 6. **`--since-version` propagation and lower bound.** The flag reaches platform discovery and extends the range to older releases with the inclusive lower bound `MIN(rock-solid, since-version)` (§6.1). Values equal to or above Rock Solid leave the default selection unchanged.
@@ -510,6 +520,6 @@ These notes cover platform selection and known deviations from the rules above. 
 8. The pre-check (§8.4) covers T only, so with an edition target push writes to R without having checked access to it.
 9. Alias descriptors rebuild `ref.name` by cutting the original at its first `:` (`TagImage` in [pkg/registry/image/layout.go](../pkg/registry/image/layout.go) and [pkg/libmirror/layouts/indexes.go](../pkg/libmirror/layouts/indexes.go)), so for a source with a port (`host:5000/…`) an alias gets the `ref.name` `host:<channel>`. Routing is not affected; the merge key and the sort order of §8.5 are.
 10. Every selected platform version requires its own `install:<version>` image. If it is missing, pull reports the missing installer reference and stops before collecting component images.
-11. A relative `<tmp>` whose path starts with `module-` sends every layout to `T/MP`. `pushSingleLayout` in [push.go](../internal/mirror/push.go) still carries a check for the old `module-<name>.tar` layout that tests the layout's filesystem path, `strings.HasPrefix(layoutDir, "module-")`, instead of the archive name; with a relative path such as `module-foo/.tmp/mirror/push/unified/install` it matches every layout. `d8 mirror push module-foo/ <registry>` with the default `--tmp-dir`, or any relative `--tmp-dir module-…`, is enough: a bundle with `install:v1.0.0` and `modules/foo:v0.1.0` produced `T/modules:v1.0.0` and `T/modules:v0.1.0`, and the tags of different layouts overwrite each other there.
-12. Push does not empty U before unpacking (`Push` in [push.go](../internal/mirror/push.go) only creates it). U is removed when `Push` returns, but a push killed by SIGKILL or SIGHUP, or one that crashes, leaves U and `U/tmp` behind, and the next push with the same `<tmp>` merges their content into its own and publishes it.
+11. Fixed for `<tmp>`: a relative `<tmp>` starting with `module-` used to send every layout to `T/MP` through the legacy `strings.HasPrefix(layoutDir, "module-")` check in `pushSingleLayout` ([push.go](../internal/mirror/push.go)). `<tmp>` is now made absolute, so the layout path never starts with `module-`.
+12. Fixed: U was not emptied before unpacking, so leftovers of a killed push were merged into the next one and published. W is now created exclusively, and an existing W stops the push (§8.5).
 13. `d8 tools gostsum` with several files prints a wrong hash for every file after the first: it reuses one hasher without resetting it, so the second hash covers both files ([internal/tools/gostsum/gostsum.go](../internal/tools/gostsum/gostsum.go)). Check `.gostsum` files one file per invocation (§4.4).
