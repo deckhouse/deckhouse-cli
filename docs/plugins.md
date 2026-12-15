@@ -51,7 +51,7 @@ Plugins reach the registry-packages-proxy the same way self-update does. The ide
 | Term | Meaning |
 |---|---|
 | Plugin | An executable published as an OCI image under `deckhouse-cli/plugins/<name>`, which d8 installs and runs. It is not part of the d8 binary. |
-| Name | The name of the plugin's repository, matching `^[a-z0-9]+(?:[._-][a-z0-9]+)*$` (`ValidatePluginName` in [plugins/layout/layout.go](../internal/plugins/layout/layout.go)). It also names the install directory and, for an overridable command, the command. |
+| Name | The name of the plugin's repository, matching `^[a-z0-9]+(?:[._-][a-z0-9]+)*$` (`ValidatePluginName` in [plugins/layout/layout.go](../internal/plugins/layout/layout.go)). It also names the install directory and the command when the name is available (§12.1). |
 | Proxy | The registry-packages-proxy ([self-update.md](self-update.md#5-the-registry-packages-proxy) §5). |
 | C | The cluster repository, which the proxy reads from the Secret `d8-system/deckhouse-registry` (§2.6). |
 | `<root>` | A repository under which the proxy looks for plugins: C or the parent of C (§2.6). |
@@ -67,7 +67,7 @@ Plugins reach the registry-packages-proxy the same way self-update does. The ide
 | Transport | How d8 reaches the registry: through the proxy, or directly with the hidden `--source` (§5.1). |
 | Cluster requirement | A `kubernetes`, `deckhouse` or `modules` requirement of a contract, checked against the cluster (§9). |
 | Overridable command | One of the nine top-level commands that an installed plugin of the same name replaces (§12.1). |
-| Wrapper | The command `d8 <name>` that runs an installed plugin in place of an overridable command (§12). |
+| Wrapper | The command `d8 <name>` that runs a plugin by name (§12). |
 | Built-in dependency | `delivery-kit` or `package` while d8 serves it with its built-in command: a plugin dependency on that name counts as satisfied (§8.4). |
 
 ### 1.2. Invariants
@@ -205,7 +205,7 @@ Installing a plugin works when items 1 to 4 hold. Running an installed one as `d
 
 3. The user can write both the plugin binaries and their cached contracts in the selected install root (§11.1).
 4. The plugin is published as §13 requires, under a `<root>` that the proxy tries (§2.6).
-5. Running the plugin as `d8 <name>` requires a matching command in the list of overridable commands (§12.1).
+5. Choose a name that is free or matches an overridable command (§12.1).
 
 ## 5. Reaching the registry
 
@@ -272,7 +272,7 @@ The six flags are hidden from `--help` ([plugins/flags/source_legacy.go](../inte
 | `d8 dist plugins list` | Lists every entry of `<dir>/plugins` with the version its binary reports and the description of its cached contract (§15.9), then the catalog (§2.5). |
 | `d8 dist plugins remove <name>`, aliases `uninstall` and `delete` | Removes one plugin (§10.4). A plugin named `all` cannot be removed this way, since `remove all` is a subcommand. |
 | `d8 dist plugins remove all` | Removes every plugin (§10.4), ignoring any further argument. |
-| `d8 <name> [args]` | Runs an installed plugin, for the nine overridable names only (§12). |
+| `d8 <name> [args]` | Runs a plugin by name and installs it on first use for unknown commands (§12). |
 
 `install` takes exactly one name, or `--all` and no name; `--all` rejects `--version` and `--use-major` (`validateInstallArgs` in [plugins/cmd/install.go](../internal/plugins/cmd/install.go)). These rules are checked after startup (§6.2), so a startup failure is reported first. `versions`, `contract` and `remove` take exactly one name, and `list` takes none.
 
@@ -321,7 +321,7 @@ Recognised proxy errors print as the diagnostic of `Diagnose` (§5.2), which `wr
 | `read "<name>" contract (reinstall with …)`, `read installed contract "<entry>": …` | a cached contract, or another file in `cache/contracts`, cannot be read (§15.17) | `d8 dist plugins remove <name>`, or delete the stray file |
 | `plugin is locked by: <path>` | another install or remove runs, or one was killed less than 1 h ago | wait, or delete the lock when no d8 runs |
 | `installed "<name>" binary failed its smoke test: …` | the binary does not run here: another platform (§15.5), missing libraries, a crash, or no exit within 10 s | publish a build for this platform (§13) |
-| `unknown command "<name>" for "d8"` | `<name>` is not an overridable command (§12.1) | run `<dir>/plugins/<name>/current` |
+| `unknown command "<name>" for "d8"` | invalid name or no published plugin tags (§12.1) | check the spelling and `d8 dist plugins versions <name>` |
 
 `Selected <version> is older than the installed version; keeping the installed version …` and `Plugin '<name>' is already at <version>, nothing to do …` are not errors; `--version` and `--force` override them.
 
@@ -378,7 +378,7 @@ An entry of `plugins.conditional` applies only when the dependency is installed,
 
 ### 8.4. Built-in dependencies
 
-`delivery-kit` and `package` are built-in dependencies unless a plugin of that name is installed in either root searched during command registration (§11.1), whatever `--plugins-dir` says: a mandatory or conditional dependency on them is then satisfied without a registry request, and its constraint is not checked (`isBuiltinCommand` in [plugins/builtins.go](../internal/plugins/builtins.go), `registerCommands` in [cmd/d8/root.go](../cmd/d8/root.go)). Once a plugin of that name is installed there, it takes over the command (§12.1), and the dependency resolves against it like any other. Only `d8 dist plugins` receives the list of built-in dependencies; the wrapper, its pre-run gate and its reinstall do not (§15.2).
+`delivery-kit` and `package` are built-in dependencies unless a plugin of that name is installed in either root searched during command registration (§11.1), whatever `--plugins-dir` says: a mandatory or conditional dependency on them is then satisfied without a registry request, and its constraint is not checked (`isBuiltinCommand` in [plugins/builtins.go](../internal/plugins/builtins.go), `registerCommands` in [cmd/d8/root.go](../cmd/d8/root.go)). Once a plugin of that name is installed there, it takes over the command (§12.1), and the dependency resolves against it like any other. `d8 dist plugins` and plugins invoked under new names receive the list of built-in dependencies. Wrappers replacing built-ins still lack it (§15.2).
 
 ### 8.5. Execution and matching
 
@@ -502,7 +502,7 @@ A plugin is installed when `<dir>/plugins/<name>/current` exists, even dangling 
 
 ### 12.1. Commands
 
-At startup, d8 checks both plugin roots (§11.1). For each command below it registers the installed plugin of the same name when present. Otherwise it registers the built-in implementation. A plugin with any other name requires a change to the command registration in d8 before it can run as `d8 <name>`. See [registerCommands](../cmd/d8/root.go).
+At startup, d8 checks both plugin roots (§11.1). For each command below it registers the installed plugin of the same name when present. Otherwise it registers the built-in implementation. See [registerCommands](../cmd/d8/root.go).
 
 | Command | Aliases | Built-in dependency (§8.4) |
 |---|---|---|
@@ -517,7 +517,8 @@ At startup, d8 checks both plugin roots (§11.1). For each command below it regi
 | `system` | `s`, `p`, `platform` | |
 
 - The plugin name MUST equal the command name. Aliases are not matched, but carry over to the wrapper.
-- A plugin outside this list can be installed and run directly using `<dir>/plugins/<name>/current`.
+- For a valid name (§1.1) that matches no top-level command or alias, `d8 <name> [args]` runs the installed copy. If missing, d8 queries the proxy for that exact name, installs the newest compatible stable release and runs it immediately. This also applies to `d8 <name> --help`. **A typo matching a published plugin can install and run it without confirmation.**
+- A missing tag list (404) or an empty list yields the usual unknown-command error and suggestions. Access and network errors are reported separately. Unknown subcommands of existing commands never trigger this lookup. Root help and completion do not query the registry.
 - The help of the wrapper is the description of the cached contract, or the built-in's short text without one, followed by the flags and environment variables the contract declares, all verbatim (`NewPluginCommand`, `withContractHelp` in [plugins/cmd/plugin.go](../internal/plugins/cmd/plugin.go), §15.14).
 - `--plugins-dir` is parsed too late to affect registration; only `DECKHOUSE_CLI_PATH` can.
 - `d8 k` and `d8 kubectl` use kubectl's own plugin lookup on `PATH`. Top-level d8 commands use the registration described above ([kubectlPluginArgs](../cmd/commands/kubectl.go)).
@@ -526,7 +527,7 @@ At startup, d8 checks both plugin roots (§11.1). For each command below it regi
 
 `RunInstalled` ([plugins/run.go](../internal/plugins/run.go)):
 
-1. If `current` does not resolve, builds the proxy client from the environment, installs the default selection as for a fresh install, from every major and without built-in dependencies (§7.2, §8.4, §15.15), and goes on.
+1. If `current` does not resolve, builds the proxy client from the environment, installs the default selection as for a fresh install, from every major (§7.2, §8.4, §15.15), and goes on.
 2. Reads the cached contract. Without one the plugin runs ungated and without contract environment. Any other read failure, such as an unreadable file, broken JSON or a contract failing §3.3, fails with `read "<name>" contract (reinstall with 'd8 dist plugins install <name> --force'): …`; that reinstall fails on the same file (§8.1, §15.17), so only `remove <name>` or deleting the file recovers.
 3. Unless the invocation is local, checks every requirement as in step 5 of §10.1. An invocation is local when its first argument is `--help`, `-h`, `--version`, `-v`, `help`, `completion`, `__complete` or `__completeNoDesc`, or when `--help` or `-h` comes before any `--` (`isLocalPluginInvocation`).
 
@@ -553,7 +554,7 @@ A plugin is fully usable on platform P, through the proxy, with `--source` and b
 7. `<root>/deckhouse-cli/plugins` has a tag `<name>`, for `list` with `--source` and for the automatic selection of `d8 mirror pull` (§2.5);
 8. a published tag is never moved to another image, since a client that already runs the tag does not download it again without `--force` (§10.2).
 
-To run as `d8 <name>`, `<name>` MUST also be an overridable command (§12.1).
+To run as `d8 <name>`, `<name>` MUST be free or match an overridable command (§12.1).
 
 ## 14. Example
 
@@ -626,7 +627,7 @@ With `--skip-cluster-checks` the same command downloads v2.0.0 into `v2/system` 
 The original checks ran against a test registry-packages-proxy and Kubernetes API on 2026-10-01 and 2026-10-02. The items below describe limitations of the commands or their diagnostics.
 
 1. A plugin requirement without a constraint breaks the dependency. The planner and the mandatory and conditional checks read an empty constraint as any version (§3.1), but the reverse-conflict check parses it unconditionally (`validatePluginConflict` in [plugins/validators.go](../internal/plugins/validators.go)), and the empty string is not a valid constraint. After the install of a plugin `app` that lists `system` in `plugins.mandatory` without a constraint, which installed `system` as its dependency, every run of `d8 system` that is not local (§12.2) failed with `plugin conflicts: validate plugin conflict: failed to parse constraint: improper constraint: ""`, and `install system`, with or without `--force` or `--version`, rejected every version with `dependency "app": reverse conflict: failed to parse constraint: improper constraint: ""`, which also calls the dependent a dependency. A conditional requirement without a constraint does the same. Removing the dependent restores `system`.
-2. A plugin with a mandatory dependency on a built-in command cannot run. `d8 dist plugins` counts `delivery-kit` and `package` as built-in dependencies (§8.4), but `NewPluginCommand` ([plugins/cmd/plugin.go](../internal/plugins/cmd/plugin.go)) never passes that list to the manager of the wrapper, so the pre-run gate looks for an installed plugin of that name. A `package` plugin that requires `delivery-kit` installed although no `delivery-kit` plugin was present, and then every run of `d8 package` that is not local failed with `Error: plugin "package" requirements not satisfied`; a `system` plugin that requires `package`, served by the built-in, fails the same way. A conditional dependency on a built-in is unaffected. The message is only the category of the diagnostic: the wrapper prints the error itself (`fmt.Fprintln(os.Stderr, "Error:", err)`), without the causes and fixes that `helpfulError` attaches, so it names neither the missing dependency nor the remedy.
+2. A plugin overriding a command with a mandatory dependency on a built-in command cannot run. `d8 dist plugins` counts `delivery-kit` and `package` as built-in dependencies (§8.4), but `NewPluginCommand` ([plugins/cmd/plugin.go](../internal/plugins/cmd/plugin.go)) never passes that list to the manager of the wrapper, so the pre-run gate looks for an installed plugin of that name. A `package` plugin that requires `delivery-kit` installed although no `delivery-kit` plugin was present, and then every run of `d8 package` that is not local failed with `Error: plugin "package" requirements not satisfied`; a `system` plugin that requires `package`, served by the built-in, fails the same way. A conditional dependency on a built-in is unaffected. The message is only the category of the diagnostic: the wrapper prints the error itself (`fmt.Fprintln(os.Stderr, "Error:", err)`), without the causes and fixes that `helpfulError` attaches, so it names neither the missing dependency nor the remedy.
 3. A broken installation can trigger a download during a command invocation. Registration recognizes a plugin by the presence of its `current` entry. If the binary that entry points to is missing, the registered wrapper attempts to reinstall it (§12.2, §15.15).
 4. The `403` diagnostic advises a role that does not grant plugin downloads. `d8 dist plugins` advises binding `d8:registry-packages-proxy:packages-download` (`Diagnose` in [plugins/cmd/errdetect/diagnose.go](../internal/plugins/cmd/errdetect/diagnose.go)), which grants `deployments/packages`, reserved for the `/v1/packages/` routes of the proxy, while `/v1/images/`, plugins included, is authorized with `deployments/cli-binary`, which of the proxy's roles only `d8:registry-packages-proxy:cli-download` grants (§4). The diagnostic also gives the wrong wait ([self-update.md](self-update.md#14-known-deviations) §14.2). The discovery and `404` diagnostics share the flaws of self-update.md §14.5 and §14.3: a denied `get` on the Ingress is described as an unreachable API server or an invalid certificate, and a `404` caused by an index without the client's platform as an unpublished plugin. The diagnostics were reproduced against the fake; which role grants what is established from the RBAC templates of deckhouse `main`, not by running.
 5. Per-platform tags are understood only for display. `SplitPlatform` ([plugins/platform.go](../internal/plugins/platform.go)) recognizes `<version>-<os>-<arch>` in `versions` and its current marker and in the `LATEST` column that `list` prints with `--source`, while selection, `--version`, the idempotency check, the installed half of `list` and `d8 dist status` use raw tags and versions. With `bar` published only as the single images `v0.0.34-darwin-arm64`, `v0.0.34-linux-amd64` and `v0.0.34-windows-amd64`, `versions bar` listed `v0.0.34` with the platforms `windows/amd64, linux/amd64, darwin/arm64`; `install bar` on linux/amd64 took `v0.0.34-windows-amd64`, the highest by SemVer precedence, and failed its smoke test with `exec format error`; `install bar --version v0.0.34` got `404`; and after `install bar --version v0.0.34-linux-amd64`, every plain `install bar` took the windows tag again and failed. Published as single-child indexes instead, the windows tag fails with `404` for `?platform=linux-amd64`. `versions` also places such a release after its own pre-releases, which sort between the platform tags (§2.2): `v1.0.0-rc.1` came before `v1.0.0` with `linux/amd64, darwin/arm64`. A binary that reports its per-platform version, `v1.0.0-linux-amd64` for the tag `v1.0.0` (the case `InstalledVersionOrNil` strips), never counts as already installed at its tag, so every install downloads it again.

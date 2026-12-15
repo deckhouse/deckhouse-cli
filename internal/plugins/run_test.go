@@ -18,6 +18,8 @@ package plugins
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -27,6 +29,7 @@ import (
 
 	"github.com/deckhouse/deckhouse-cli/internal"
 	"github.com/deckhouse/deckhouse-cli/internal/plugins/requirements"
+	"github.com/deckhouse/deckhouse-cli/internal/rpp"
 	"github.com/deckhouse/deckhouse-cli/pkg/diagnostic"
 )
 
@@ -154,4 +157,50 @@ func TestEnsurePluginRequirementsPassesWhenSatisfied(t *testing.T) {
 	}
 
 	assert.NoError(t, m.ensurePluginRequirements(context.Background(), contract))
+}
+
+func TestRunInstalledFetchesOnceAndRuns(t *testing.T) {
+	m := testManager()
+	m.pluginDirectory = t.TempDir()
+	output := filepath.Join(m.pluginDirectory, "output")
+	t.Setenv("PLUGIN_OUTPUT", output)
+	src := &fakeInstallSource{
+		tags:     []string{"v1.0.0"},
+		contract: &internal.Plugin{Name: "my-tool", Version: "v1.0.0"},
+		extract: func(dest string) error {
+			return os.WriteFile(dest, []byte(`#!/bin/sh
+if [ "$1" = "--version" ]; then echo v1.0.0; else echo "$1" >> "$PLUGIN_OUTPUT"; fi
+`), 0o755)
+		},
+	}
+	m.service = src
+	require.NoError(t, m.RunInstalled(context.Background(), "my-tool", []string{"first"}))
+	m = &Manager{pluginDirectory: m.pluginDirectory, logger: m.logger}
+	require.NoError(t, m.RunInstalled(context.Background(), "my-tool", []string{"second"}))
+	assert.Equal(t, []string{"my-tool"}, src.listedTags)
+	got, err := os.ReadFile(output)
+	require.NoError(t, err)
+	assert.Equal(t, "first\nsecond\n", string(got))
+}
+
+type lookupFailure struct {
+	fakeInstallSource
+	err error
+}
+
+func (s lookupFailure) ListPluginTags(context.Context, string) ([]string, error) {
+	return nil, s.err
+}
+
+func TestRunInstalledLookupErrors(t *testing.T) {
+	for _, tc := range []struct{ lookup, want error }{
+		{nil, ErrPluginNotFound},
+		{rpp.ErrNotFound, ErrPluginNotFound},
+		{rpp.ErrForbidden, rpp.ErrForbidden},
+	} {
+		m := testManager()
+		m.pluginDirectory = t.TempDir()
+		m.service = &lookupFailure{err: tc.lookup}
+		require.ErrorIs(t, m.RunInstalled(context.Background(), "my-tool", nil), tc.want)
+	}
 }

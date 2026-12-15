@@ -24,7 +24,7 @@ machinery/commands split `internal/selfupdate` / `internal/dist/cmd` uses.
 | `d8 dist plugins versions <name>` | List published versions of a plugin by name and mark the installed version. For older releases with platform-specific tags, the output groups platforms by version. |
 | `d8 dist plugins contract <name>` | show a plugin's contract |
 | `d8 dist plugins remove <name>` | remove an installed plugin |
-| `d8 <name> ...` | Run an installed plugin that overrides a registered command. |
+| `d8 <name> ...` | Run a plugin by name. For an unknown command, d8 installs the plugin on first use. |
 
 ## Overriding a built-in command
 
@@ -32,7 +32,7 @@ A handful of top-level commands are **overridable**: `delivery-kit`, `data`, `sn
 
 Details worth knowing:
 
-- **First use.** Install a plugin explicitly, for example with `d8 dist plugins install system`. Until installation, `d8 system` runs the built-in command. An installed plugin with a new name needs a corresponding command in d8 to run as `d8 <name>`.
+- **First use.** Install a plugin explicitly, for example with `d8 dist plugins install system`. Until installation, `d8 system` runs the built-in command. For a valid plugin name that matches no command or alias, `d8 <name>` runs the local copy or automatically installs and runs the plugin through the proxy, even with `--help`. A typo that matches a published plugin will execute it.
 - **Canonical names only.** A plugin must match the command's own name, never one of its aliases - there is no `dk` plugin, only `delivery-kit`. The built-in's aliases carry over to the wrapper, so `d8 dk` and `d8 s` keep working after an override.
 - **Lookup.** At startup d8 searches the root configured by `DECKHOUSE_CLI_PATH` (default `/opt/deckhouse/lib/deckhouse-cli`) and `~/.deckhouse-cli` for each plugin. If a name appears in both, the configured root wins. The `--plugins-dir` flag applies to management commands only.
 - **Dependency bookkeeping.** `delivery-kit` and `package` satisfy a plugin's dependency on that name while they ship as built-ins. Once a plugin takes one over, the name drops off that list and the dependency resolves against the real plugin, version constraints included.

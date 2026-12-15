@@ -31,6 +31,7 @@ import (
 	"github.com/deckhouse/deckhouse-cli/internal"
 	d8flags "github.com/deckhouse/deckhouse-cli/internal/plugins/flags"
 	"github.com/deckhouse/deckhouse-cli/internal/plugins/layout"
+	"github.com/deckhouse/deckhouse-cli/internal/rpp"
 )
 
 // pluginStopGracePeriod is how long a plugin gets to exit after SIGTERM
@@ -54,6 +55,9 @@ func ProvidesEnv(name string) bool {
 	return name == envKubeconfig || name == envPluginsCaller
 }
 
+// ErrPluginNotFound means the requested plugin has no published tags.
+var ErrPluginNotFound = errors.New("plugin not found")
+
 // RunInstalled ensures the plugin is installed, enforces its contract
 // requirements, then execs its binary with args. stdin/stdout/stderr are inherited;
 // the contract's requested env vars are injected.
@@ -66,8 +70,21 @@ func (m *Manager) RunInstalled(ctx context.Context, pluginName string, args []st
 	if !installed {
 		// The plugin source is needed only to install; initialize it lazily so an
 		// already-installed plugin is exec'd without any registry/cluster round-trip.
-		if err := m.InitPluginServices(ctx); err != nil {
-			return fmt.Errorf("init plugin services: %w", err)
+		if m.service == nil {
+			if err := m.InitPluginServices(ctx); err != nil {
+				return fmt.Errorf("init plugin services: %w", err)
+			}
+		}
+
+		// Only a missing tag list means an unknown command. Later 404s (manifest,
+		// binary or dependency) are install failures. InstallPlugin reuses these tags.
+		tags, err := m.listTags(ctx, pluginName)
+		if errors.Is(err, rpp.ErrNotFound) || (err == nil && len(tags) == 0) {
+			return fmt.Errorf("%w: %s", ErrPluginNotFound, pluginName)
+		}
+
+		if err != nil {
+			return fmt.Errorf("look up plugin %q: %w", pluginName, err)
 		}
 
 		fmt.Println("Not installed, installing...")

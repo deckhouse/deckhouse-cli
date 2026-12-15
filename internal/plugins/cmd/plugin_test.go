@@ -17,10 +17,13 @@ limitations under the License.
 package pluginscmd
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -28,6 +31,7 @@ import (
 
 	"github.com/deckhouse/deckhouse-cli/internal"
 	"github.com/deckhouse/deckhouse-cli/internal/plugins/flags"
+	rppflags "github.com/deckhouse/deckhouse-cli/internal/rpp/flags"
 )
 
 func TestWithContractHelp(t *testing.T) {
@@ -76,4 +80,74 @@ func TestNewPluginCommandReturnsCommandWhenInstallRootFails(t *testing.T) {
 	cmd := NewPluginCommand("system", "Operate system options", []string{"s"}, dkplog.NewNop())
 	require.NotNil(t, cmd, "a failed install root must not yield a nil command (nil panics cobra.AddCommand)")
 	assert.Equal(t, "system", cmd.Use)
+}
+
+func TestRegisterFallbackPreservesCommands(t *testing.T) {
+	root := &cobra.Command{Use: "d8"}
+	root.AddCommand(&cobra.Command{Use: "system", Aliases: []string{"s"}})
+	for _, args := range [][]string{nil, {"system", "missing"}, {"s"}, {"help"}, {"completion"}, {"__complete"}, {"--version"}, {"../bad"}} {
+		RegisterFallback(root, args, nil, nil, dkplog.NewNop())
+		require.Len(t, root.Commands(), 1, "%v", args)
+	}
+}
+
+func TestRegisterFallbackRunsInstalledPlugin(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "plugins", "my-tool", "current")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(`#!/bin/sh
+printf '%s\n' "$@" > "$ARGS_FILE"
+`), 0o755))
+	output := filepath.Join(dir, "args")
+	t.Setenv("ARGS_FILE", output)
+
+	root := &cobra.Command{Use: "d8"}
+	root.AddCommand(&cobra.Command{Use: "system"})
+	args := []string{"my-tool", "run", "--help", "--foo", "a b", "--", "-x"}
+	RegisterFallback(root, args, map[string]string{"my-tool": dir}, nil, dkplog.NewNop())
+	root.SetArgs(args)
+	require.NoError(t, root.Execute())
+	got, err := os.ReadFile(output)
+	require.NoError(t, err)
+	assert.Equal(t, "run\n--help\n--foo\na b\n--\n-x\n", string(got))
+}
+
+func TestRegisterFallbackUnknownCommand(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/v1/images/deckhouse-cli/plugins/sytem/tags", r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	dir, config := flags.DeckhousePluginsDir, flags.Kubeconfig
+	endpoint, insecure := rppflags.Endpoint, rppflags.InsecureSkipTLSVerify
+	t.Cleanup(func() {
+		flags.DeckhousePluginsDir, flags.Kubeconfig = dir, config
+		rppflags.Endpoint, rppflags.InsecureSkipTLSVerify = endpoint, insecure
+	})
+	flags.DeckhousePluginsDir = t.TempDir()
+	flags.Kubeconfig = filepath.Join(flags.DeckhousePluginsDir, "config")
+	rppflags.Endpoint, rppflags.InsecureSkipTLSVerify = srv.URL, true
+	require.NoError(t, os.WriteFile(flags.Kubeconfig, []byte(`apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster: {server: https://localhost}
+users:
+- name: test
+  user: {token: test}
+contexts:
+- name: test
+  context: {cluster: test, user: test}
+current-context: test
+`), 0o600))
+
+	root := &cobra.Command{Use: "d8", SilenceErrors: true, SilenceUsage: true}
+	root.AddCommand(&cobra.Command{Use: "system", Run: func(*cobra.Command, []string) {}})
+	args := []string{"sytem", "--custom"}
+	RegisterFallback(root, args, nil, nil, dkplog.NewNop())
+	root.SetArgs(args)
+	err := root.Execute()
+	require.ErrorContains(t, err, `unknown command "sytem" for "d8"`)
+	assert.ErrorContains(t, err, "system")
 }

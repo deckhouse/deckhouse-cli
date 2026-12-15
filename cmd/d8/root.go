@@ -235,6 +235,8 @@ func (r *RootCommand) registerCommands() {
 	r.cmd.AddCommand(commands.NewHelpJSONCommand(r.cmd))
 
 	r.cmd.AddCommand(distcmd.NewCommand(r.logger.Named("dist-command"), builtinDeps))
+
+	pluginscmd.RegisterFallback(r.cmd, os.Args[1:], installed, builtinDeps, r.logger)
 }
 
 // installedPlugins maps each installed plugin name to the root holding it: the

@@ -16,6 +16,7 @@ limitations under the License.
 package pluginscmd
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -142,4 +143,50 @@ func withContractHelp(long string, contract *internal.Plugin) string {
 	}
 
 	return b.String()
+}
+
+// RegisterFallback adds a wrapper only for the requested, otherwise unknown
+// top-level name. Cobra can then forward even flags it doesn't recognize.
+func RegisterFallback(root *cobra.Command, args []string, installed map[string]string, builtinDeps []string, logger *dkplog.Logger) {
+	if len(args) == 0 || plugins.ValidatePluginName(args[0]) != nil {
+		return
+	}
+
+	name := args[0]
+	// Cobra adds these commands later, in ExecuteC.
+	if name == "help" || name == "completion" {
+		return
+	}
+
+	_, _, unknown := root.Find(args[:1])
+	if unknown == nil {
+		return
+	}
+
+	cmd := &cobra.Command{
+		Use:                name,
+		DisableFlagParsing: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			manager := plugins.NewManager(logger.Named(name + "-command"))
+			manager.SetBuiltinCommands(builtinDeps)
+
+			if dir := installed[name]; dir != "" {
+				manager.SetDirectory(dir)
+			} else if err := manager.EnsureInstallRoot(); err != nil {
+				return fmt.Errorf("prepare plugin directory: %w", err)
+			}
+
+			err := manager.RunInstalled(cmd.Context(), name, args)
+			switch {
+			case err == nil:
+				return nil
+			case errors.Is(err, plugins.ErrPluginNotFound):
+				return fmt.Errorf("%w", unknown)
+			default:
+				return fmt.Errorf("run plugin %q: %w", name, err)
+			}
+		},
+	}
+	wrapProxyDiagnostics(cmd)
+	root.AddCommand(cmd)
 }
