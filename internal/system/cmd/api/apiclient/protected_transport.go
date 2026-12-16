@@ -31,32 +31,34 @@ import (
 	"k8s.io/client-go/transport"
 )
 
-const kubeRBACProxyServerName = "deckhouse-kube-rbac-proxy.d8-system.svc"
+// controllerAPIServerName is the DNS name in the serving certificate that all controller replicas share.
+// A replica is reached by its Pod IP, so its certificate is verified against this name.
+const controllerAPIServerName = "deckhouse-kube-rbac-proxy.d8-system.svc"
 
-// RBACProxyTransport reaches the controller API through the Pod's HTTPS port,
-// where each request is checked against Kubernetes RBAC.
-// It presents kubeconfig credentials and verifies the serving certificate of that port.
-type RBACProxyTransport struct {
+// ProtectedTransport connects over HTTPS to the controller container's "self" port (default 4222).
+// The controller checks each request against Kubernetes RBAC.
+// It presents kubeconfig credentials and verifies the controller's serving certificate.
+type ProtectedTransport struct {
 	httpClient *http.Client
 	endpoint   *url.URL
 }
 
-// NewRBACProxyTransport targets an HTTPS origin, such as https://<pod-ip>:4204.
+// NewProtectedTransport targets an HTTPS origin, such as https://<pod-ip>:4222.
 // caPEM contains the CA of that origin, which can differ from the API server CA.
 // The request context and config.Timeout bound requests, including long profiles.
-func NewRBACProxyTransport(config *rest.Config, endpoint string, caPEM []byte) (*RBACProxyTransport, error) {
+func NewProtectedTransport(config *rest.Config, endpoint string, caPEM []byte) (*ProtectedTransport, error) {
 	if config == nil {
 		return nil, errors.New("kubeconfig REST configuration is required")
 	}
 
-	proxyURL, err := url.Parse(endpoint)
+	endpointURL, err := url.Parse(endpoint)
 	if err != nil {
 		return nil, fmt.Errorf("parse protected controller API endpoint: %w", err)
 	}
 
-	if proxyURL.Scheme != "https" || proxyURL.Hostname() == "" || proxyURL.User != nil ||
-		(proxyURL.Path != "" && proxyURL.Path != "/") || proxyURL.RawQuery != "" ||
-		proxyURL.ForceQuery || proxyURL.Fragment != "" || proxyURL.Opaque != "" {
+	if endpointURL.Scheme != "https" || endpointURL.Hostname() == "" || endpointURL.User != nil ||
+		(endpointURL.Path != "" && endpointURL.Path != "/") || endpointURL.RawQuery != "" ||
+		endpointURL.ForceQuery || endpointURL.Fragment != "" || endpointURL.Opaque != "" {
 		return nil, errors.New("protected controller API endpoint must be an HTTPS origin without credentials, path, query or fragment")
 	}
 
@@ -86,14 +88,14 @@ func NewRBACProxyTransport(config *rest.Config, endpoint string, caPEM []byte) (
 	transportConfig.TLS.CAFile = ""
 	transportConfig.TLS.CAData = bytes.Clone(caPEM)
 	transportConfig.TLS.Insecure = false
-	transportConfig.TLS.ServerName = kubeRBACProxyServerName
+	transportConfig.TLS.ServerName = controllerAPIServerName
 
 	roundTripper, err := transport.New(transportConfig)
 	if err != nil {
 		return nil, fmt.Errorf("create protected controller API transport: %w", err)
 	}
 
-	return &RBACProxyTransport{
+	return &ProtectedTransport{
 		httpClient: &http.Client{
 			Transport: roundTripper,
 			Timeout:   config.Timeout,
@@ -102,13 +104,13 @@ func NewRBACProxyTransport(config *rest.Config, endpoint string, caPEM []byte) (
 				return http.ErrUseLastResponse
 			},
 		},
-		endpoint: proxyURL,
+		endpoint: endpointURL,
 	}, nil
 }
 
-// Get prefixes an escaped controller path with /controller and preserves the response.
+// Get requests the escaped controller path as given and preserves the response.
 // Authentication failures and redirects are returned without a fallback transport.
-func (t *RBACProxyTransport) Get(ctx context.Context, path string, query url.Values) (*Response, error) {
+func (t *ProtectedTransport) Get(ctx context.Context, path string, query url.Values) (*Response, error) {
 	route, err := url.ParseRequestURI(path)
 	if err != nil || !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
 		return nil, errors.New("controller path must be an absolute URL path")
@@ -125,13 +127,8 @@ func (t *RBACProxyTransport) Get(ctx context.Context, path string, query url.Val
 	}
 
 	requestURL := *t.endpoint
-	requestURL.Path = "/controller" + route.Path
-
-	requestURL.RawPath = ""
-	if route.RawPath != "" {
-		requestURL.RawPath = "/controller" + route.RawPath
-	}
-
+	requestURL.Path = route.Path
+	requestURL.RawPath = route.RawPath
 	requestURL.RawQuery = query.Encode()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL.String(), nil)

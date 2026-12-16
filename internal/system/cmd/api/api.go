@@ -42,10 +42,11 @@ var apiLong = templates.LongDesc(`
 Query the runtime API of the Deckhouse controller (/api/v1).
 
 The controller serves the API only when it runs Module v2
-(DECKHOUSE_ENABLE_MODULE_V2=true). A protected controller API is reached over
-HTTPS on the Pod's own port with the current kubeconfig identity. Pods with
-a Pod-IP listener use the Kubernetes pods/proxy subresource. The controller does
-not serve the packages routes over HTTP yet, so those commands answer 404.
+(DECKHOUSE_ENABLE_MODULE_V2=true). A protected controller API
+(enableProtectedControllerAPI) is reached over HTTPS at the Pod IP with the
+current kubeconfig identity. An unprotected one is reached through the
+Kubernetes pods/proxy subresource. The controller does not serve the packages
+routes over HTTP yet, so those commands answer 404.
 
 © Flant JSC 2026`)
 

@@ -47,35 +47,35 @@ import (
 
 const commandTestBearerToken = "dh-test-secret-0123456789abcdef"
 
-func TestAPICommandUsesRBACProxy(t *testing.T) {
+func TestAPICommandUsesProtectedControllerAPI(t *testing.T) {
 	for _, scenario := range []struct {
-		name         string
-		podName      string
-		args         []string
-		podRequest   string
-		proxyRequest string
-		denyCA       bool
+		name              string
+		podName           string
+		args              []string
+		podRequest        string
+		controllerRequest string
+		denyCA            bool
 	}{
 		{
-			name:         "leader metrics",
-			podName:      "deckhouse-leader",
-			args:         []string{"metrics"},
-			podRequest:   "/api/v1/namespaces/d8-system/pods?labelSelector=app%3Ddeckhouse%2Cleader%3Dtrue",
-			proxyRequest: "/controller/metrics",
+			name:              "leader metrics",
+			podName:           "deckhouse-leader",
+			args:              []string{"metrics"},
+			podRequest:        "/api/v1/namespaces/d8-system/pods?labelSelector=app%3Ddeckhouse%2Cleader%3Dtrue",
+			controllerRequest: "/metrics",
 		},
 		{
-			name:         "named replica and query",
-			podName:      "deckhouse-standby",
-			args:         []string{"--pod", "deckhouse-standby", "get", "/api/v1/queues/dump?name=global&output=yaml"},
-			podRequest:   "/api/v1/namespaces/d8-system/pods/deckhouse-standby",
-			proxyRequest: "/controller/api/v1/queues/dump?name=global&output=yaml",
+			name:              "named replica and query",
+			podName:           "deckhouse-standby",
+			args:              []string{"--pod", "deckhouse-standby", "get", "/api/v1/queues/dump?name=global&output=yaml"},
+			podRequest:        "/api/v1/namespaces/d8-system/pods/deckhouse-standby",
+			controllerRequest: "/api/v1/queues/dump?name=global&output=yaml",
 		},
 		{
-			name:         "escaped path and query",
-			podName:      "deckhouse-leader",
-			args:         []string{"get", "/debug/a%2Fb%25c?x=a%2Bb"},
-			podRequest:   "/api/v1/namespaces/d8-system/pods?labelSelector=app%3Ddeckhouse%2Cleader%3Dtrue",
-			proxyRequest: "/controller/debug/a%2Fb%25c?x=a%2Bb",
+			name:              "escaped path and query",
+			podName:           "deckhouse-leader",
+			args:              []string{"get", "/debug/a%2Fb%25c?x=a%2Bb"},
+			podRequest:        "/api/v1/namespaces/d8-system/pods?labelSelector=app%3Ddeckhouse%2Cleader%3Dtrue",
+			controllerRequest: "/debug/a%2Fb%25c?x=a%2Bb",
 		},
 		{
 			name:       "CA access denied",
@@ -86,23 +86,23 @@ func TestAPICommandUsesRBACProxy(t *testing.T) {
 		},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			var apiRequests, proxyRequests requestLog
-			serverIdentity, proxyCA := newCommandProxyCertificate(t)
-			proxy := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				proxyRequests.add(r.URL.RequestURI())
+			var apiRequests, controllerRequests requestLog
+			serverIdentity, servingCA := newCommandServingCertificate(t)
+			controller := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				controllerRequests.add(r.URL.RequestURI())
 				if r.Header.Get("Authorization") != "Bearer "+commandTestBearerToken {
 					http.Error(w, "missing kubeconfig identity", http.StatusUnauthorized)
 					return
 				}
 				_, _ = w.Write([]byte("controller response\n"))
 			}))
-			proxy.TLS = &tls.Config{Certificates: []tls.Certificate{serverIdentity}, MinVersion: tls.VersionTLS12}
-			proxy.StartTLS()
-			t.Cleanup(proxy.Close)
+			controller.TLS = &tls.Config{Certificates: []tls.Certificate{serverIdentity}, MinVersion: tls.VersionTLS12}
+			controller.StartTLS()
+			t.Cleanup(controller.Close)
 
-			_, portString, err := net.SplitHostPort(proxy.Listener.Addr().String())
+			_, portString, err := net.SplitHostPort(controller.Listener.Addr().String())
 			require.NoError(t, err)
-			proxyPort, err := strconv.Atoi(portString)
+			controllerPort, err := strconv.Atoi(portString)
 			require.NoError(t, err)
 			pod := &corev1.Pod{
 				TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Pod"},
@@ -110,9 +110,15 @@ func TestAPICommandUsesRBACProxy(t *testing.T) {
 				Spec: corev1.PodSpec{
 					HostNetwork: true,
 					Containers: []corev1.Container{{
-						Name:  "deckhouse",
-						Env:   []corev1.EnvVar{{Name: "ADDON_OPERATOR_LISTEN_ADDRESS", Value: "127.0.0.1"}},
-						Ports: []corev1.ContainerPort{{Name: "https", ContainerPort: int32(proxyPort), Protocol: corev1.ProtocolTCP}},
+						Name: "deckhouse",
+						Env: []corev1.EnvVar{
+							{Name: "DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API", Value: "true"},
+							{
+								Name:      "ADDON_OPERATOR_LISTEN_ADDRESS",
+								ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "status.podIP"}},
+							},
+						},
+						Ports: []corev1.ContainerPort{{Name: "self", ContainerPort: int32(controllerPort), Protocol: corev1.ProtocolTCP}},
 					}},
 				},
 				Status: corev1.PodStatus{PodIP: "127.0.0.1"},
@@ -143,14 +149,14 @@ func TestAPICommandUsesRBACProxy(t *testing.T) {
 							Status:   metav1.StatusFailure,
 							Reason:   metav1.StatusReasonForbidden,
 							Code:     http.StatusForbidden,
-							Message:  "reading proxy CA is forbidden",
+							Message:  "reading serving CA is forbidden",
 						})
 						return
 					}
 					_ = json.NewEncoder(w).Encode(&corev1.ConfigMap{
 						TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
 						ObjectMeta: metav1.ObjectMeta{Name: "kube-rbac-proxy-ca.crt", Namespace: "d8-system"},
-						Data:       map[string]string{"ca.crt": string(proxyCA)},
+						Data:       map[string]string{"ca.crt": string(servingCA)},
 					})
 				default:
 					http.NotFound(w, r)
@@ -160,13 +166,13 @@ func TestAPICommandUsesRBACProxy(t *testing.T) {
 
 			out, err := runAuthenticatedAPICommand(t, apiServer, scenario.args...)
 			if scenario.denyCA {
-				require.ErrorContains(t, err, "reading proxy CA is forbidden")
+				require.ErrorContains(t, err, "reading serving CA is forbidden")
 				require.Empty(t, out)
-				require.Empty(t, proxyRequests.take())
+				require.Empty(t, controllerRequests.take())
 			} else {
 				require.NoError(t, err)
 				require.Equal(t, "controller response\n", out)
-				require.Equal(t, []string{scenario.proxyRequest}, proxyRequests.take())
+				require.Equal(t, []string{scenario.controllerRequest}, controllerRequests.take())
 			}
 			require.Equal(t, []string{scenario.podRequest, caRequest}, apiRequests.take(), "no pods/proxy request or extra leader lookup")
 		})
@@ -198,13 +204,13 @@ func runAuthenticatedAPICommand(t *testing.T, apiServer *httptest.Server, args .
 	return out.String(), err
 }
 
-func newCommandProxyCertificate(t *testing.T) (tls.Certificate, []byte) {
+func newCommandServingCertificate(t *testing.T) (tls.Certificate, []byte) {
 	t.Helper()
 	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	ca := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "command test proxy CA"},
+		Subject:               pkix.Name{CommonName: "command test serving CA"},
 		NotBefore:             time.Now().Add(-time.Hour),
 		NotAfter:              time.Now().Add(time.Hour),
 		IsCA:                  true,

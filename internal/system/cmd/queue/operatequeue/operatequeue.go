@@ -21,8 +21,9 @@ const (
 	namespace     = "d8-system"
 	containerName = "deckhouse"
 
-	// The controller serves its debug API over plain HTTP on loopback only
-	// (DEBUG_HTTP_SERVER_ADDR in the deckhouse Deployment).
+	// The port-forward tunnel targets the TCP listener of the debug API. The controller serves it
+	// over plain HTTP on loopback (DEBUG_HTTP_SERVER_ADDR in the deckhouse Deployment)
+	// unless its controller API is protected.
 	debugServerHost = "127.0.0.1"
 	debugServerPort = 9652
 )
@@ -31,14 +32,22 @@ const (
 type fetchFunc func(ctx context.Context) (string, error)
 
 // OperateQueue prints the queue dump at pathFromOption once, or redraws it every second in watch mode.
-// By default the dump is fetched by running curl in the leader pod (pods/exec); with overHTTP the
-// request goes to the debug server through a pods/portforward tunnel instead.
+// By default the dump is fetched by running curl in the leader pod (pods/exec) against the Unix socket
+// of the debug API; with overHTTP the request goes to the debug server through a pods/portforward
+// tunnel instead.
 func OperateQueue(config *rest.Config, kubeCl *kubernetes.Clientset, pathFromOption string, watch, overHTTP bool) error {
 	fetch := func(ctx context.Context) (string, error) {
 		return fetchQueue(ctx, config, kubeCl, pathFromOption)
 	}
 
 	if overHTTP {
+		// Report a protected controller API before entering the watch screen.
+		if watch {
+			if err := requireTunnelSupport(kubeCl); err != nil {
+				return err
+			}
+		}
+
 		tunnel := newDebugTunnel(config, kubeCl)
 		defer tunnel.Close()
 
@@ -66,15 +75,14 @@ func executeQueueCommand(fetch fetchFunc) error {
 }
 
 func fetchQueue(ctx context.Context, config *rest.Config, kubeCl *kubernetes.Clientset, pathFromOption string) (string, error) {
-	fullEndpointURL := fmt.Sprintf("http://%s:%d/queue/%s", debugServerHost, debugServerPort, pathFromOption)
-	getAPI := []string{"curl", fullEndpointURL}
-
-	podName, err := utilk8s.GetDeckhousePod(kubeCl)
+	pod, err := utilk8s.GetDeckhouseLeaderPod(kubeCl)
 	if err != nil {
 		return "", fmt.Errorf("find Deckhouse pod: %w", err)
 	}
 
-	executor, err := utilk8s.ExecInPod(config, kubeCl, getAPI, podName, namespace, containerName)
+	command := utilk8s.DeckhouseDebugAPICommand(pod, "queue/"+pathFromOption)
+
+	executor, err := utilk8s.ExecInPod(config, kubeCl, command, pod.Name, namespace, containerName)
 	if err != nil {
 		return "", fmt.Errorf("prepare command in Deckhouse pod: %w", err)
 	}

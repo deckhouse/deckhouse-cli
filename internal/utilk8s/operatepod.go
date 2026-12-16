@@ -16,22 +16,30 @@ import (
 	"k8s.io/client-go/tools/remotecommand"
 )
 
-func GetDeckhousePod(kubeCl kubernetes.Interface) (string, error) {
+// GetDeckhouseLeaderPod returns the Pod of the leading Deckhouse controller replica.
+func GetDeckhouseLeaderPod(kubeCl kubernetes.Interface) (*v1.Pod, error) {
 	pods, err := kubeCl.CoreV1().Pods("d8-system").List(context.Background(), metav1.ListOptions{
 		LabelSelector: "leader=true",
 	})
 	if err != nil {
-		return "", fmt.Errorf("error listing pods: %w", err)
+		return nil, fmt.Errorf("error listing pods: %w", err)
 	}
 
 	if len(pods.Items) == 0 {
-		return "", errors.New("no pods deckhouse available in namespace d8-system")
+		return nil, errors.New("no pods deckhouse available in namespace d8-system")
 	}
 
-	pod := pods.Items[0]
-	podName := pod.Name
+	return &pods.Items[0], nil
+}
 
-	return podName, nil
+// GetDeckhousePod returns the name of the Pod of the leading Deckhouse controller replica.
+func GetDeckhousePod(kubeCl kubernetes.Interface) (string, error) {
+	pod, err := GetDeckhouseLeaderPod(kubeCl)
+	if err != nil {
+		return "", err
+	}
+
+	return pod.Name, nil
 }
 
 func ExecInPod(config *rest.Config, kubeCl kubernetes.Interface, cmdLine []string, podName string, namespace string, containerName string) (remotecommand.Executor, error) {

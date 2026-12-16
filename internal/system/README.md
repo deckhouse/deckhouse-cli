@@ -89,9 +89,9 @@ Commands in this subtree use one of four access paths. Knowing which a command u
 
 1. **Direct Kubernetes API.** The command reads or writes a specific resource through the API server using your kubeconfig credentials. Used by `get`/`edit` (Secrets in `kube-system`), `module enable`/`disable`/`maintenance` (`ModuleConfig`), `module approve`/`apply-now` (`ModuleRelease`), and `package scan` (`PackageRepositoryOperation`). Requires the corresponding RBAC (get/patch/create on those resources).
 
-2. **Exec into the Deckhouse leader pod.** The command shells into the running controller and either curls the controller's internal self-API at `http://127.0.0.1:9652/...` (`module list`/`values`/`snapshots`, `queue list`/`main`) or runs a battery of diagnostic commands (`collect-debug-info`). The leader pod is located in namespace `d8-system` by the label selector `leader=true`, container `deckhouse`. This path needs RBAC to `create pods/exec` in `d8-system`, and the relevant tools (`curl`, `kubectl`, `deckhouse-controller`, ...) must exist inside that container. If no leader pod is present the command fails with `no pods deckhouse available in namespace d8-system`.
+2. **Exec into the Deckhouse leader pod.** The command shells into the running controller and either curls the controller's internal self-API through its Unix socket, `curl --unix-socket <socket> http://localhost/...` (`module list`/`values`/`snapshots`, `queue list`/`main`), or runs a battery of diagnostic commands (`collect-debug-info`). The socket path is the `DEBUG_UNIX_SOCKET` variable of the container: `/tmp/shell-operator-debug.socket` in the Deckhouse Deployment, or `/var/run/shell-operator/debug.socket` when the variable is not set, as in the initial bootstrap Pod. The socket answers without TLS and authentication whether the controller API is protected (`enableProtectedControllerAPI`) or not. The leader pod is located in namespace `d8-system` by the label selector `leader=true`, container `deckhouse`. This path needs RBAC to `create pods/exec` in `d8-system`, and the relevant tools (`curl`, `kubectl`, `deckhouse-controller`, ...) must exist inside that container. If no leader pod is present the command fails with `no pods deckhouse available in namespace d8-system`.
 
-3. **Port-forward to the Deckhouse leader pod.** `queue list`/`main` with `--http` send the HTTP request to the same self-API at `127.0.0.1:9652` themselves, over the API server's `pods/portforward` subresource (WebSockets, falling back to SPDY, like kubectl), so nothing has to run inside the container. This path needs RBAC to `create pods/portforward` in `d8-system` instead of `pods/exec`; with user-authz that is the separate `portForwarding` switch, while exec comes with the `PrivilegedUser` level. The leader pod is found the same way as for exec. `pods/proxy` cannot replace it: the self-API listens on loopback only, and the kube-rbac-proxy that publishes it on port 4204 never receives your token, because the API server drops the `Authorization` header before proxying.
+3. **Port-forward to the Deckhouse leader pod.** `queue list`/`main` with `--http` send the HTTP request to the TCP listener of the same self-API at `127.0.0.1:9652` themselves, over the API server's `pods/portforward` subresource (WebSockets, falling back to SPDY, like kubectl), so nothing has to run inside the container. This path needs RBAC to `create pods/portforward` in `d8-system` instead of `pods/exec`; with user-authz that is the separate `portForwarding` switch, while exec comes with the `PrivilegedUser` level. The leader pod is found the same way as for exec. This path works only with an unprotected controller API. With `enableProtectedControllerAPI` the controller does not serve the self-API over plain HTTP on loopback, so when the `deckhouse` container has `DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API=true` the command fails before opening the tunnel and points to the default exec mode. `pods/proxy` cannot replace it: the self-API listens on loopback only, and the kube-rbac-proxy that publishes it on port 4204 never receives your token, because the API server drops the `Authorization` header before proxying.
 
 4. **Pod log stream.** `logs` reads the leader pod's `deckhouse` container log through the Kubernetes log API (not an exec).
 
@@ -198,7 +198,7 @@ Note that `--dry-run` still contacts the cluster: the target `PackageRepository`
 
 ## Queues: `queue`
 
-Dump the controller's reconciliation queues. Both leaves exec into the leader pod and curl the controller self-API, then print its response. With `--http` they reach the same self-API through a port-forward instead of the exec (see [How `d8 system` reaches the cluster](#how-d8-system-reaches-the-cluster)); the output is the same.
+Dump the controller's reconciliation queues. Both leaves exec into the leader pod and curl the controller self-API, then print its response. With `--http` they reach the same self-API through a port-forward instead of the exec (see [How `d8 system` reaches the cluster](#how-d8-system-reaches-the-cluster)); the output is the same. `--http` is not available with a protected controller API.
 
 ### `d8 system queue list`
 
@@ -207,7 +207,7 @@ Dump the controller's reconciliation queues. Both leaves exec into the leader po
 | `--output` | `-o` | string | `text` | Output format: `text`, `yaml`, or `json`. |
 | `--show-empty` | `-e` | bool | `false` | Include empty queues. |
 | `--watch` | `-w` | bool | `false` | Continuously re-render the queue in place. |
-| `--http` | | bool | `false` | Fetch through a `pods/portforward` tunnel instead of exec into the pod. |
+| `--http` | | bool | `false` | Fetch through a `pods/portforward` tunnel instead of exec into the pod. Not available with a protected controller API. |
 
 `--watch` is a full-screen view that refreshes about once a second until you press `Ctrl+C`; it is only valid with `--output text` (combining it with `json`/`yaml` is rejected up front). With `--http` the watch keeps one port-forward connection open and reconnects, finding the leader pod again, after a failed refresh.
 
@@ -281,19 +281,21 @@ The pod list is the entire payload of this archive, so the command fails (and wr
 
 `d8 system api` covers the runtime API of the Deckhouse controller, one leaf per route. The command is hidden from help because the API exists only when the controller runs Module v2 (`DECKHOUSE_ENABLE_MODULE_V2=true`, the `enableModuleV2` setting). Without it the same port is served by addon-operator: `healthz`, `readyz` and `metrics` still answer, `/api/v1/...` and `/endpoints` answer 404.
 
-The command selects the leader pod, or the replica named by `--pod`, through the Kubernetes API. It chooses a transport from `ADDON_OPERATOR_LISTEN_ADDRESS` in that pod's `deckhouse` container:
+The command selects the leader pod, or the replica named by `--pod`, through the Kubernetes API. It chooses a transport from two environment variables of that pod's `deckhouse` container: `DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API`, which carries the `enableProtectedControllerAPI` setting of the `deckhouse` module, and `ADDON_OPERATOR_LISTEN_ADDRESS`:
 
 | Pod configuration | Connection |
 |---|---|
-| `valueFrom.fieldRef.fieldPath: status.podIP` | Legacy HTTP listener through Kubernetes `pods/proxy`, port `self` (normally 4222). No proxy CA lookup is needed. |
-| `value: "127.0.0.1"` and a port named `https` in the Pod | Direct HTTPS to the Pod IP and that port (normally 4204), with the `/controller/` prefix. The controller serves the port itself; a proxy container may own it instead. Requires `hostNetwork: true`. |
-| Loopback listener without an `https` port, as in the initial bootstrap Pod | The command reports that the protected network endpoint is not configured yet. |
+| Protection is `false` or the variable is absent; the listen address is `valueFrom.fieldRef.fieldPath: status.podIP` | Plain HTTP through Kubernetes `pods/proxy`, port `self` (normally 4222). No serving CA lookup is needed. |
+| Protection is `true`; the listen address is `valueFrom.fieldRef.fieldPath: status.podIP` | Direct HTTPS to the Pod IP and the port `self` of the `deckhouse` container (4222 when the port is not declared). The controller serves it itself, and the request paths are the same as through `pods/proxy`. |
+| The listen address is `value: "127.0.0.1"`, as in the initial bootstrap Pod | The command reports that the controller API is not reachable yet. |
 
-For protected pods, the client reads the public serving CA from ConfigMap `d8-system/kube-rbac-proxy-ca.crt`, key `ca.crt`. It verifies the server name `deckhouse-kube-rbac-proxy.d8-system.svc` and presents the current kubeconfig identity using a bearer token, client certificate, or exec credentials. The workstation must have network access to the Pod/node IP. Kubernetes API access alone does not provide this connectivity.
+The `https` port (4204) of the `kube-rbac-proxy` sidecar serves only the classic debug API. The command never uses it for the controller API.
 
-Permissions are checked independently: `list pods` to find the leader or `get pods` for `--pod`; `get configmaps` for the named serving CA; and the route permission of the protected endpoint. In namespace `d8-system`, the metrics route checks `get` on `apps/deployments/prometheus-metrics` named `deckhouse`; API and pprof routes check `get` on `apps/deployments/http` named `debugSrv`. Exact probe routes are excluded from that authorization, but pod selection and CA discovery still require Kubernetes access. Legacy pods retain the `get pods/proxy` requirement.
+For protected pods, the client reads the public serving CA from ConfigMap `d8-system/kube-rbac-proxy-ca.crt`, key `ca.crt`. It verifies the server name `deckhouse-kube-rbac-proxy.d8-system.svc` and presents the current kubeconfig identity using a bearer token, client certificate, or exec credentials. The workstation must have network access to the Pod/node IP. Kubernetes API access alone does not provide this connectivity: `pods/proxy` sends plain HTTP to the port and does not forward the caller's credentials.
 
-Unknown listener configurations are rejected, and so is a Pod that declares different `https` ports. TLS/authentication/authorization errors and redirects never trigger a fallback to another transport. Kubeconfig impersonation and custom transports are unsupported for the protected endpoint. An old CLI using only `pods/proxy` cannot reach a controller whose listener is loopback-only.
+Permissions are checked independently: `list pods` to find the leader or `get pods` for `--pod`; `get configmaps` for the named serving CA; and the route permission of the protected endpoint. In namespace `d8-system`, the metrics route checks `get` on `apps/deployments/prometheus-metrics` named `deckhouse`; API and pprof routes check `get` on `apps/deployments/http` named `debugSrv`. Exact probe routes are excluded from that authorization, but pod selection and CA discovery still require Kubernetes access. Unprotected pods require `get pods/proxy` instead of the CA and route permissions.
+
+Unknown protection or listener configurations are rejected. TLS/authentication/authorization errors and redirects never trigger a fallback to another transport. Kubeconfig impersonation and custom transports are unsupported for the protected endpoint. A CLI that uses only `pods/proxy` cannot reach a protected controller API: it gets `HTTP 400: Client sent an HTTP request to an HTTPS server`.
 
 This section describes the built-in command. An installed `system` plugin can replace that command tree; its command set and version are managed separately.
 

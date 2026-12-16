@@ -29,6 +29,6 @@ func AddFlags(flagSet *pflag.FlagSet) {
 	flagSet.Bool(
 		"http",
 		false,
-		"Query the Deckhouse debug server through a Kubernetes API port-forward instead of exec into the pod. Needs pods/portforward, not pods/exec.",
+		"Query the Deckhouse debug server through a Kubernetes API port-forward instead of exec into the pod. Needs pods/portforward, not pods/exec. Not available with a protected controller API.",
 	)
 }

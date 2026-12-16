@@ -37,13 +37,20 @@ import (
 	"github.com/deckhouse/deckhouse-cli/internal/utilk8s"
 )
 
-// remoteErrorWait bounds the wait for the kubelet's explanation after a request fails. The kubelet
-// reports a refused connection at once; the CRI gives a half-closed forward one second to drain.
-const remoteErrorWait = 2 * time.Second
+const (
+	// remoteErrorWait bounds the wait for the kubelet's explanation after a request fails. The kubelet
+	// reports a refused connection at once; the CRI gives a half-closed forward one second to drain.
+	remoteErrorWait = 2 * time.Second
+
+	// protectedControllerAPIEnv carries the enableProtectedControllerAPI setting of the deckhouse module.
+	protectedControllerAPIEnv = "DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API"
+)
 
 // debugTunnel sends HTTP requests to the controller's debug server through the pods/portforward
 // subresource of the Deckhouse leader pod. The server listens on loopback only, so pods/proxy
 // cannot reach it, while port-forwarding dials localhost inside the pod's network namespace.
+// A controller with a protected controller API does not serve plain HTTP there, so the tunnel
+// is refused for it.
 type debugTunnel struct {
 	dial func() (httpstream.Connection, error)
 
@@ -205,13 +212,55 @@ func roundTrip(ctx context.Context, stream io.ReadWriter, path string) (string, 
 	return string(body), nil
 }
 
+// requirePlainDebugServer checks that the debug server of pod can be reached through the tunnel:
+// over plain HTTP on loopback. A controller with a protected controller API does not serve it that way.
+func requirePlainDebugServer(pod *corev1.Pod) error {
+	for _, container := range pod.Spec.Containers {
+		if container.Name != containerName {
+			continue
+		}
+
+		for _, env := range container.Env {
+			if env.Name == protectedControllerAPIEnv && env.Value == "true" {
+				return fmt.Errorf(
+					"--http cannot be used with a protected controller API (enableProtectedControllerAPI): "+
+						"pod %s/%s does not serve the debug API over plain HTTP on loopback in this mode; "+
+						"run the command without --http to use the default exec mode",
+					pod.Namespace, pod.Name,
+				)
+			}
+		}
+	}
+
+	return nil
+}
+
+// requireTunnelSupport fails when the debug server of the current leader pod cannot be reached
+// through the tunnel. A failed leader lookup is not reported here: the fetch reports it,
+// and a watch keeps waiting for a leader.
+func requireTunnelSupport(kubeCl kubernetes.Interface) error {
+	pod, err := utilk8s.GetDeckhouseLeaderPod(kubeCl)
+	if err != nil {
+		return nil
+	}
+
+	return requirePlainDebugServer(pod)
+}
+
 // dialLeaderPod opens a port-forward connection to the Deckhouse leader pod. Like kubectl, it
 // tunnels over WebSockets and falls back to SPDY when the API server cannot upgrade to them.
+// It refuses a leader whose debug server the tunnel cannot reach.
 func dialLeaderPod(config *rest.Config, kubeCl kubernetes.Interface) (httpstream.Connection, error) {
-	podName, err := utilk8s.GetDeckhousePod(kubeCl)
+	pod, err := utilk8s.GetDeckhouseLeaderPod(kubeCl)
 	if err != nil {
 		return nil, fmt.Errorf("find Deckhouse pod: %w", err)
 	}
+
+	if err := requirePlainDebugServer(pod); err != nil {
+		return nil, err
+	}
+
+	podName := pod.Name
 
 	portForwardURL := kubeCl.CoreV1().RESTClient().Post().
 		Resource("pods").

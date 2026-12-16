@@ -31,13 +31,21 @@ import (
 )
 
 const (
-	addonOperatorListenAddressEnv       = "ADDON_OPERATOR_LISTEN_ADDRESS"
-	httpsPortName                       = "https"
-	kubeRBACProxyServingCAConfigMapName = "kube-rbac-proxy-ca.crt"
+	addonOperatorListenAddressEnv = "ADDON_OPERATOR_LISTEN_ADDRESS"
+	// protectedControllerAPIEnv carries the enableProtectedControllerAPI setting of the deckhouse module.
+	protectedControllerAPIEnv = "DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API"
+	// defaultControllerAPIPort is the API port of a controller container that declares no "self" port.
+	defaultControllerAPIPort = 4222
+	// controllerAPIServingCAConfigMapName names the ConfigMap that publishes the CA
+	// of the controller's serving certificate.
+	controllerAPIServingCAConfigMapName = "kube-rbac-proxy-ca.crt"
 )
 
 // NewForPod creates a controller API client for the selected Pod.
-// Its listener configuration selects the protected HTTPS port or legacy pods/proxy.
+// The controller container of the Pod selects the transport:
+//   - a protected API is reached over HTTPS at the Pod IP with the kubeconfig identity;
+//   - an unprotected API is reached over plain HTTP through pods/proxy.
+//
 // Connection and authorization failures never switch transports.
 func NewForPod(
 	ctx context.Context,
@@ -49,12 +57,21 @@ func NewForPod(
 		return nil, errors.New("kubeconfig REST configuration is required")
 	}
 
-	viaRBACProxy, err := controllerAPIRequiresRBACProxy(pod)
+	controller, err := controllerContainer(pod)
 	if err != nil {
 		return nil, err
 	}
 
-	if !viaRBACProxy {
+	protected, err := controllerAPIProtected(pod, controller)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := requirePodIPListener(pod, controller); err != nil {
+		return nil, err
+	}
+
+	if !protected {
 		proxy, err := NewProxyTransport(config, kubeCl, pod)
 		if err != nil {
 			return nil, err
@@ -63,114 +80,134 @@ func NewForPod(
 		return New(proxy), nil
 	}
 
-	endpoint, err := controllerRBACProxyEndpoint(pod)
+	// pods/proxy cannot reach a protected API: the API server sends plain HTTP
+	// to the Pod and does not forward the caller's credentials.
+	endpoint, err := protectedControllerAPIEndpoint(pod, controller)
 	if err != nil {
 		return nil, err
 	}
 
-	caPEM, err := loadRBACProxyServingCA(ctx, kubeCl)
+	caPEM, err := loadControllerAPIServingCA(ctx, kubeCl)
 	if err != nil {
 		return nil, err
 	}
 
-	proxy, err := NewRBACProxyTransport(config, endpoint, caPEM)
+	protectedTransport, err := NewProtectedTransport(config, endpoint, caPEM)
 	if err != nil {
 		return nil, fmt.Errorf("configure controller API access for pod %s/%s: %w", pod.Namespace, pod.Name, err)
 	}
 
-	return New(proxy), nil
+	return New(protectedTransport), nil
 }
 
-// A Pod-IP listener supports pods/proxy; a loopback listener is reachable only through the Pod's HTTPS port.
-// Unknown templates must not silently select a less restrictive transport.
-func controllerAPIRequiresRBACProxy(pod *corev1.Pod) (bool, error) {
+// controllerContainer returns the controller container of the Pod.
+func controllerContainer(pod *corev1.Pod) (*corev1.Container, error) {
 	if pod == nil {
-		return false, errors.New("controller pod is required")
+		return nil, errors.New("controller pod is required")
 	}
 
-	for _, container := range pod.Spec.Containers {
-		if container.Name != ContainerName {
+	for i := range pod.Spec.Containers {
+		if pod.Spec.Containers[i].Name == ContainerName {
+			return &pod.Spec.Containers[i], nil
+		}
+	}
+
+	return nil, fmt.Errorf("pod %s/%s has no %q container", pod.Namespace, pod.Name, ContainerName)
+}
+
+// controllerAPIProtected reports whether the controller serves its API over HTTPS
+// with Kubernetes authentication and authorization.
+// The controller enables protection only for the literal "true".
+// Without the variable the API is unprotected.
+// Unknown configurations must not silently select the less restrictive transport.
+func controllerAPIProtected(pod *corev1.Pod, controller *corev1.Container) (bool, error) {
+	for _, env := range controller.Env {
+		if env.Name != protectedControllerAPIEnv {
 			continue
 		}
 
-		for _, env := range container.Env {
-			if env.Name != addonOperatorListenAddressEnv {
-				continue
-			}
-
-			if env.ValueFrom == nil && env.Value == "127.0.0.1" {
+		if env.ValueFrom == nil {
+			switch env.Value {
+			case "true":
 				return true, nil
+			case "false", "":
+				return false, nil
 			}
-
-			if env.Value == "" && env.ValueFrom != nil {
-				fieldRef := env.ValueFrom.FieldRef
-				if fieldRef != nil && fieldRef.FieldPath == "status.podIP" {
-					return false, nil
-				}
-			}
-
-			return false, fmt.Errorf("pod %s/%s has an unsupported %s configuration", pod.Namespace, pod.Name, addonOperatorListenAddressEnv)
 		}
 
-		return false, fmt.Errorf("pod %s/%s does not declare %s", pod.Namespace, pod.Name, addonOperatorListenAddressEnv)
+		return false, fmt.Errorf("pod %s/%s has an unsupported %s configuration", pod.Namespace, pod.Name, protectedControllerAPIEnv)
 	}
 
-	return false, fmt.Errorf("pod %s/%s has no %q container", pod.Namespace, pod.Name, ContainerName)
+	return false, nil
 }
 
-// controllerRBACProxyEndpoint returns the HTTPS origin of the protected controller API.
-// The Pod declares it as the port named "https". Any container may own the port:
-// the controller serves it itself, or a proxy container does.
-func controllerRBACProxyEndpoint(pod *corev1.Pod) (string, error) {
-	if !pod.Spec.HostNetwork {
-		return "", fmt.Errorf("pod %s/%s: protected controller API access requires hostNetwork", pod.Namespace, pod.Name)
+// requirePodIPListener checks that the controller API listens on the Pod IP.
+// A loopback listener, as in the bootstrap Pod of the installer, is not reachable from outside the Pod.
+// Unknown configurations must not silently select a transport.
+func requirePodIPListener(pod *corev1.Pod, controller *corev1.Container) error {
+	for _, env := range controller.Env {
+		if env.Name != addonOperatorListenAddressEnv {
+			continue
+		}
+
+		if env.ValueFrom == nil && env.Value == "127.0.0.1" {
+			return fmt.Errorf("pod %s/%s: controller API listens on loopback only, as in the bootstrap Pod; it is not reachable yet", pod.Namespace, pod.Name)
+		}
+
+		if env.Value == "" && env.ValueFrom != nil {
+			fieldRef := env.ValueFrom.FieldRef
+			if fieldRef != nil && fieldRef.FieldPath == "status.podIP" {
+				return nil
+			}
+		}
+
+		return fmt.Errorf("pod %s/%s has an unsupported %s configuration", pod.Namespace, pod.Name, addonOperatorListenAddressEnv)
 	}
 
+	return fmt.Errorf("pod %s/%s does not declare %s", pod.Namespace, pod.Name, addonOperatorListenAddressEnv)
+}
+
+// protectedControllerAPIEndpoint returns the HTTPS origin of the protected controller API:
+// the Pod IP and the "self" port of the controller container.
+// Ports of other containers never serve the controller API.
+func protectedControllerAPIEndpoint(pod *corev1.Pod, controller *corev1.Container) (string, error) {
 	if net.ParseIP(pod.Status.PodIP) == nil {
 		return "", fmt.Errorf("pod %s/%s has no valid Pod IP for the protected controller API", pod.Namespace, pod.Name)
 	}
 
-	var httpsPort int32
+	apiPort := int32(defaultControllerAPIPort)
 
-	for _, container := range pod.Spec.Containers {
-		for _, port := range container.Ports {
-			if port.Name != httpsPortName {
-				continue
-			}
-
-			if port.ContainerPort < 1 || port.ContainerPort > 65535 || (port.Protocol != "" && port.Protocol != corev1.ProtocolTCP) {
-				return "", fmt.Errorf("pod %s/%s: HTTPS port must be TCP in range 1-65535", pod.Namespace, pod.Name)
-			}
-
-			if httpsPort != 0 && httpsPort != port.ContainerPort {
-				return "", fmt.Errorf("pod %s/%s declares more than one HTTPS port", pod.Namespace, pod.Name)
-			}
-
-			httpsPort = port.ContainerPort
+	for _, port := range controller.Ports {
+		if port.Name != selfPortName {
+			continue
 		}
-	}
 
-	if httpsPort == 0 {
-		return "", fmt.Errorf("pod %s/%s: controller API is loopback-only; its HTTPS port is not configured yet", pod.Namespace, pod.Name)
+		if port.ContainerPort < 1 || port.ContainerPort > 65535 || (port.Protocol != "" && port.Protocol != corev1.ProtocolTCP) {
+			return "", fmt.Errorf("pod %s/%s: the %q port of the controller must be TCP in range 1-65535", pod.Namespace, pod.Name, selfPortName)
+		}
+
+		apiPort = port.ContainerPort
+
+		break
 	}
 
 	endpoint := url.URL{
 		Scheme: "https",
-		Host:   net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(int(httpsPort))),
+		Host:   net.JoinHostPort(pod.Status.PodIP, strconv.Itoa(int(apiPort))),
 	}
 
 	return endpoint.String(), nil
 }
 
-func loadRBACProxyServingCA(ctx context.Context, kubeCl kubernetes.Interface) ([]byte, error) {
-	configMap, err := kubeCl.CoreV1().ConfigMaps(Namespace).Get(ctx, kubeRBACProxyServingCAConfigMapName, metav1.GetOptions{})
+func loadControllerAPIServingCA(ctx context.Context, kubeCl kubernetes.Interface) ([]byte, error) {
+	configMap, err := kubeCl.CoreV1().ConfigMaps(Namespace).Get(ctx, controllerAPIServingCAConfigMapName, metav1.GetOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("read the serving CA of the protected controller API from ConfigMap %s/%s: %w", Namespace, kubeRBACProxyServingCAConfigMapName, err)
+		return nil, fmt.Errorf("read the serving CA of the protected controller API from ConfigMap %s/%s: %w", Namespace, controllerAPIServingCAConfigMapName, err)
 	}
 
 	caPEM := configMap.Data["ca.crt"]
 	if caPEM == "" {
-		return nil, fmt.Errorf("ConfigMap %s/%s has no serving CA in ca.crt", Namespace, kubeRBACProxyServingCAConfigMapName)
+		return nil, fmt.Errorf("ConfigMap %s/%s has no serving CA in ca.crt", Namespace, controllerAPIServingCAConfigMapName)
 	}
 
 	return []byte(caPEM), nil

@@ -46,21 +46,21 @@ import (
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
-const rbacProxyTestToken = "dh-test-secret-0123456789abcdef"
+const protectedTestToken = "dh-test-secret-0123456789abcdef"
 
-type proxyTestCA struct {
+type testCA struct {
 	cert *x509.Certificate
 	key  *ecdsa.PrivateKey
 	pem  []byte
 }
 
-type proxyTestIdentity struct {
+type testIdentity struct {
 	certPEM []byte
 	keyPEM  []byte
 	tlsCert tls.Certificate
 }
 
-func newProxyTestCA(t *testing.T) proxyTestCA {
+func newTestCA(t *testing.T) testCA {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
@@ -77,10 +77,10 @@ func newProxyTestCA(t *testing.T) proxyTestCA {
 	require.NoError(t, err)
 	cert, err := x509.ParseCertificate(der)
 	require.NoError(t, err)
-	return proxyTestCA{cert: cert, key: key, pem: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}
+	return testCA{cert: cert, key: key, pem: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}
 }
 
-func (ca proxyTestCA) issue(t *testing.T, server bool, change func(*x509.Certificate)) proxyTestIdentity {
+func (ca testCA) issue(t *testing.T, server bool, change func(*x509.Certificate)) testIdentity {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
@@ -93,7 +93,7 @@ func (ca proxyTestCA) issue(t *testing.T, server bool, change func(*x509.Certifi
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 	}
 	if server {
-		template.DNSNames = []string{kubeRBACProxyServerName}
+		template.DNSNames = []string{controllerAPIServerName}
 		template.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
 	}
 	if change != nil {
@@ -103,7 +103,7 @@ func (ca proxyTestCA) issue(t *testing.T, server bool, change func(*x509.Certifi
 	require.NoError(t, err)
 	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
 	require.NoError(t, err)
-	identity := proxyTestIdentity{
+	identity := testIdentity{
 		certPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
 		keyPEM:  pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}),
 	}
@@ -112,7 +112,7 @@ func (ca proxyTestCA) issue(t *testing.T, server bool, change func(*x509.Certifi
 	return identity
 }
 
-func newProxyTestServer(t *testing.T, identity proxyTestIdentity, clientCA *proxyTestCA, handler http.HandlerFunc) *httptest.Server {
+func newProtectedTestServer(t *testing.T, identity testIdentity, clientCA *testCA, handler http.HandlerFunc) *httptest.Server {
 	t.Helper()
 	server := httptest.NewUnstartedServer(handler)
 	server.Config.ErrorLog = log.New(io.Discard, "", 0)
@@ -128,21 +128,21 @@ func newProxyTestServer(t *testing.T, identity proxyTestIdentity, clientCA *prox
 	return server
 }
 
-func TestRBACProxyTransportCredentials(t *testing.T) {
-	serverCA := newProxyTestCA(t)
-	clientCA := newProxyTestCA(t)
+func TestProtectedTransportCredentials(t *testing.T) {
+	serverCA := newTestCA(t)
+	clientCA := newTestCA(t)
 	clientIdentity := clientCA.issue(t, false, nil)
 
 	for _, mode := range []string{"bearer", "token file", "client certificate", "client certificate files"} {
 		t.Run(mode, func(t *testing.T) {
 			config := &rest.Config{Host: "https://kubernetes.example.test"}
-			var clientTrust *proxyTestCA
+			var clientTrust *testCA
 			switch mode {
 			case "bearer":
-				config.BearerToken = rbacProxyTestToken
+				config.BearerToken = protectedTestToken
 			case "token file":
 				config.BearerTokenFile = filepath.Join(t.TempDir(), "token")
-				require.NoError(t, os.WriteFile(config.BearerTokenFile, []byte(rbacProxyTestToken), 0o600))
+				require.NoError(t, os.WriteFile(config.BearerTokenFile, []byte(protectedTestToken), 0o600))
 			case "client certificate":
 				config.CertData, config.KeyData = clientIdentity.certPEM, clientIdentity.keyPEM
 				clientTrust = &clientCA
@@ -153,20 +153,20 @@ func TestRBACProxyTransportCredentials(t *testing.T) {
 				require.NoError(t, os.WriteFile(config.KeyFile, clientIdentity.keyPEM, 0o600))
 				clientTrust = &clientCA
 			}
-			server := newProxyTestServer(t, serverCA.issue(t, true, nil), clientTrust, func(w http.ResponseWriter, r *http.Request) {
+			server := newProtectedTestServer(t, serverCA.issue(t, true, nil), clientTrust, func(w http.ResponseWriter, r *http.Request) {
 				if clientTrust != nil {
 					if len(r.TLS.VerifiedChains) == 0 || r.TLS.PeerCertificates[0].Subject.CommonName != "debug-user" {
 						http.Error(w, "missing client identity", http.StatusUnauthorized)
 						return
 					}
-				} else if r.Header.Get("Authorization") != "Bearer "+rbacProxyTestToken {
+				} else if r.Header.Get("Authorization") != "Bearer "+protectedTestToken {
 					http.Error(w, "missing bearer", http.StatusUnauthorized)
 					return
 				}
 				_, _ = w.Write([]byte("profile"))
 			})
 
-			transport, err := NewRBACProxyTransport(config, server.URL, serverCA.pem)
+			transport, err := NewProtectedTransport(config, server.URL, serverCA.pem)
 			require.NoError(t, err)
 			response, err := transport.Get(t.Context(), "/debug/pprof/heap", nil)
 			require.NoError(t, err)
@@ -176,10 +176,10 @@ func TestRBACProxyTransportCredentials(t *testing.T) {
 	}
 }
 
-func TestRBACProxyTransportExecCredentialsPreserveClusterInfo(t *testing.T) {
-	apiCA := newProxyTestCA(t)
-	proxyCA := newProxyTestCA(t)
-	clientCA := newProxyTestCA(t)
+func TestProtectedTransportExecCredentialsPreserveClusterInfo(t *testing.T) {
+	apiCA := newTestCA(t)
+	serverCA := newTestCA(t)
+	clientCA := newTestCA(t)
 	clientIdentity := clientCA.issue(t, false, nil)
 	executable, err := os.Executable()
 	require.NoError(t, err)
@@ -189,8 +189,8 @@ func TestRBACProxyTransportExecCredentialsPreserveClusterInfo(t *testing.T) {
 			dir := t.TempDir()
 			credentialPath := filepath.Join(dir, "credential.json")
 			observedPath := filepath.Join(dir, "exec-info.json")
-			status := &clientauthv1.ExecCredentialStatus{Token: rbacProxyTestToken}
-			var clientTrust *proxyTestCA
+			status := &clientauthv1.ExecCredentialStatus{Token: protectedTestToken}
+			var clientTrust *testCA
 			if mode == "certificate" {
 				status = &clientauthv1.ExecCredentialStatus{
 					ClientCertificateData: string(clientIdentity.certPEM),
@@ -212,14 +212,14 @@ func TestRBACProxyTransportExecCredentialsPreserveClusterInfo(t *testing.T) {
 				},
 				ExecProvider: &clientcmdapi.ExecConfig{
 					Command:            executable,
-					Args:               []string{"-test.run=^TestRBACProxyExecCredentialHelper$"},
+					Args:               []string{"-test.run=^TestProtectedTransportExecCredentialHelper$"},
 					APIVersion:         "client.authentication.k8s.io/v1",
 					InteractiveMode:    clientcmdapi.NeverExecInteractiveMode,
 					ProvideClusterInfo: true,
 					Config:             &runtime.Unknown{Raw: []byte(`{"audience":"kubernetes"}`)},
 					Env: []clientcmdapi.ExecEnvVar{
-						{Name: "D8_TEST_PROXY_EXEC_CREDENTIAL", Value: credentialPath},
-						{Name: "D8_TEST_PROXY_EXEC_INFO", Value: observedPath},
+						{Name: "D8_TEST_EXEC_CREDENTIAL", Value: credentialPath},
+						{Name: "D8_TEST_EXEC_INFO", Value: observedPath},
 					},
 				},
 			}
@@ -229,8 +229,8 @@ func TestRBACProxyTransportExecCredentialsPreserveClusterInfo(t *testing.T) {
 				require.NoError(t, os.WriteFile(config.CAFile, apiCA.pem, 0o600))
 			}
 			original := rest.CopyConfig(config)
-			server := newProxyTestServer(t, proxyCA.issue(t, true, nil), clientTrust, func(w http.ResponseWriter, r *http.Request) {
-				if mode == "token" && r.Header.Get("Authorization") != "Bearer "+rbacProxyTestToken {
+			server := newProtectedTestServer(t, serverCA.issue(t, true, nil), clientTrust, func(w http.ResponseWriter, r *http.Request) {
+				if mode == "token" && r.Header.Get("Authorization") != "Bearer "+protectedTestToken {
 					http.Error(w, "missing exec token", http.StatusUnauthorized)
 					return
 				}
@@ -241,7 +241,7 @@ func TestRBACProxyTransportExecCredentialsPreserveClusterInfo(t *testing.T) {
 				w.WriteHeader(http.StatusOK)
 			})
 
-			transport, err := NewRBACProxyTransport(config, server.URL, proxyCA.pem)
+			transport, err := NewProtectedTransport(config, server.URL, serverCA.pem)
 			require.NoError(t, err)
 			response, err := transport.Get(t.Context(), "/debug/pprof/heap", nil)
 			require.NoError(t, err)
@@ -263,12 +263,12 @@ func TestRBACProxyTransportExecCredentialsPreserveClusterInfo(t *testing.T) {
 }
 
 // The test binary acts as an exec credential plugin without depending on a shell.
-func TestRBACProxyExecCredentialHelper(t *testing.T) {
-	credentialPath := os.Getenv("D8_TEST_PROXY_EXEC_CREDENTIAL")
+func TestProtectedTransportExecCredentialHelper(t *testing.T) {
+	credentialPath := os.Getenv("D8_TEST_EXEC_CREDENTIAL")
 	if credentialPath == "" {
 		return
 	}
-	if err := os.WriteFile(os.Getenv("D8_TEST_PROXY_EXEC_INFO"), []byte(os.Getenv("KUBERNETES_EXEC_INFO")), 0o600); err != nil {
+	if err := os.WriteFile(os.Getenv("D8_TEST_EXEC_INFO"), []byte(os.Getenv("KUBERNETES_EXEC_INFO")), 0o600); err != nil {
 		os.Exit(1)
 	}
 	credential, err := os.ReadFile(credentialPath)
@@ -281,9 +281,9 @@ func TestRBACProxyExecCredentialHelper(t *testing.T) {
 	os.Exit(0)
 }
 
-func TestRBACProxyTransportValidatesServerCertificate(t *testing.T) {
-	ca := newProxyTestCA(t)
-	otherCA := newProxyTestCA(t)
+func TestProtectedTransportValidatesServerCertificate(t *testing.T) {
+	ca := newTestCA(t)
+	otherCA := newTestCA(t)
 	for _, scenario := range []struct {
 		name      string
 		trustedCA []byte
@@ -298,8 +298,8 @@ func TestRBACProxyTransportValidatesServerCertificate(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			var requests atomic.Int32
-			server := newProxyTestServer(t, ca.issue(t, true, scenario.change), nil, func(w http.ResponseWriter, _ *http.Request) { requests.Add(1) })
-			transport, err := NewRBACProxyTransport(&rest.Config{TLSClientConfig: rest.TLSClientConfig{Insecure: true}}, server.URL, scenario.trustedCA)
+			server := newProtectedTestServer(t, ca.issue(t, true, scenario.change), nil, func(w http.ResponseWriter, _ *http.Request) { requests.Add(1) })
+			transport, err := NewProtectedTransport(&rest.Config{TLSClientConfig: rest.TLSClientConfig{Insecure: true}}, server.URL, scenario.trustedCA)
 			require.NoError(t, err)
 			_, err = transport.Get(t.Context(), "/readyz", nil)
 			require.Error(t, err)
@@ -308,9 +308,9 @@ func TestRBACProxyTransportValidatesServerCertificate(t *testing.T) {
 	}
 }
 
-func TestRBACProxyTransportDoesNotFollowRedirect(t *testing.T) {
-	serverCA := newProxyTestCA(t)
-	clientCA := newProxyTestCA(t)
+func TestProtectedTransportDoesNotFollowRedirect(t *testing.T) {
+	serverCA := newTestCA(t)
+	clientCA := newTestCA(t)
 	clientIdentity := clientCA.issue(t, false, nil)
 	serverIdentity := serverCA.issue(t, true, nil)
 	var destinationHandshakes, destinationRequests atomic.Int32
@@ -326,14 +326,14 @@ func TestRBACProxyTransportDoesNotFollowRedirect(t *testing.T) {
 	}
 	destination.StartTLS()
 	t.Cleanup(destination.Close)
-	origin := newProxyTestServer(t, serverIdentity, &clientCA, func(w http.ResponseWriter, r *http.Request) {
+	origin := newProtectedTestServer(t, serverIdentity, &clientCA, func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, destination.URL+"/stolen", http.StatusFound)
 	})
 	config := &rest.Config{
-		BearerToken:     rbacProxyTestToken,
+		BearerToken:     protectedTestToken,
 		TLSClientConfig: rest.TLSClientConfig{CertData: clientIdentity.certPEM, KeyData: clientIdentity.keyPEM},
 	}
-	transport, err := NewRBACProxyTransport(config, origin.URL, serverCA.pem)
+	transport, err := NewProtectedTransport(config, origin.URL, serverCA.pem)
 	require.NoError(t, err)
 	response, err := transport.Get(t.Context(), "/debug/pprof/heap", nil)
 	require.NoError(t, err)
@@ -342,18 +342,18 @@ func TestRBACProxyTransportDoesNotFollowRedirect(t *testing.T) {
 	require.Zero(t, destinationRequests.Load())
 }
 
-func TestRBACProxyTransportRequestAndResponse(t *testing.T) {
-	ca := newProxyTestCA(t)
+func TestProtectedTransportRequestAndResponse(t *testing.T) {
+	ca := newTestCA(t)
 	body := []byte{0, 0xff, 0x1f, 0x8b, '\n'}
 	for _, status := range []int{http.StatusOK, http.StatusForbidden, http.StatusNotFound, http.StatusInternalServerError} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			seen := make(chan *http.Request, 1)
-			server := newProxyTestServer(t, ca.issue(t, true, nil), nil, func(w http.ResponseWriter, r *http.Request) {
+			server := newProtectedTestServer(t, ca.issue(t, true, nil), nil, func(w http.ResponseWriter, r *http.Request) {
 				seen <- r
 				w.WriteHeader(status)
 				_, _ = w.Write(body)
 			})
-			transport, err := NewRBACProxyTransport(&rest.Config{}, server.URL+"/", ca.pem)
+			transport, err := NewProtectedTransport(&rest.Config{}, server.URL+"/", ca.pem)
 			require.NoError(t, err)
 			query := url.Values{"name": {"a b", "x+y"}, "seconds": {"45"}}
 			response, err := transport.Get(t.Context(), "/api/v1/packages/render/a%2Fb", query)
@@ -362,14 +362,14 @@ func TestRBACProxyTransportRequestAndResponse(t *testing.T) {
 			require.Equal(t, body, response.Body)
 			request := <-seen
 			require.Equal(t, http.MethodGet, request.Method)
-			require.Equal(t, "/controller/api/v1/packages/render/a%2Fb", request.URL.EscapedPath())
+			require.Equal(t, "/api/v1/packages/render/a%2Fb", request.URL.EscapedPath())
 			require.Equal(t, query, request.URL.Query())
 		})
 	}
 }
 
-func TestRBACProxyTransportRejectsUnsafeConfiguration(t *testing.T) {
-	ca := newProxyTestCA(t)
+func TestProtectedTransportRejectsUnsafeConfiguration(t *testing.T) {
+	ca := newTestCA(t)
 	for _, scenario := range []struct {
 		name   string
 		config *rest.Config
@@ -383,27 +383,27 @@ func TestRBACProxyTransportRejectsUnsafeConfiguration(t *testing.T) {
 		{name: "custom wrapper", config: &rest.Config{WrapTransport: func(rt http.RoundTripper) http.RoundTripper { return rt }}},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			_, err := NewRBACProxyTransport(scenario.config, "https://127.0.0.1:4204", ca.pem)
+			_, err := NewProtectedTransport(scenario.config, "https://127.0.0.1:4222", ca.pem)
 			require.Error(t, err)
 		})
 	}
-	for _, endpoint := range []string{"", "http://127.0.0.1:4204", "//127.0.0.1:4204", "https://", "https://user@127.0.0.1:4204", "https://127.0.0.1:4204/controller", "https://127.0.0.1:4204?x=1", "https://127.0.0.1:4204#fragment"} {
+	for _, endpoint := range []string{"", "http://127.0.0.1:4222", "//127.0.0.1:4222", "https://", "https://user@127.0.0.1:4222", "https://127.0.0.1:4222/api", "https://127.0.0.1:4222?x=1", "https://127.0.0.1:4222#fragment"} {
 		t.Run(endpoint, func(t *testing.T) {
-			_, err := NewRBACProxyTransport(&rest.Config{}, endpoint, ca.pem)
+			_, err := NewProtectedTransport(&rest.Config{}, endpoint, ca.pem)
 			require.Error(t, err)
 		})
 	}
 	for _, bundle := range [][]byte{nil, []byte("not a certificate")} {
-		_, err := NewRBACProxyTransport(&rest.Config{}, "https://127.0.0.1:4204", bundle)
+		_, err := NewProtectedTransport(&rest.Config{}, "https://127.0.0.1:4222", bundle)
 		require.Error(t, err)
 	}
 }
 
-func TestRBACProxyTransportRejectsUnsafePath(t *testing.T) {
-	ca := newProxyTestCA(t)
+func TestProtectedTransportRejectsUnsafePath(t *testing.T) {
+	ca := newTestCA(t)
 	var requests atomic.Int32
-	server := newProxyTestServer(t, ca.issue(t, true, nil), nil, func(http.ResponseWriter, *http.Request) { requests.Add(1) })
-	transport, err := NewRBACProxyTransport(&rest.Config{}, server.URL, ca.pem)
+	server := newProtectedTestServer(t, ca.issue(t, true, nil), nil, func(http.ResponseWriter, *http.Request) { requests.Add(1) })
+	transport, err := NewProtectedTransport(&rest.Config{}, server.URL, ca.pem)
 	require.NoError(t, err)
 	for _, path := range []string{"", "readyz", "https://other.example.test/readyz", "//other.example.test/readyz", "/../debug", "/%2e%2e/debug", "/a/./readyz", "/a%2F..%2Freadyz", "/readyz?token=x", "/readyz#fragment", "/bad%zz"} {
 		t.Run(path, func(t *testing.T) {
@@ -414,16 +414,16 @@ func TestRBACProxyTransportRejectsUnsafePath(t *testing.T) {
 	require.Zero(t, requests.Load())
 }
 
-func TestRBACProxyTransportCancellationAndTimeout(t *testing.T) {
-	ca := newProxyTestCA(t)
+func TestProtectedTransportCancellationAndTimeout(t *testing.T) {
+	ca := newTestCA(t)
 	t.Run("cancel pending profile", func(t *testing.T) {
 		arrived, disconnected := make(chan struct{}), make(chan struct{})
-		server := newProxyTestServer(t, ca.issue(t, true, nil), nil, func(_ http.ResponseWriter, r *http.Request) {
+		server := newProtectedTestServer(t, ca.issue(t, true, nil), nil, func(_ http.ResponseWriter, r *http.Request) {
 			close(arrived)
 			<-r.Context().Done()
 			close(disconnected)
 		})
-		transport, err := NewRBACProxyTransport(&rest.Config{}, server.URL, ca.pem)
+		transport, err := NewProtectedTransport(&rest.Config{}, server.URL, ca.pem)
 		require.NoError(t, err)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -451,10 +451,10 @@ func TestRBACProxyTransportCancellationAndTimeout(t *testing.T) {
 		}
 	})
 	t.Run("configured timeout", func(t *testing.T) {
-		server := newProxyTestServer(t, ca.issue(t, true, nil), nil, func(_ http.ResponseWriter, r *http.Request) {
+		server := newProtectedTestServer(t, ca.issue(t, true, nil), nil, func(_ http.ResponseWriter, r *http.Request) {
 			<-r.Context().Done()
 		})
-		transport, err := NewRBACProxyTransport(&rest.Config{Timeout: 200 * time.Millisecond}, server.URL, ca.pem)
+		transport, err := NewProtectedTransport(&rest.Config{Timeout: 200 * time.Millisecond}, server.URL, ca.pem)
 		require.NoError(t, err)
 		_, err = transport.Get(t.Context(), "/debug/pprof/profile", nil)
 		require.Error(t, err)

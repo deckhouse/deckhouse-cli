@@ -31,8 +31,85 @@ import (
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/httpstream"
+	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 )
+
+// leaderPod is the Deckhouse leader pod with the given environment of its controller container.
+func leaderPod(env ...corev1.EnvVar) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "deckhouse-0",
+			Namespace: "d8-system",
+			Labels:    map[string]string{"app": "deckhouse", "leader": "true"},
+		},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "deckhouse", Env: env}}},
+	}
+}
+
+func TestDebugTunnelRefusesProtectedControllerAPI(t *testing.T) {
+	kubeCl := fake.NewClientset(leaderPod(
+		corev1.EnvVar{Name: "DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API", Value: "true"},
+		corev1.EnvVar{Name: "DEBUG_HTTP_SERVER_ADDR", Value: "[$(DECKHOUSE_POD_IP)]:9652"},
+	))
+
+	tunnel := newDebugTunnel(&rest.Config{}, kubeCl)
+	t.Cleanup(tunnel.Close)
+
+	_, err := tunnel.Get(context.Background(), "/queue/main.text")
+	require.EqualError(t, err, "--http cannot be used with a protected controller API (enableProtectedControllerAPI): "+
+		"pod d8-system/deckhouse-0 does not serve the debug API over plain HTTP on loopback in this mode; "+
+		"run the command without --http to use the default exec mode")
+
+	actions := kubeCl.Actions()
+	require.Len(t, actions, 1, "the tunnel is refused right after the leader lookup")
+	require.Equal(t, "list", actions[0].GetVerb())
+}
+
+func TestRequireTunnelSupport(t *testing.T) {
+	protected := leaderPod(corev1.EnvVar{Name: "DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API", Value: "true"})
+	require.ErrorContains(t, requireTunnelSupport(fake.NewClientset(protected)), "--http cannot be used with a protected controller API")
+
+	unprotected := leaderPod(corev1.EnvVar{Name: "DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API", Value: "false"})
+	require.NoError(t, requireTunnelSupport(fake.NewClientset(unprotected)))
+
+	require.NoError(t, requireTunnelSupport(fake.NewClientset()), "a missing leader is reported by the fetch")
+}
+
+func TestRequirePlainDebugServer(t *testing.T) {
+	for _, scenario := range []struct {
+		name    string
+		pod     *corev1.Pod
+		refused bool
+	}{
+		{name: "release without the protection variable", pod: leaderPod(corev1.EnvVar{Name: "DEBUG_HTTP_SERVER_ADDR", Value: "127.0.0.1:9652"})},
+		{name: "protection disabled", pod: leaderPod(corev1.EnvVar{Name: "DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API", Value: "false"})},
+		{name: "empty protection variable", pod: leaderPod(corev1.EnvVar{Name: "DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API"})},
+		{name: "protection enabled", pod: leaderPod(corev1.EnvVar{Name: "DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API", Value: "true"}), refused: true},
+		{name: "variable of another container", pod: func() *corev1.Pod {
+			pod := leaderPod()
+			pod.Spec.Containers = append(pod.Spec.Containers, corev1.Container{
+				Name: "kube-rbac-proxy",
+				Env:  []corev1.EnvVar{{Name: "DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API", Value: "true"}},
+			})
+
+			return pod
+		}()},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			err := requirePlainDebugServer(scenario.pod)
+			if scenario.refused {
+				require.ErrorContains(t, err, "--http cannot be used with a protected controller API")
+
+				return
+			}
+
+			require.NoError(t, err)
+		})
+	}
+}
 
 // fakeKubelet stands in for the kubelet end of a port-forward connection. It pairs the error and
 // data streams of each request ID and hands the data stream to serve, the way the CRI connects it

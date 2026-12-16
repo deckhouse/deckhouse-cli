@@ -109,6 +109,8 @@ func (l *requestLog) take() []string {
 
 // fakeAPIServer stands in for the Kubernetes API: it lists the leader pod and
 // answers pods/proxy requests to its "self" port with the controller's routes.
+// The leader has an unprotected controller API and a kube-rbac-proxy sidecar
+// whose "https" port serves only the classic debug API.
 func fakeAPIServer(t *testing.T, log *requestLog) *httptest.Server {
 	t.Helper()
 
@@ -124,7 +126,9 @@ func fakeAPIServer(t *testing.T, log *requestLog) *httptest.Server {
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"kind":"PodList","apiVersion":"v1","items":[{"metadata":{"name":"deckhouse-0","namespace":"d8-system"},`+
 				`"spec":{"containers":[{"name":"deckhouse","ports":[{"name":"self","containerPort":4222}],`+
-				`"env":[{"name":"ADDON_OPERATOR_LISTEN_ADDRESS","valueFrom":{"fieldRef":{"fieldPath":"status.podIP"}}}]}]}}]}`)
+				`"env":[{"name":"DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API","value":"false"},`+
+				`{"name":"ADDON_OPERATOR_LISTEN_ADDRESS","valueFrom":{"fieldRef":{"fieldPath":"status.podIP"}}}]},`+
+				`{"name":"kube-rbac-proxy","ports":[{"name":"https","containerPort":4204}]}]}}]}`)
 		case proxy + "/healthz":
 			fmt.Fprint(w, "ok")
 		case proxy + "/readyz":
