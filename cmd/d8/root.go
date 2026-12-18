@@ -237,6 +237,9 @@ func (r *RootCommand) registerCommands() {
 	r.cmd.AddCommand(distcmd.NewCommand(r.logger.Named("dist-command"), builtinDeps))
 
 	pluginscmd.RegisterFallback(r.cmd, os.Args[1:], installed, builtinDeps, r.logger)
+
+	// Keep last: cobra adds the completion command only to a root that already has subcommands.
+	addBashCompletionWarning(r.cmd)
 }
 
 // installedPlugins maps each installed plugin name to the root holding it: the
