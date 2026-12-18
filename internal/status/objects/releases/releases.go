@@ -21,29 +21,36 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/fatih/color"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 
 	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusresult"
+	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusstyle"
 	"github.com/deckhouse/deckhouse-cli/internal/status/tools/timeutil"
 )
 
 // Status orchestrates retrieval, processing, and formatting of the resource's current status.
-func Status(ctx context.Context, dynamicClient dynamic.Interface) statusresult.StatusResult {
+func Status(ctx context.Context, dynamicClient dynamic.Interface, palette statusstyle.Palette) statusresult.StatusResult {
 	releases, err := getDeckhouseReleases(ctx, dynamicClient)
 
-	output := color.RedString("Error getting Deckhouse releases: %v\n", err)
+	output := fmt.Sprintf("Error getting Deckhouse releases: %v\n", err)
+	summary := statusresult.Summary{Label: "Releases"}
+
 	if err == nil {
-		output = formatDeckhouseReleases(releases)
+		output = formatDeckhouseReleases(releases, palette)
+		if len(releases) == 0 {
+			summary.State, summary.Text = statusresult.SummaryEmpty, "No Deckhouse releases found"
+		}
 	}
 
 	return statusresult.StatusResult{
-		Title:  "Deckhouse Releases",
-		Level:  0,
-		Output: output,
+		Title:   "Deckhouse Releases",
+		Level:   0,
+		Output:  output,
+		Err:     err,
+		Summary: summary,
 	}
 }
 
@@ -108,17 +115,15 @@ func deckhouseReleaseProcessing(item map[string]interface{}, name string) (Deckh
 }
 
 // formatDeckhouseReleases returns a readable view of resource status for CLI display.
-func formatDeckhouseReleases(releases []DeckhouseRelease) string {
+func formatDeckhouseReleases(releases []DeckhouseRelease, palette statusstyle.Palette) string {
 	if len(releases) == 0 {
-		return color.YellowString("❗ No Deckhouse releases found\n")
+		return palette.Warn("❗ No Deckhouse releases found\n")
 	}
 
 	var sb strings.Builder
 
-	yellow := color.New(color.FgYellow).SprintFunc()
-
-	sb.WriteString(yellow("┌ Deckhouse Releases:\n"))
-	sb.WriteString(yellow(fmt.Sprintf("%-15s %-15s %-21s %s\n", "├ NAME", "PHASE", "TRANSITIONTIME", "MESSAGE")))
+	sb.WriteString(palette.Heading("Deckhouse Releases:") + "\n")
+	sb.WriteString(palette.Frame("├") + " " + palette.Column(fmt.Sprintf("%-13s %-15s %-21s %s", "NAME", "PHASE", "TRANSITIONTIME", "MESSAGE")) + "\n")
 
 	for i, release := range releases {
 		prefix := "├"
@@ -130,7 +135,7 @@ func formatDeckhouseReleases(releases []DeckhouseRelease) string {
 		message := release.Message
 
 		fmt.Fprintf(&sb, "%s %-13s %-15s %-21s %s\n",
-			yellow(prefix),
+			palette.Frame(prefix),
 			release.Name,
 			release.Phase,
 			timeAgo,

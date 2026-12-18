@@ -39,8 +39,10 @@ const (
 //
 // The command goes through the Unix socket of the debug API. The controller serves
 // the API there without TLS and authentication, whether its controller API is protected or not.
-func DeckhouseDebugAPICommand(pod *v1.Pod, path string) []string {
-	return []string{"curl", "--unix-socket", debugUnixSocket(pod), "http://localhost/" + path}
+func DeckhouseDebugAPICommand(pod *v1.Pod, path string, curlOptions ...string) []string {
+	command := append([]string{"curl"}, curlOptions...)
+
+	return append(command, "--unix-socket", debugUnixSocket(pod), "http://localhost/"+path)
 }
 
 // debugUnixSocket returns the path of the debug API socket inside the deckhouse container of pod.

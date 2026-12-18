@@ -22,27 +22,28 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/fatih/color"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusresult"
+	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusstyle"
 )
 
 // Status orchestrates retrieval, processing, and formatting of the resource's current status.
-func Status(ctx context.Context, kubeCl kubernetes.Interface) statusresult.StatusResult {
+func Status(ctx context.Context, kubeCl kubernetes.Interface, palette statusstyle.Palette) statusresult.StatusResult {
 	info, err := getDeckhouseRegistry(ctx, kubeCl)
 
-	output := color.RedString("Error getting Deckhouse registry: %v\n", err)
+	output := fmt.Sprintf("Error getting Deckhouse registry: %v\n", err)
 	if err == nil {
-		output = formatDeckhouseRegistry(info)
+		output = formatDeckhouseRegistry(info, palette)
 	}
 
 	return statusresult.StatusResult{
 		Title:  "Deckhouse Registry",
 		Level:  0,
 		Output: output,
+		Err:    err,
 	}
 }
 
@@ -85,9 +86,7 @@ func deckhouseRegistryProcessing(secret *v1.Secret) (deckhouseRegistry, error) {
 }
 
 // Format returns a readable view of resource status for CLI display.
-func formatDeckhouseRegistry(info deckhouseRegistry) string {
-	yellow := color.New(color.FgYellow).SprintFunc()
-
+func formatDeckhouseRegistry(info deckhouseRegistry, palette statusstyle.Palette) string {
 	registry := "not found"
 	if strings.TrimSpace(info.Registry) != "" {
 		registry = info.Registry
@@ -99,9 +98,9 @@ func formatDeckhouseRegistry(info deckhouseRegistry) string {
 	}
 
 	var sb strings.Builder
-	sb.WriteString(yellow("┌ Deckhouse Registry Information:\n"))
-	fmt.Fprintf(&sb, "%s %s %s\n", yellow("├"), yellow("Registry:"), registry)
-	fmt.Fprintf(&sb, "%s %s %s\n", yellow("└"), yellow("Scheme:"), scheme)
+	sb.WriteString(palette.Heading("Deckhouse Registry Information:") + "\n")
+	fmt.Fprintf(&sb, "%s %s %s\n", palette.Frame("├"), "Registry:", registry)
+	fmt.Fprintf(&sb, "%s %s %s\n", palette.Frame("└"), "Scheme:", scheme)
 
 	return sb.String()
 }

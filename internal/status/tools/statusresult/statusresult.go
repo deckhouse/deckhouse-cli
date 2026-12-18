@@ -16,9 +16,36 @@ limitations under the License.
 
 package statusresult
 
+type SummaryState string
+
+const (
+	SummaryOK    SummaryState = "OK"
+	SummaryWarn  SummaryState = "WARN"
+	SummaryInfo  SummaryState = "INFO"
+	SummaryEmpty SummaryState = "EMPTY"
+)
+
+type WarningTone uint8
+
+const (
+	WarningYellow WarningTone = iota + 1
+	WarningRed
+)
+
+type Summary struct {
+	Label       string
+	Text        string
+	State       SummaryState
+	WarningTone WarningTone
+}
+
 type StatusResult struct {
 	Title  string
 	Output string
-	Level  int
-	IsWarn bool
+	Err    error
+	// Unavailable leaves an informational section out of the collected count.
+	Unavailable bool
+	Level       int
+	IsWarn      bool
+	Summary     Summary
 }

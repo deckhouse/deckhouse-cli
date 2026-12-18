@@ -12,32 +12,19 @@ import (
 	"github.com/muesli/termenv"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/remotecommand"
 
-	"github.com/deckhouse/deckhouse-cli/internal/utilk8s"
-)
-
-const (
-	namespace     = "d8-system"
-	containerName = "deckhouse"
-
-	// The port-forward tunnel targets the TCP listener of the debug API. The controller serves it
-	// over plain HTTP on loopback (DEBUG_HTTP_SERVER_ADDR in the deckhouse Deployment)
-	// unless its controller API is protected.
-	debugServerHost = "127.0.0.1"
-	debugServerPort = 9652
+	"github.com/deckhouse/deckhouse-cli/internal/deckhousequeue"
 )
 
 // fetchFunc returns the current dump of the queue selected on the command line.
 type fetchFunc func(ctx context.Context) (string, error)
 
-// OperateQueue prints the queue dump at pathFromOption once, or redraws it every second in watch mode.
-// By default the dump is fetched by running curl in the leader pod (pods/exec) against the Unix socket
-// of the debug API; with overHTTP the request goes to the debug server through a pods/portforward
-// tunnel instead.
-func OperateQueue(config *rest.Config, kubeCl *kubernetes.Clientset, pathFromOption string, watch, overHTTP bool) error {
+// OperateQueue prints the queue dump at path once, or redraws it every second in watch mode.
+// By default the dump is fetched by running curl against the debug API Unix socket in the leader pod.
+// With overHTTP, the request goes through a pods/portforward tunnel.
+func OperateQueue(ctx context.Context, config *rest.Config, kubeCl *kubernetes.Clientset, path string, watch, overHTTP bool) error {
 	fetch := func(ctx context.Context) (string, error) {
-		return fetchQueue(ctx, config, kubeCl, pathFromOption)
+		return deckhousequeue.FetchViaExec(ctx, config, kubeCl, path)
 	}
 
 	if overHTTP {
@@ -52,19 +39,19 @@ func OperateQueue(config *rest.Config, kubeCl *kubernetes.Clientset, pathFromOpt
 		defer tunnel.Close()
 
 		fetch = func(ctx context.Context) (string, error) {
-			return tunnel.Get(ctx, "/queue/"+pathFromOption)
+			return tunnel.Get(ctx, path)
 		}
 	}
 
 	if !watch {
-		return executeQueueCommand(fetch)
+		return executeQueueCommand(ctx, fetch)
 	}
 
-	return watchQueueCommand(fetch)
+	return watchQueueCommand(ctx, fetch)
 }
 
-func executeQueueCommand(fetch fetchFunc) error {
-	out, err := fetch(context.Background())
+func executeQueueCommand(ctx context.Context, fetch fetchFunc) error {
+	out, err := fetch(ctx)
 	if err != nil {
 		return err
 	}
@@ -74,39 +61,9 @@ func executeQueueCommand(fetch fetchFunc) error {
 	return nil
 }
 
-func fetchQueue(ctx context.Context, config *rest.Config, kubeCl *kubernetes.Clientset, pathFromOption string) (string, error) {
-	pod, err := utilk8s.GetDeckhouseLeaderPod(kubeCl)
-	if err != nil {
-		return "", fmt.Errorf("find Deckhouse pod: %w", err)
-	}
-
-	command := utilk8s.DeckhouseDebugAPICommand(pod, "queue/"+pathFromOption)
-
-	executor, err := utilk8s.ExecInPod(config, kubeCl, command, pod.Name, namespace, containerName)
-	if err != nil {
-		return "", fmt.Errorf("prepare command in Deckhouse pod: %w", err)
-	}
-
-	var (
-		stdout bytes.Buffer
-		stderr bytes.Buffer
-	)
-
-	if err := executor.StreamWithContext(
-		ctx,
-		remotecommand.StreamOptions{
-			Stdout: &stdout,
-			Stderr: &stderr,
-		}); err != nil {
-		return "", fmt.Errorf("stream queue data: %w", err)
-	}
-
-	return stdout.String(), nil
-}
-
-func watchQueueCommand(fetch fetchFunc) error {
+func watchQueueCommand(ctx context.Context, fetch fetchFunc) error {
 	// Cancelling the context on a signal also aborts a fetch that is still in flight.
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	ticker := time.NewTicker(1 * time.Second)

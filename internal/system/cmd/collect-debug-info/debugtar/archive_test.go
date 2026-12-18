@@ -106,7 +106,7 @@ func TestValidateCommandsRejectsBrokenTables(t *testing.T) {
 		},
 		{
 			name:     "entry name reserved for the error report",
-			commands: []command{{File: collectionErrorsFile}},
+			commands: []command{{File: archiveDiagnosticsFile}},
 			wantErr:  "reserved",
 		},
 	}
@@ -157,7 +157,7 @@ func TestBuiltinCommandTablesProduceValidArchives(t *testing.T) {
 }
 
 // TestFormatCollectionErrorsNamesIncompleteEntries guards the only reason
-// collection-errors.txt exists: the archive has to name the entries it could
+// archive-diagnostics.txt exists: the archive has to name the entries it could
 // not fill. The warnings printed while collecting go to stderr, which is not
 // part of the archive and is gone by the time anyone opens it, so a truncated
 // entry would otherwise look exactly like a complete one.

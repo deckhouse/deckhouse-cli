@@ -19,9 +19,12 @@ func TestGetExcludableFilesAreUsableTokens(t *testing.T) {
 		if strings.Contains(token, "{module-name}") {
 			t.Errorf("token %q cannot be typed by a user", token)
 		}
+		if err := ValidateExcludes([]string{token}); err != nil {
+			t.Errorf("--exclude %q reported as unknown: %v", token, err)
+		}
 	}
 
-	for _, want := range []string{"cluster-events.json", "ccm-logs", "csi-controller-logs"} {
+	for _, want := range []string{"cluster-events.json", "ccm-logs", "csi-controller-logs", "deckhouse-licensing.txt"} {
 		if !slices.Contains(tokens, want) {
 			t.Errorf("token %q is missing from --list-exclude", want)
 		}
@@ -51,8 +54,7 @@ func TestExcludeAcceptedSpellings(t *testing.T) {
 		{"", []string{"cluster-events.json", "d8-cloud-provider-aws-ccm-logs.txt", "d8-cloud-provider-yandex-ccm-logs.txt"}},
 		{"ccm-logs", []string{"cluster-events.json"}},
 		{"ccm-logs.txt", []string{"cluster-events.json"}},
-		{"d8-cloud-provider-aws-ccm-logs.txt", []string{"cluster-events.json", "d8-cloud-provider-yandex-ccm-logs.txt"}},
-		{"d8-cloud-provider-aws-ccm-logs", []string{"cluster-events.json", "d8-cloud-provider-yandex-ccm-logs.txt"}},
+		{"d8-cloud-provider-aws-ccm-logs.txt", []string{"cluster-events.json", "d8-cloud-provider-aws-ccm-logs.txt", "d8-cloud-provider-yandex-ccm-logs.txt"}},
 		{"cluster-events", []string{"d8-cloud-provider-aws-ccm-logs.txt", "d8-cloud-provider-yandex-ccm-logs.txt"}},
 		{" cluster-events ", []string{"d8-cloud-provider-aws-ccm-logs.txt", "d8-cloud-provider-yandex-ccm-logs.txt"}},
 		{"d8", []string{"cluster-events.json", "d8-cloud-provider-aws-ccm-logs.txt", "d8-cloud-provider-yandex-ccm-logs.txt"}},
@@ -78,17 +80,15 @@ func TestExcludeAcceptedSpellings(t *testing.T) {
 	}
 }
 
-// TestValidateExcludeNames checks that a name which can never match is reported
+// TestValidateExcludes checks that a name which can never match is reported
 // instead of silently collecting everything, while a module-independent token
 // stays valid on a cluster where that module is not enabled.
-func TestValidateExcludeNames(t *testing.T) {
-	_, accepted := filterAndExpandCommands(debugCommands, nil, false, nil)
-
-	if err := validateExcludeNames([]string{"ccm-logs", "cluster-events", "cluster-events.json"}, accepted); err != nil {
+func TestValidateExcludes(t *testing.T) {
+	if err := ValidateExcludes([]string{" ccm-logs.txt ", "csi-controller-logs", "cluster-events", "cluster-events.json"}); err != nil {
 		t.Errorf("valid names rejected: %v", err)
 	}
 
-	err := validateExcludeNames([]string{"d8"}, accepted)
+	err := ValidateExcludes([]string{"d8"})
 	if err == nil {
 		t.Fatal("group prefix d8 was accepted, it silently excludes nothing now")
 	}
@@ -97,12 +97,12 @@ func TestValidateExcludeNames(t *testing.T) {
 		t.Errorf("error %q offers no suggestion", err)
 	}
 
-	err = validateExcludeNames([]string{"ccm-log"}, accepted)
+	err = ValidateExcludes([]string{"ccm-log"})
 	if err == nil || !strings.Contains(err.Error(), "did you mean: ccm-logs") {
 		t.Errorf("a near miss should be pointed at its name, got %v", err)
 	}
 
-	err = validateExcludeNames([]string{"zzzz"}, accepted)
+	err = ValidateExcludes([]string{"zzzz"})
 	if err == nil {
 		t.Fatal("a name matching nothing was accepted")
 	}
@@ -111,21 +111,13 @@ func TestValidateExcludeNames(t *testing.T) {
 		t.Errorf("error %q invents a suggestion for a name with no near miss", err)
 	}
 
-	// A repeated or empty accepted name must not confuse the lookup.
-	if err := validateExcludeNames([]string{"plain"}, []string{"plain.txt", "plain.txt", ""}); err != nil {
-		t.Errorf("duplicate accepted names broke the lookup: %v", err)
-	}
-}
-
-// TestExcludedEntryStaysAValidName guards the interaction between exclusion and
-// validation: the name a user just excluded must not then be reported as
-// unknown, even though its command is gone from the selection.
-func TestExcludedEntryStaysAValidName(t *testing.T) {
-	for _, name := range []string{"ccm-logs", "cluster-events.json", "d8-cloud-provider-aws-ccm-logs.txt"} {
-		_, accepted := filterAndExpandCommands(debugCommands, map[string]bool{"cloud-provider-aws": true}, true, newExcludeSet([]string{name}))
-
-		if err := validateExcludeNames([]string{name}, accepted); err != nil {
-			t.Errorf("--exclude %q reported as unknown: %v", name, err)
+	for _, key := range []string{"ccm-logs", "csi-controller-logs"} {
+		fullName := "d8-cloud-provider-aws-" + key + ".txt"
+		for _, excludes := range [][]string{{fullName}, {key, fullName}} {
+			err := ValidateExcludes(excludes)
+			if err == nil || !strings.Contains(err.Error(), "did you mean: "+key) {
+				t.Errorf("--exclude %v should reject the expanded name and suggest %q, got %v", excludes, key, err)
+			}
 		}
 	}
 }

@@ -6,6 +6,67 @@ package debugtar
 // single entry in commandtype.go, and the mechanics of selecting, excluding and
 // running these commands in selection.go, exclude.go and archive.go.
 
+const licensingArchiveFile = "deckhouse-licensing.txt"
+
+const listItemsFilter = `if length == 0 then []
+elif length == 1 and (.[0].items | type) == "array" then .[0].items
+else error("expected one Kubernetes List with an items array") end`
+
+const listItemsCommand = `jq -se '` + listItemsFilter + `'`
+
+const collectNamespaceResources = `set -o pipefail
+status=0
+if ! namespaces=$(kubectl get ns -o go-template='{{range .items}}{{.metadata.name}}{{"\n"}}{{end}}' -l heritage=deckhouse); then
+  echo 'Could not discover Deckhouse namespaces' >&2
+  namespaces=
+  status=1
+fi
+
+printf '[' || exit 1
+separator=
+while IFS= read -r ns; do
+  if [[ -z "$ns" ]]; then continue; fi
+  if ! items=$(kubectl -n "$ns" get all -o json |
+    jq -ser '(` + listItemsFilter + `) | @json | .[1:-1]'); then
+    printf 'Could not collect resources in namespace %s\n' "$ns" >&2
+    status=1
+    continue
+  fi
+  if [[ -n "$items" ]]; then
+    printf '%s%s' "$separator" "$items" || exit 1
+    separator=,
+  fi
+done <<< "$namespaces"$'\n'kube-system
+printf ']\n' || exit 1
+exit "$status"`
+
+const collectIstioCustomResources = `set -o pipefail
+if ! crds=$(kubectl get crds -o go-template='{{range .items}}{{.metadata.name}}{{"\n"}}{{end}}'); then
+  echo 'Could not discover Istio and Gateway API CRDs' >&2
+  printf '[]\n'
+  exit 1
+fi
+
+status=0
+printf '[' || exit 1
+separator=
+while IFS= read -r crd; do
+  case "$crd" in
+    *.istio.io|*.gateway.networking.k8s.io) ;;
+    *) continue ;;
+  esac
+  if ! resources=$(kubectl get "$crd" -A -o json |
+    jq -sec --arg resource "$crd" '(` + listItemsFilter + `) | {resource: $resource, items: .}'); then
+    printf 'Could not collect resources for CRD %s\n' "$crd" >&2
+    status=1
+    continue
+  fi
+  printf '%s%s' "$separator" "$resources" || exit 1
+  separator=,
+done <<< "$crds"
+printf ']\n' || exit 1
+exit "$status"`
+
 // debugCommands - a complete list of commands for collecting debug information.
 var debugCommands = []command{
 	{
@@ -21,22 +82,22 @@ var debugCommands = []command{
 	{
 		File: "deckhouse-enabled-modules.json",
 		Cmd:  "bash",
-		Args: []string{"-c", "set -o pipefail; kubectl get modules -o json | jq '.items[]'"},
+		Args: []string{"-c", "set -o pipefail; kubectl get modules -o json | " + listItemsCommand},
 	},
 	{
 		File: "deckhouse-module-sources.json",
 		Cmd:  "bash",
-		Args: []string{"-c", "set -o pipefail; kubectl get modulesources -o json | jq '.items[]'"},
+		Args: []string{"-c", "set -o pipefail; kubectl get modulesources -o json | " + listItemsCommand},
 	},
 	{
 		File: "deckhouse-module-pull-overrides.json",
 		Cmd:  "bash",
-		Args: []string{"-c", "set -o pipefail; kubectl get modulepulloverrides -o json | jq '.items[]'"},
+		Args: []string{"-c", "set -o pipefail; kubectl get modulepulloverrides -o json | " + listItemsCommand},
 	},
 	{
 		File: "deckhouse-module-update-policies.json",
 		Cmd:  "bash",
-		Args: []string{"-c", "set -o pipefail; kubectl get moduleupdatepolicies -o json | jq '.items[]'"},
+		Args: []string{"-c", "set -o pipefail; kubectl get moduleupdatepolicies -o json | " + listItemsCommand},
 	},
 	{
 		File: "deckhouse-maintenance-modules.txt",
@@ -51,7 +112,7 @@ var debugCommands = []command{
 	{
 		File: "d8-all.json",
 		Cmd:  "bash",
-		Args: []string{"-c", `set -o pipefail; for ns in $(kubectl get ns -o go-template='{{range .items}}{{.metadata.name}}{{"\n"}}{{end}}{{"kube-system"}}' -l heritage=deckhouse); do kubectl -n $ns get all -o json; done | jq -s '[.[].items[]]'`},
+		Args: []string{"-c", collectNamespaceResources},
 	},
 	{
 		File: "cluster-node-groups.json",
@@ -76,17 +137,17 @@ var debugCommands = []command{
 	{
 		File: "instance-manager-capi-machines.json",
 		Cmd:  "bash",
-		Args: []string{"-c", `set -o pipefail; kubectl -n d8-cloud-instance-manager get machines.cluster.x-k8s.io -o json | jq '.items[]'`},
+		Args: []string{"-c", "set -o pipefail; kubectl -n d8-cloud-instance-manager get machines.cluster.x-k8s.io -o json | " + listItemsCommand},
 	},
 	{
 		File: "instance-manager-instances.json",
 		Cmd:  "bash",
-		Args: []string{"-c", `set -o pipefail; kubectl get instances.deckhouse.io -o json | jq '.items[]'`},
+		Args: []string{"-c", "set -o pipefail; kubectl get instances.deckhouse.io -o json | " + listItemsCommand},
 	},
 	{
 		File: "instance-manager-staticinstances.json",
 		Cmd:  "bash",
-		Args: []string{"-c", `set -o pipefail; kubectl get staticinstances.deckhouse.io -o json | jq '.items[]'`},
+		Args: []string{"-c", "set -o pipefail; kubectl get staticinstances.deckhouse.io -o json | " + listItemsCommand},
 	},
 	{
 		File:           "instance-manager-cloud-machine-deployment.txt",
@@ -102,7 +163,10 @@ var debugCommands = []command{
 	{
 		File: "deckhouse-version.json",
 		Cmd:  "bash",
-		Args: []string{"-c", "set -o pipefail; jq -s add <(kubectl -n d8-system get deployment deckhouse -o json | jq -r '.metadata.annotations | {\"core.deckhouse.io/edition\",\"core.deckhouse.io/version\"}') <(kubectl -n d8-system get deployment deckhouse -o json | jq -r '.spec.template.spec.containers[] | select(.name == \"deckhouse\") | {image}')"},
+		Args: []string{"-c", `set -o pipefail
+kubectl -n d8-system get deployment deckhouse -o json | jq -e '
+  (.metadata.annotations | {"core.deckhouse.io/edition", "core.deckhouse.io/version"})
+  + ([.spec.template.spec.containers[]? | select(.name == "deckhouse") | {image}][0] // {})'`},
 	},
 	{
 		File: "deckhouse-releases.json",
@@ -127,7 +191,7 @@ var debugCommands = []command{
 	{
 		File: "instance-manager-machine-controller-manager.json",
 		Cmd:  "bash",
-		Args: []string{"-c", `set -o pipefail; kubectl -n d8-cloud-instance-manager get pods -l app=machine-controller-manager -o json | jq '.items[]'`},
+		Args: []string{"-c", "set -o pipefail; kubectl -n d8-cloud-instance-manager get pods -l app=machine-controller-manager -o json | " + listItemsCommand},
 	},
 	{
 		File: "instance-manager-mcm-logs.txt",
@@ -137,7 +201,7 @@ var debugCommands = []command{
 	{
 		File: "instance-manager-mcm-cloud-machines.json",
 		Cmd:  "bash",
-		Args: []string{"-c", `set -o pipefail; kubectl -n d8-cloud-instance-manager get machines.machine.sapcloud.io -o json | jq '.items[]'`},
+		Args: []string{"-c", "set -o pipefail; kubectl -n d8-cloud-instance-manager get machines.machine.sapcloud.io -o json | " + listItemsCommand},
 	},
 	{
 		File:           "d8-{module-name}-ccm-logs.txt",
@@ -149,6 +213,12 @@ var debugCommands = []command{
 		File:           "d8-{module-name}-csi-controller-logs.txt",
 		Cmd:            "kubectl",
 		Args:           []string{"-n", "d8-{module-name}", "logs", "-l", "app=csi-controller", "--tail=3000"},
+		RequiredModule: "cloud-provider",
+	},
+	{
+		File:           "d8-{module-name}-capo-controller-logs.txt",
+		Cmd:            "kubectl",
+		Args:           []string{"-n", "d8-{module-name}", "logs", "-l", "app=capo-controller-manager", "--tail=3000"},
 		RequiredModule: "cloud-provider",
 	},
 	{
@@ -191,7 +261,7 @@ var debugCommands = []command{
 	{
 		File: "cluster-alerts.json",
 		Cmd:  "bash",
-		Args: []string{"-c", `set -o pipefail; kubectl get clusteralerts.deckhouse.io -o json | jq '.items[]'`},
+		Args: []string{"-c", "set -o pipefail; kubectl get clusteralerts.deckhouse.io -o json | " + listItemsCommand},
 	},
 	{
 		File: "cluster-bad-pods.txt",
@@ -201,12 +271,12 @@ var debugCommands = []command{
 	{
 		File: "security-cluster-authorization-rules.json",
 		Cmd:  "bash",
-		Args: []string{"-c", `set -o pipefail; kubectl get clusterauthorizationrules.deckhouse.io -A -o json | jq '.items[]'`},
+		Args: []string{"-c", "set -o pipefail; kubectl get clusterauthorizationrules.deckhouse.io -A -o json | " + listItemsCommand},
 	},
 	{
 		File: "security-authorization-rules.json",
 		Cmd:  "bash",
-		Args: []string{"-c", `set -o pipefail; kubectl get authorizationrules.deckhouse.io -A -o json | jq '.items[]'`},
+		Args: []string{"-c", "set -o pipefail; kubectl get authorizationrules.deckhouse.io -A -o json | " + listItemsCommand},
 	},
 	{
 		File: "deckhouse-module-configs.json",
@@ -214,15 +284,33 @@ var debugCommands = []command{
 		Args: []string{"get", "moduleconfig", "-o", "json"},
 	},
 	{
+		File: licensingArchiveFile,
+		Cmd:  "bash",
+		Args: []string{"-c", `set -o pipefail
+status=0
+
+license=$(kubectl get effectivelicenses.deckhouse.io -o json --ignore-not-found) ||
+  { license=; status=1; }
+
+# Reserve exit status 1 for a failed EffectiveLicense query.
+# The last-applied configuration can contain a copy of the Secret payload.
+metadata_key=$(kubectl -n d8-system get secret cluster-key -o json --ignore-not-found |
+  jq '.metadata | del(.annotations["kubectl.kubernetes.io/last-applied-configuration"])') ||
+  { metadata_key=; status=2; }
+
+printf '%s\n---\n%s\n' "${metadata_key:-null}" "${license:-null}" || exit 2
+exit "$status"`},
+	},
+	{
 		File:           "d8-istio-resources.json",
 		Cmd:            "bash",
-		Args:           []string{"-c", `set -o pipefail; kubectl -n d8-istio get all -o json | jq '.items[]'`},
+		Args:           []string{"-c", "set -o pipefail; kubectl -n d8-istio get all -o json | " + listItemsCommand},
 		RequiredModule: "istio",
 	},
 	{
 		File:           "d8-istio-custom-resources.json",
 		Cmd:            "bash",
-		Args:           []string{"-c", `set -o pipefail; for crd in $(kubectl get crds | grep -E 'istio.io|gateway.networking.k8s.io' | awk '{print $1}'); do echo "Listing resources for CRD: $crd" && kubectl get $crd -A -o json; done`},
+		Args:           []string{"-c", collectIstioCustomResources},
 		RequiredModule: "istio",
 	},
 	{
@@ -252,7 +340,7 @@ var debugCommands = []command{
 	{
 		File:           "network-cni-cilium-health-status.txt",
 		Cmd:            "bash",
-		Args:           []string{"-c", `set -o pipefail; kubectl -n d8-cni-cilium exec -it $(kubectl -n d8-cni-cilium get pod -o name | grep agent | head -n 1) -c cilium-agent -- cilium-health status`},
+		Args:           []string{"-c", `set -o pipefail; kubectl -n d8-cni-cilium exec $(kubectl -n d8-cni-cilium get pod -o name | grep agent | head -n 1) -c cilium-agent -- cilium-health status`},
 		RequiredModule: "cni-cilium",
 	},
 	{

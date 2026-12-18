@@ -21,29 +21,70 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/fatih/color"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 
 	constant "github.com/deckhouse/deckhouse-cli/internal/status/tools/constants"
 	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusresult"
+	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusstyle"
 )
 
 // Status orchestrates retrieval, processing, and formatting of the resource's current status.
-func Status(ctx context.Context, dynamicClient dynamic.Interface) statusresult.StatusResult {
+func Status(ctx context.Context, dynamicClient dynamic.Interface, palette statusstyle.Palette) statusresult.StatusResult {
 	modules, err := getModules(ctx, dynamicClient)
 
-	output := color.RedString("Error getting modules: %v\n", err)
+	output := fmt.Sprintf("Error getting modules: %v\n", err)
+	summary := statusresult.Summary{Label: "CNI"}
+
 	if err == nil {
-		output = formatModules(modules)
+		output = formatModules(modules, palette)
+		summary = summarizeModules(modules)
 	}
 
 	return statusresult.StatusResult{
-		Title:  "Modules",
-		Level:  0,
-		Output: output,
+		Title:   "Modules",
+		Level:   0,
+		Output:  output,
+		Err:     err,
+		Summary: summary,
 	}
+}
+
+func summarizeModules(modules []CNIModule) statusresult.Summary {
+	summary := statusresult.Summary{Label: "CNI", State: statusresult.SummaryWarn}
+
+	var enabled []string
+
+	var ready, unknown bool
+
+	for _, module := range modules {
+		switch module.Enabled {
+		case "True":
+			enabled = append(enabled, module.Name)
+			ready = module.Ready == "True"
+		case "False":
+		default:
+			unknown = true
+		}
+	}
+
+	switch {
+	case len(modules) == 0:
+		summary.Text = "No CNI modules found"
+	case len(enabled) > 1:
+		summary.Text = "Multiple CNI modules enabled: " + strings.Join(enabled, ", ")
+	case len(enabled) == 1 && ready:
+		summary.State, summary.Text = statusresult.SummaryOK, enabled[0]+" ready"
+	case len(enabled) == 1:
+		summary.Text = enabled[0] + " not ready"
+	case unknown:
+		summary.Text = "No enabled CNI module confirmed; enabled state unknown"
+	default:
+		summary.Text = "No CNI modules enabled"
+	}
+
+	return summary
 }
 
 // Get fetches raw resource data from the Kubernetes API.
@@ -102,17 +143,9 @@ func CNIModuleProcessing(item map[string]interface{}) (CNIModule, bool) {
 		return CNIModule{}, false
 	}
 
-	moduleStatus, ok := item["status"].(map[string]interface{})
-	if !ok {
-		return CNIModule{}, false
-	}
-
-	conditionsRaw, ok := moduleStatus["conditions"].([]interface{})
-	if !ok {
-		return CNIModule{}, false
-	}
-
-	enabled := "False"
+	moduleStatus, _ := item["status"].(map[string]interface{})
+	conditionsRaw, _ := moduleStatus["conditions"].([]interface{})
+	enabled := ""
 	ready := "False"
 
 	for _, c := range conditionsRaw {
@@ -131,8 +164,7 @@ func CNIModuleProcessing(item map[string]interface{}) (CNIModule, bool) {
 			continue
 		}
 
-		if conditionType == constant.ModuleConditionEnabledByModuleConfig ||
-			conditionType == constant.ModuleConditionEnabledByModuleManager {
+		if conditionType == constant.ModuleConditionEnabledByModuleManager {
 			enabled = status
 		}
 
@@ -152,16 +184,15 @@ func CNIModuleProcessing(item map[string]interface{}) (CNIModule, bool) {
 }
 
 // Format returns a readable view of resource status for CLI display.
-func formatModules(modules []CNIModule) string {
+func formatModules(modules []CNIModule, palette statusstyle.Palette) string {
 	if len(modules) == 0 {
-		return color.YellowString("❗ No CNI modules found\n")
+		return palette.Warn("❗ No CNI modules found\n")
 	}
 
 	var sb strings.Builder
 
-	yellow := color.New(color.FgYellow).SprintFunc()
-	sb.WriteString(yellow("┌ CNI in cluster:\n"))
-	sb.WriteString(yellow(fmt.Sprintf("├ %-18s %-8s %-10s %-12s %-8s %-8s\n", "NAME", "WEIGHT", "SOURCE", "PHASE", "ENABLED", "READY")))
+	sb.WriteString(palette.Heading("CNI in cluster:") + "\n")
+	sb.WriteString(palette.Frame("├") + " " + palette.Column(fmt.Sprintf("%-18s %-8s %-10s %-12s %-8s %-8s", "NAME", "WEIGHT", "SOURCE", "PHASE", "ENABLED", "READY")) + "\n")
 
 	for i, module := range modules {
 		prefix := "├"
@@ -176,7 +207,7 @@ func formatModules(modules []CNIModule) string {
 		enabled := module.Enabled
 		ready := module.Ready
 		fmt.Fprintf(&sb, "%s %-18s %-8s %-10s %-12s %-8s %-8s\n",
-			yellow(prefix),
+			palette.Frame(prefix),
 			name,
 			weight,
 			source,

@@ -48,42 +48,14 @@ func newExcludeSet(excludeFiles []string) map[string]bool {
 	return set
 }
 
-// excludedByName reports whether any of the spellings of one archive entry was
-// excluded on the command line. A name matches only that entry: there is no
-// prefix or group matching.
-// P.S. --exclude d8 cannot silently drop every d8-* file.
-func excludedByName(excludeSet map[string]bool, names ...string) bool {
-	if len(excludeSet) == 0 {
-		return false
+// ValidateExcludes rejects values outside the stable keys printed by --list-exclude.
+func ValidateExcludes(excludeFiles []string) error {
+	if len(excludeFiles) == 0 {
+		return nil
 	}
 
-	for _, name := range names {
-		if name != "" && excludeSet[trimArchiveExt(name)] {
-			return true
-		}
-	}
-
-	return false
-}
-
-// validateExcludeNames rejects --exclude values that cannot match any archive
-// entry, so a typo is reported instead of quietly collecting the full archive.
-// acceptedNames comes from filterAndExpandCommands and already covers both the
-// resolved entry names of this run and the module-independent tokens.
-func validateExcludeNames(excludeFiles, acceptedNames []string) error {
-	known := make(map[string]bool, len(acceptedNames))
-	accepted := make([]string, 0, len(acceptedNames))
-
-	for _, name := range acceptedNames {
-		key := trimArchiveExt(name)
-		if key == "" || known[key] {
-			continue
-		}
-
-		known[key] = true
-
-		accepted = append(accepted, name)
-	}
+	accepted := GetExcludableFiles()
+	known := newExcludeSet(accepted)
 
 	var unknown []string
 

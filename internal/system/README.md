@@ -52,8 +52,8 @@ d8 system  (aliases: s, p, platform)
 │   ├── list                            Dump all queues (optionally watch)
 │   └── main                            Dump the main queue
 ├── logs                                Stream deckhouse-controller logs
-├── collect-debug-info                  Stream a gzipped debug tarball to stdout
-│   └── virtualization                  Stream a d8-virtualization-only debug tarball
+├── collect-debug-info                  Save a gzipped debug archive
+│   └── virtualization                  Save a d8-virtualization-only debug tarball
 └── api  (hidden)                       Query the controller runtime API (/api/v1, Module v2)
     ├── healthz | readyz | endpoints | metrics
     ├── pprof <name>                    Fetch a /debug/pprof profile
@@ -89,7 +89,7 @@ Commands in this subtree use one of four access paths. Knowing which a command u
 
 1. **Direct Kubernetes API.** The command reads or writes a specific resource through the API server using your kubeconfig credentials. Used by `get`/`edit` (Secrets in `kube-system`), `module enable`/`disable`/`maintenance` (`ModuleConfig`), `module approve`/`apply-now` (`ModuleRelease`), and `package scan` (`PackageRepositoryOperation`). Requires the corresponding RBAC (get/patch/create on those resources).
 
-2. **Exec into the Deckhouse leader pod.** The command shells into the running controller and either curls the controller's internal self-API through its Unix socket, `curl --unix-socket <socket> http://localhost/...` (`module list`/`values`/`snapshots`, `queue list`/`main`), or runs a battery of diagnostic commands (`collect-debug-info`). The socket path is the `DEBUG_UNIX_SOCKET` variable of the container: `/tmp/shell-operator-debug.socket` in the Deckhouse Deployment, or `/var/run/shell-operator/debug.socket` when the variable is not set, as in the initial bootstrap Pod. The socket answers without TLS and authentication whether the controller API is protected (`enableProtectedControllerAPI`) or not. The leader pod is located in namespace `d8-system` by the label selector `leader=true`, container `deckhouse`. This path needs RBAC to `create pods/exec` in `d8-system`, and the relevant tools (`curl`, `kubectl`, `deckhouse-controller`, ...) must exist inside that container. If no leader pod is present the command fails with `no pods deckhouse available in namespace d8-system`.
+2. **Exec into the Deckhouse leader pod.** The command shells into the running controller and either curls the controller's internal self-API through its Unix socket, `curl --unix-socket <socket> http://localhost/...` (`module list`/`values`/`snapshots`, `queue list`/`main`), or runs a battery of diagnostic commands (`collect-debug-info`). The socket path is the `DEBUG_UNIX_SOCKET` variable of the container: `/tmp/shell-operator-debug.socket` in the Deckhouse Deployment, or `/var/run/shell-operator/debug.socket` when the variable is not set, as in the initial bootstrap Pod. The socket answers without TLS and authentication whether the controller API is protected (`enableProtectedControllerAPI`) or not. The leader pod is located in namespace `d8-system` by the label selector `app=deckhouse,leader=true`, container `deckhouse`. This path needs RBAC to `create pods/exec` in `d8-system`, and the relevant tools (`curl`, `kubectl`, `deckhouse-controller`, ...) must exist inside that container. If no leader pod is present the command fails with `no pods deckhouse available in namespace d8-system`.
 
 3. **Port-forward to the Deckhouse leader pod.** `queue list`/`main` with `--http` send the HTTP request to the TCP listener of the same self-API at `127.0.0.1:9652` themselves, over the API server's `pods/portforward` subresource (WebSockets, falling back to SPDY, like kubectl), so nothing has to run inside the container. This path needs RBAC to `create pods/portforward` in `d8-system` instead of `pods/exec`; with user-authz that is the separate `portForwarding` switch, while exec comes with the `PrivilegedUser` level. The leader pod is found the same way as for exec. This path works only with an unprotected controller API. With `enableProtectedControllerAPI` the controller does not serve the self-API over plain HTTP on loopback, so when the `deckhouse` container has `DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API=true` the command fails before opening the tunnel and points to the default exec mode. `pods/proxy` cannot replace it: the self-API listens on loopback only, and the kube-rbac-proxy that publishes it on port 4204 never receives your token, because the API server drops the `Authorization` header before proxying.
 
@@ -202,6 +202,8 @@ Dump the controller's reconciliation queues. Both leaves exec into the leader po
 
 ### `d8 system queue list`
 
+The default exec mode shares its queue fetcher with `d8 status` and `d8 system queue main`. It runs `curl --fail --silent --show-error` against the controller Unix socket.
+
 | Flag | Short | Type | Default | Description |
 |---|---|---|---|---|
 | `--output` | `-o` | string | `text` | Output format: `text`, `yaml`, or `json`. |
@@ -234,46 +236,67 @@ Streams the `deckhouse` container log from the leader pod (`d8-system`) through 
 
 ## Debug archive: `collect-debug-info`
 
-Collects a wide cluster snapshot into a **gzipped tar streamed to stdout**, so you always redirect it to a file:
+When stdout is a terminal, the built-in command saves a cluster snapshot as `deckhouse-debug-YYYY_MM_DD-HH-MM.tar.gz` in the working directory of the `d8` process. The name uses local time with minute precision. If the name is taken, the command tries suffixes `-2`, `-3`, and so on. When `d8` runs on a remote machine with a terminal, the archive is saved on that machine.
 
 ```bash
+d8 system collect-debug-info
+
+# Stream the archive to a file in the working directory.
 d8 system collect-debug-info > deckhouse-debug-$(date +"%Y_%m_%d").tar.gz
+
+# Stream the archive to an absolute path.
+d8 system collect-debug-info > /home/admin/deckhouse-debug-$(date +"%Y_%m_%d").tar.gz
 ```
 
-It refuses to run when stdout is a terminal (to avoid dumping binary to your screen) unless you pass `--list-exclude`. The collection runs **inside** the leader pod: it executes the 63 declared commands there (`deckhouse-controller queue list`, redacted global values, module/source/release inventories, cluster-wide `kubectl get` snapshots, and controller/etcd/apiserver/VPA/Prometheus logs, plus cloud-provider/cert-manager/istio/cni-cilium/virtualization extras when those modules are Ready), writing each result as a file in the archive. The two per-cloud log collections are repeated once per matching provider module, so a cloud cluster ends up with slightly more archive entries than commands.
+For non-terminal stdout, `d8` streams the binary archive directly. This includes redirection, pipes, and output captured by a CI runner. With `>`, the shell can create or truncate the target before `d8` starts. If collection fails or is interrupted, the target can be empty or incomplete. On Linux and macOS, cancellation interrupts writes to a blocked stdout pipe. If the reader closes the pipe, the command returns a write error and attempts to remove temporary files.
 
-Before collecting, the command reads the list of `Ready` modules to decide which module-gated commands apply. If that read fails, it prints an error and keeps going: module-gated commands run anyway (and may produce empty files), except the per-module log collections whose file name contains the module name - those are skipped, since their archive entry name cannot be resolved.
+The client executes diagnostic commands inside the Deckhouse leader pod and packages their results where `d8` runs. The CCM, CSI controller, and CAPO controller log collectors run once per matching cloud provider module. If the list of Ready modules is unavailable, collectors with a stable file name still run and per-module templates are skipped. The archive report records the lookup error and the affected templates.
 
 | Flag | Short | Type | Default | Description |
 |---|---|---|---|---|
-| `--exclude` | | string list | (none) | Comma-separated list of entries to leave out of the archive. Accepts exactly the names printed by `--list-exclude`, with or without the file extension and ignoring surrounding spaces; a name matches that entry only, never a group of files sharing a prefix. A name that matches nothing is an error listing close matches, so a typo cannot pass as "collect everything". |
-| `--list-exclude` | `-l` | bool | `false` | Print the names accepted by `--exclude`, then exit. This path makes no cluster calls. The names are the archive file names as declared in the command table, except the per-module cloud logs, which are printed as the module-independent keys `ccm-logs` and `csi-controller-logs` (their real entry is `d8-<module>-ccm-logs.txt`, and both spellings are accepted). |
-| `--command-timeout` | | duration | `2m` | Timeout applied to each individual in-pod command. |
-| `--request-interval` | | duration | `0` | Minimum gap between commands to avoid overloading the cluster (e.g. `200ms`, `1s`). `0` disables rate limiting. |
+| `--exclude` | | string list | (none) | Comma-separated keys from `--list-exclude`, with optional file extensions and surrounding whitespace. Ordinary entries match by exact name. Use `ccm-logs`, `csi-controller-logs`, or `capo-controller-logs` to skip all provider-specific entries of that type. |
+| `--list-exclude` | `-l` | bool | `false` | Print accepted keys and exit without contacting the cluster or creating an archive. |
+| `--command-timeout` | | duration | `2m` | Positive timeout for leader lookup, module lookup, and each individual in-pod command. |
+| `--request-interval` | | duration | `0` | Nonnegative pause after processing each result and before starting the next in-pod command. Use `0` to collect without a pause. |
 
-While collecting, the command prints only its start and completion banners to stderr; individual entries are not announced. Failures are the exception - they are reported as they happen.
+Cloud provider log file names are generated from the active provider modules and vary between clusters. Use provider-independent `--exclude` keys such as `ccm-logs`, `csi-controller-logs`, and `capo-controller-logs` to run the same command across clusters. Each key excludes all matching provider entries. `--exclude` rejects generated file names.
 
-A file is written even when its source command fails or times out, so an entry may be empty or truncated rather than absent. Every such command is listed in a **`collection-errors.txt`** entry added to the archive, naming the entry, the command, the error (or the timeout) and how many bytes were kept. The archive has no `collection-errors.txt` when everything succeeded. Check for it before treating an empty entry as "the resource holds nothing" - the warnings printed during collection go to stderr, which is not part of the archive.
+The archive includes `archive-diagnostics.txt` when a collector fails, times out, or emits diagnostic stderr even with a zero exit status, or when the module lookup fails. A successful `kubectl logs` request with an empty pod selection is marked `[INFO]` in the report. Output already collected is kept, so some entries can be empty or truncated. Recoverable diagnostics stay in the archive. Progress, the final path, and errors that stop collection go to stderr.
 
-**Handle the archive as sensitive.** Only `cluster-global-values.json` is redacted (its `kubeRBACProxyCA` and registry `dockercfg`); container logs and the raw audit policy Secret (`kube-system-audit-policy.json`) are included unredacted.
+Resource entries that previously stored a sequence of JSON objects, such as `deckhouse-enabled-modules.json`, now store a single JSON array. Empty selections are represented by `[]`. Archive entry names and `--exclude` keys stay the same. Readers that parsed a sequence of objects should read an array instead. `d8-istio-custom-resources.json` contains an array of objects with `resource` (the CRD name) and `items` (the listed objects). `d8-all.json` and `d8-istio-custom-resources.json` keep successful results if an individual lookup fails, and `archive-diagnostics.txt` identifies the failed lookups.
+
+`deckhouse-licensing.txt` contains the metadata of the `d8-system/cluster-key` Secret as JSON, a line containing `---`, and the JSON output for `effectivelicenses.deckhouse.io`. An absent Secret or a failed request produces `null` for that section. When the cluster does not serve the `EffectiveLicense` resource type and the Secret query succeeds, `archive-diagnostics.txt` reports it as `[INFO]`. Other request failures are recorded as errors. Both requests share the collector timeout. Use `--exclude deckhouse-licensing` to skip both requests. The Deckhouse pod's credentials need `list` access to `effectivelicenses.deckhouse.io` and `get` access to the named Secret.
+
+When saving the archive itself, `d8` creates a unique `.deckhouse-debug-*.partial` file in the working directory before collecting. It writes the compressed archive to that file and publishes it under its final name after all writes succeed and the file is synced and closed. In stdout mode, `d8` streams the compressed archive directly.
+
+On Linux, if the filesystem does not support renaming without replacing an existing file, `d8` tries to publish the archive via a hard link. If the link operation reports an error, `d8` checks whether the destination already refers to the completed archive. A rejected link reports the original filesystem error. If a name collision cannot be verified, `d8` stops trying new names and reports the verification error. When publication fails, the error includes the path of the completed `.partial` archive, which you can rename, move, or delete.
+
+Output larger than 16 MiB per collector is buffered in a separate temporary file. That file is created in the working directory in file mode or in the system temporary directory in stdout mode, and is removed after its contents are added to the archive. If cleanup fails after a collector's output has been added to the archive, the command reports the temporary path in stderr and finishes the archive. File mode can require space for the compressed archive and the largest uncompressed collector result. A collection or write failure, or cancellation before publication, triggers temporary file cleanup. After forced termination, temporary files can remain.
+
+**Handle the archive as sensitive.** It contains unredacted container logs and the full audit policy Secret (`kube-system-audit-policy.json`). The collector redacts `kubeRBACProxyCA` and the registry `dockercfg` in `cluster-global-values.json`. For the `cluster-key` Secret, it saves only metadata and strips the `kubectl.kubernetes.io/last-applied-configuration` annotation.
 
 ### `collect-debug-info virtualization`
 
-Collects a separate, virtualization-focused archive: the pod list of the `d8-virtualization` namespace plus the **full** log of every pod in it (`--tail=-1`, no line cap). Same stdout rules as the parent command.
-
-The pod list is read through the Kubernetes API with **your own** kubeconfig, so the account you run `d8` with needs `list pods` in `d8-virtualization`; the logs themselves are still collected by `kubectl` running inside the leader pod, like every other archive entry.
+Collects a separate, virtualization-focused archive containing the pod list of the `d8-virtualization` namespace and logs from every pod in it. Log collection uses kubectl's default container selection and requests all available lines. The default name is `deckhouse-debug-virtualization-YYYY_MM_DD-HH-MM.tar.gz`. Destination, collision handling, and stdout rules are the same as for the main archive.
 
 ```bash
+d8 system collect-debug-info virtualization
+d8 system collect-debug-info virtualization --skip-ds-logs
+
+# Stream the archive to a file in the working directory.
 d8 system collect-debug-info virtualization > deckhouse-debug-virtualization-$(date +"%Y_%m_%d").tar.gz
+
+# Stream the archive to an absolute path.
+d8 system collect-debug-info virtualization > /home/admin/deckhouse-debug-virtualization-$(date +"%Y_%m_%d").tar.gz
 ```
+
+The client reads the pod list using your kubeconfig, so your account needs `list pods` in `d8-virtualization`. The command fails if the namespace cannot be listed or has no pods. The logs are collected inside the leader pod.
 
 | Flag | Short | Type | Default | Description |
 |---|---|---|---|---|
-| `--skip-ds-logs` | | bool | `false` | Skip logs of pods owned by a DaemonSet (`virt-handler`, `virtualization-dra`, `vm-route-forge`, ...), whose volume scales with the number of nodes. |
-| `--command-timeout` | | duration | `2m` | Timeout applied to each individual in-pod command, and to the pod list request. |
-| `--request-interval` | | duration | `0` | Minimum gap between commands to avoid overloading the cluster. |
-
-The pod list is the entire payload of this archive, so the command fails (and writes nothing) when the namespace cannot be listed or holds no pods - instead of producing a valid-looking archive with a single empty file. `--exclude`/`--list-exclude` do not apply here.
+| `--skip-ds-logs` | | bool | `false` | Skip logs of pods owned by a DaemonSet (`virt-handler`, `virtualization-dra`, `vm-route-forge`, ...). |
+| `--command-timeout` | | duration | `2m` | Positive timeout for leader lookup, virtualization pod lookup, and each individual in-pod command. |
+| `--request-interval` | | duration | `0` | Nonnegative pause after processing each result and before starting the next in-pod command. |
 
 ---
 
@@ -398,12 +421,10 @@ d8 system logs --since 15m
 
 # List what can be excluded, then collect a trimmed archive
 d8 system collect-debug-info --list-exclude
-d8 system collect-debug-info --exclude ccm-logs,csi-controller-logs \
-  > deckhouse-debug-$(date +"%Y_%m_%d").tar.gz
+d8 system collect-debug-info --exclude ccm-logs,csi-controller-logs
 
 # Collect the virtualization-only archive, without DaemonSet pod logs
-d8 system collect-debug-info virtualization --skip-ds-logs \
-  > deckhouse-debug-virtualization-$(date +"%Y_%m_%d").tar.gz
+d8 system collect-debug-info virtualization --skip-ds-logs
 
 
 # --- Global flags ---
@@ -420,7 +441,7 @@ d8 system --kubeconfig ~/.kube/prod.config --context prod module list
 - **`disable` creates a `ModuleConfig`** when none exists (as a disabled config), whereas **`maintenance` requires** the `ModuleConfig` to pre-exist. `enable`/`disable` auto-create; `maintenance` does not.
 - **`approve` / `apply-now` are annotation-only and idempotent.** They never error on an already-annotated or non-`Pending` release; they print a notice and exit 0.
 - **`package scan` does not scan locally and does not wait.** It creates a `PackageRepositoryOperation` and returns; results are reported by the platform, not the CLI.
-- **In-pod commands need a leader pod.** `module list`/`values`/`snapshots`, `queue`, and `collect-debug-info` exec into the pod labeled `leader=true` in `d8-system`; without it they fail with `no pods deckhouse available in namespace d8-system`.
-- **The debug archive is sensitive** (unredacted logs and the raw audit policy Secret, `kube-system-audit-policy.json`) and must be redirected to a file.
+- **In-pod commands need a leader pod.** `module list`/`values`/`snapshots`, `queue`, and `collect-debug-info` exec into the pod selected by `app=deckhouse,leader=true` in `d8-system`; without it they fail with `no pods deckhouse available in namespace d8-system`.
+- **The debug archive is sensitive** (unredacted logs and the raw audit policy Secret, `kube-system-audit-policy.json`) and should be stored and shared securely.
 - **`collect-debug-info` takes no positional arguments.** A misspelled subcommand (`virtualisation`) is rejected with `unknown command` instead of silently running the full cluster-wide collection.
 - **stdout vs stderr:** `module` state changes print to stdout while notices/warnings/errors print to stderr, which makes it easy to script against applied changes only.

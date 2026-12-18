@@ -9,8 +9,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
-
-	"github.com/deckhouse/deckhouse-cli/internal/utilk8s"
 )
 
 const virtualizationNamespace = "d8-virtualization"
@@ -37,18 +35,13 @@ type virtualizationPod struct {
 //
 // The pod list is the entire payload of this archive, so a failure to obtain it
 // aborts the collection.
-func VirtualizationTarball(config *rest.Config, kubeCl kubernetes.Interface, commandTimeout, requestInterval time.Duration, skipDsLogs bool) error {
-	const (
-		namespace     = "d8-system"
-		containerName = "deckhouse"
-	)
-
-	podName, err := utilk8s.GetDeckhousePod(kubeCl)
+func VirtualizationTarball(ctx context.Context, config *rest.Config, kubeCl kubernetes.Interface, skipDsLogs bool, opts Options) error {
+	pod, err := deckhousePod(ctx, kubeCl, opts.CommandTimeout)
 	if err != nil {
-		return fmt.Errorf("failed to get Deckhouse pod: %w", err)
+		return err
 	}
 
-	pods, err := fetchVirtualizationPods(kubeCl, commandTimeout)
+	pods, err := fetchVirtualizationPods(ctx, kubeCl, opts.CommandTimeout)
 	if err != nil {
 		return fmt.Errorf("failed to list pods in namespace %s: %w", virtualizationNamespace, err)
 	}
@@ -57,19 +50,16 @@ func VirtualizationTarball(config *rest.Config, kubeCl kubernetes.Interface, com
 		return fmt.Errorf("no pods found in namespace %s, is the virtualization module enabled?", virtualizationNamespace)
 	}
 
-	return writeArchive(
-		config, kubeCl, podName, namespace, containerName,
-		buildVirtualizationCommands(pods, skipDsLogs), commandTimeout, requestInterval,
-		"Collecting virtualization debug info from Deckhouse...",
-		"Virtualization debug archive collection completed.",
-	)
+	fmt.Fprintln(opts.Diagnostics, "Collecting virtualization debug info from Deckhouse...")
+
+	return writeArchive(ctx, opts, deckhouseCollector(config, kubeCl, pod), buildVirtualizationCommands(pods, skipDsLogs), "")
 }
 
 // fetchVirtualizationPods lists the pods currently running in the
 // virtualization namespace and reports which ones are owned by a DaemonSet,
 // so the DaemonSet-managed pods can be identified without hardcoding their names.
-func fetchVirtualizationPods(kubeCl kubernetes.Interface, timeout time.Duration) ([]virtualizationPod, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+func fetchVirtualizationPods(parent context.Context, kubeCl kubernetes.Interface, timeout time.Duration) ([]virtualizationPod, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
 	list, err := kubeCl.CoreV1().Pods(virtualizationNamespace).List(ctx, metav1.ListOptions{})

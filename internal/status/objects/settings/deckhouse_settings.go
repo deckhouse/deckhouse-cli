@@ -18,32 +18,34 @@ package deckhousesettings
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
-	"github.com/fatih/color"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 
 	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusresult"
+	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusstyle"
 )
 
 // Status orchestrates retrieval, processing, and formatting of the resource's current status.
-func Status(ctx context.Context, dynamicClient dynamic.Interface) statusresult.StatusResult {
+func Status(ctx context.Context, dynamicClient dynamic.Interface, palette statusstyle.Palette) statusresult.StatusResult {
 	settings, err := getModuleConfigSettings(ctx, dynamicClient)
 
-	output := color.RedString("Error getting ModuleConfig settings: %v", err)
+	output := fmt.Sprintf("Error getting ModuleConfig settings: %v", err)
 	if err == nil {
-		output = formatModuleConfigSettings(settings)
+		output = formatModuleConfigSettings(settings, palette)
 	}
 
 	return statusresult.StatusResult{
 		Title:  "Deckhouse ModuleConfig",
 		Level:  0,
 		Output: output,
+		Err:    err,
 	}
 }
 
@@ -68,8 +70,13 @@ func getModuleConfigSettings(ctx context.Context, dynamicClient dynamic.Interfac
 	}
 
 	rawSettings, found, err := unstructured.NestedMap(mc.Object, "spec", "settings")
-	if err != nil || !found {
-		return nil, fmt.Errorf("failed to find or parse settings in ModuleConfig: %w", err)
+	if err != nil {
+		// The accessor error may contain the raw value, including credentials.
+		return nil, errors.New("invalid ModuleConfig spec.settings: expected an object")
+	}
+
+	if !found {
+		return nil, nil
 	}
 
 	return configSettingsFromMapProcessing(rawSettings), nil
@@ -174,129 +181,55 @@ func configSettingsProcessing(key string, data interface{}, sensitive bool) Conf
 	}
 }
 
-// Format returns a readable view of resource status for CLI display.
-func formatModuleConfigSettings(settings []ConfigSetting) string {
+func formatModuleConfigSettings(settings []ConfigSetting, palette statusstyle.Palette) string {
 	if len(settings) == 0 {
 		return ""
 	}
 
-	var sb strings.Builder
-	sb.WriteString(color.New(color.FgYellow).Sprint("┌ ModuleConfig Deckhouse Settings:\n"))
+	var out strings.Builder
+	out.WriteString(palette.Heading("ModuleConfig Deckhouse Settings:"))
+	out.WriteByte('\n')
+	writeSettingsTree(&out, settings, "", false, palette)
 
+	return out.String()
+}
+
+func writeSettingsTree(out *strings.Builder, settings []ConfigSetting, prefix string, listItems bool, palette statusstyle.Palette) {
 	for i, setting := range settings {
-		isLast := i == len(settings)-1
-		sb.WriteString(formatSettingLine(setting, "", nil, isLast, 0))
-	}
-
-	return sb.String()
-}
-
-// formatSettingLine produces a single ConfigSetting (and its nested elements)
-func formatSettingLine(setting ConfigSetting, indent string, prefixStack []bool, isLast bool, level int) string {
-	var sb strings.Builder
-
-	prefix := buildPrefix(prefixStack)
-
-	lineOperator := "├"
-	if isLast {
-		lineOperator = "└"
-	}
-
-	coloredLineOperator := lineOperator
-	if level == 0 {
-		coloredLineOperator = color.New(color.FgYellow).Sprint(lineOperator)
-	}
-
-	// No "children", no arrays: just return the string.
-	if len(setting.Children) == 0 && len(setting.Items) == 0 {
-		fmt.Fprintf(&sb, "%s%s %s: %s\n", prefix, coloredLineOperator, setting.Key, setting.Value)
-		return sb.String()
-	}
-
-	// Map/Struct (has "children").
-	if len(setting.Children) > 0 {
-		fmt.Fprintf(&sb, "%s%s %s:\n", prefix, coloredLineOperator, setting.Key)
-
-		newPrefixStack := append([]bool{}, prefixStack...)
-
-		newPrefixStack = append(newPrefixStack, !isLast)
-		for i, child := range setting.Children {
-			sb.WriteString(formatSettingLine(child, indent+"    ", newPrefixStack, i == len(setting.Children)-1, level+1))
+		branch, childIndent := "├", "│   "
+		if i == len(settings)-1 {
+			branch, childIndent = "└", "    "
 		}
 
-		return sb.String()
-	}
+		out.WriteString(palette.Frame(prefix + branch))
+		out.WriteByte(' ')
 
-	// Array: separate scalar elements and objects.
-	if len(setting.Items) > 0 {
-		allScalars := areAllItemsScalars(setting.Items)
-		fmt.Fprintf(&sb, "%s%s %s:\n", prefix, coloredLineOperator, setting.Key)
-
-		newPrefixStack := append([]bool{}, prefixStack...)
-		newPrefixStack = append(newPrefixStack, !isLast)
-
-		if allScalars {
-			for i, item := range setting.Items {
-				fmt.Fprintf(&sb, "%s│   %s %s\n", prefix, mapLineOp(i == len(setting.Items)-1), item.Value)
+		children, value := setting.Children, setting.Value
+		switch {
+		case setting.Items != nil:
+			children = setting.Items
+			if len(children) == 0 {
+				value = "[]"
 			}
-
-			return sb.String()
+		case children != nil && len(children) == 0:
+			value = "{}"
 		}
 
-		indentForArray := indent + "    "
+		// Collection indices keep adjacent list items visually distinct.
+		if !listItems || children != nil {
+			out.WriteString(setting.Key)
+			out.WriteByte(':')
 
-		for i, item := range setting.Items {
-			itemIsLast := i == len(setting.Items)-1
-			for j, child := range item.Children {
-				sb.WriteString(formatSettingLine(child, indentForArray, newPrefixStack, j == len(item.Children)-1, level+2))
-			}
-
-			if len(item.Children) == 0 && item.Value != "" {
-				fmt.Fprintf(&sb, "%s│   %s %s\n", prefix, mapLineOp(itemIsLast), item.Value)
+			if value != "" {
+				out.WriteByte(' ')
 			}
 		}
 
-		return sb.String()
-	}
+		out.WriteString(value)
+		out.WriteByte('\n')
 
-	return ""
-}
-
-// buildPrefix builds prefix indent.
-func buildPrefix(prefixStack []bool) string {
-	if len(prefixStack) == 0 {
-		return ""
-	}
-
-	var sb strings.Builder
-
-	for _, needPipe := range prefixStack {
-		if needPipe {
-			sb.WriteString("│   ")
-		} else {
-			sb.WriteString("    ")
+		if len(children) > 0 {
+			writeSettingsTree(out, children, prefix+childIndent, setting.Items != nil, palette)
 		}
 	}
-
-	return sb.String()
-}
-
-// areAllItemsScalars specifies that all elements of the array are scalars.
-func areAllItemsScalars(items []ConfigSetting) bool {
-	for _, item := range items {
-		if len(item.Children) > 0 || len(item.Items) > 0 {
-			return false
-		}
-	}
-
-	return true
-}
-
-// mapLineOp returns the desired operator for a list.
-func mapLineOp(isLast bool) string {
-	if isLast {
-		return "└"
-	}
-
-	return "├"
 }

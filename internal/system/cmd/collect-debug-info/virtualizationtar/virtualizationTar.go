@@ -17,15 +17,13 @@ limitations under the License.
 package virtualizationtar
 
 import (
-	"errors"
 	"fmt"
-	"os"
-	"time"
+	"io"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 	"k8s.io/kubectl/pkg/util/templates"
 
+	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/collect-debug-info/archiveoutput"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/collect-debug-info/debugtar"
 	"github.com/deckhouse/deckhouse-cli/internal/utilk8s"
 )
@@ -36,58 +34,50 @@ var (
 	`)
 
 	virtualizationCmdExample = templates.Examples(`
-		# Collect the virtualization debug archive:
+		# Save a timestamped archive in the working directory:
+		d8 system collect-debug-info virtualization
+
+		# Stream the archive to a file:
 		d8 system collect-debug-info virtualization > deckhouse-debug-virtualization-$(date +"%Y_%m_%d").tar.gz
+		d8 system collect-debug-info virtualization > /home/admin/deckhouse-debug-virtualization-$(date +"%Y_%m_%d").tar.gz
 
 		# The --skip-ds-logs flag can be used to skip logs from DaemonSet-managed pods
 		# (virt-handler, virtualization-dra, vm-route-forge, ...) to reduce archive size:
-		d8 system collect-debug-info virtualization --skip-ds-logs > deckhouse-debug-virtualization-$(date +"%Y_%m_%d").tar.gz
+		d8 system collect-debug-info virtualization --skip-ds-logs
 	`)
 )
 
 func NewCommand() *cobra.Command {
 	var (
-		commandTimeout  time.Duration
-		requestInterval time.Duration
-		skipDsLogs      bool
+		output     archiveoutput.Flags
+		skipDsLogs bool
 	)
 
 	virtualizationCmd := &cobra.Command{
-		Use:           `virtualization [flags] > deckhouse-debug-virtualization-$(date +"%Y_%m_%d").tar.gz`,
+		Use:           "virtualization",
 		Short:         "Collect a separate virtualization debug archive.",
 		Long:          virtualizationCmdLong,
 		Example:       virtualizationCmdExample,
 		Args:          cobra.NoArgs,
 		SilenceErrors: true,
 		SilenceUsage:  true,
-		PreRunE: func(_ *cobra.Command, _ []string) error {
-			if term.IsTerminal(int(os.Stdout.Fd())) {
-				return errors.New("output must be redirected to a file, e.g., \"> dump-logs.tar.gz\"")
-			}
-
-			return nil
-		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return collectVirtualizationDebugInfo(cmd, commandTimeout, requestInterval, skipDsLogs)
+			return output.Run(cmd, "deckhouse-debug-virtualization-", func(writer, diagnostics io.Writer, tempDir string) error {
+				config, kubeCl, err := utilk8s.NewClientSet(cmd)
+				if err != nil {
+					return fmt.Errorf("initialize debug collection client: %w", err)
+				}
+
+				return debugtar.VirtualizationTarball(cmd.Context(), config, kubeCl, skipDsLogs, debugtar.Options{
+					Output: writer, Diagnostics: diagnostics, TempDir: tempDir,
+					CommandTimeout: output.CommandTimeout, RequestInterval: output.RequestInterval,
+				})
+			})
 		},
 	}
 
-	virtualizationCmd.Flags().DurationVar(&commandTimeout, "command-timeout", 2*time.Minute, "Timeout for each individual debug command execution")
-	virtualizationCmd.Flags().DurationVar(&requestInterval, "request-interval", 0, "Minimum interval between debug command executions to avoid overloading the cluster (e.g. 200ms, 500ms, 1s). Zero disables rate limiting (default 0s)")
+	output.Bind(virtualizationCmd)
 	virtualizationCmd.Flags().BoolVar(&skipDsLogs, "skip-ds-logs", false, "Skip collecting logs from pods managed by a DaemonSet (virt-handler, virtualization-dra, vm-route-forge, ...) to reduce archive size on clusters with many nodes")
 
 	return virtualizationCmd
-}
-
-func collectVirtualizationDebugInfo(cmd *cobra.Command, commandTimeout, requestInterval time.Duration, skipDsLogs bool) error {
-	config, kubeCl, err := utilk8s.NewClientSet(cmd)
-	if err != nil {
-		return fmt.Errorf("initialize debug collection client: %w", err)
-	}
-
-	if err = debugtar.VirtualizationTarball(config, kubeCl, commandTimeout, requestInterval, skipDsLogs); err != nil {
-		return fmt.Errorf("Error collecting virtualization debug info: %w", err)
-	}
-
-	return nil
 }

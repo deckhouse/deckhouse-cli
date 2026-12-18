@@ -2,7 +2,9 @@ package debugtar
 
 import (
 	"archive/tar"
+	"bytes"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 )
@@ -67,24 +69,28 @@ func replaceModuleName(args []string, moduleName string) []string {
 // megabytes.
 func (c *command) writeToTar(tarWriter *tar.Writer, chunks ...[]byte) error {
 	var size int64
+
+	readers := make([]io.Reader, 0, len(chunks))
 	for _, chunk := range chunks {
 		size += int64(len(chunk))
+		readers = append(readers, bytes.NewReader(chunk))
 	}
 
-	header := &tar.Header{
-		Name: c.File,
-		Mode: 0o600,
-		Size: size,
+	return writeTarEntry(tarWriter, c.File, size, io.MultiReader(readers...))
+}
+
+func writeTarEntry(tw *tar.Writer, name string, size int64, source io.Reader) error {
+	if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: size}); err != nil {
+		return fmt.Errorf("write tar header: %w", err)
 	}
 
-	if err := tarWriter.WriteHeader(header); err != nil {
-		return fmt.Errorf("write tar header: %v", err)
+	n, err := io.Copy(tw, source)
+	if err != nil {
+		return fmt.Errorf("copy tar entry: %w", err)
 	}
 
-	for _, chunk := range chunks {
-		if _, err := tarWriter.Write(chunk); err != nil {
-			return fmt.Errorf("copy content: %v", err)
-		}
+	if n != size {
+		return io.ErrUnexpectedEOF
 	}
 
 	return nil

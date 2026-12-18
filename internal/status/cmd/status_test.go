@@ -17,8 +17,27 @@ limitations under the License.
 package status
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/muesli/termenv"
+
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+
+	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusresult"
+	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusstyle"
 )
 
 func TestCLIBanner(t *testing.T) {
@@ -28,5 +47,355 @@ func TestCLIBanner(t *testing.T) {
 		if !strings.Contains(output, want) {
 			t.Errorf("cliBanner output missing %q:\n%s", want, output)
 		}
+	}
+}
+
+type statusTransport func(*http.Request) (*http.Response, error)
+
+func (fn statusTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return fn(req)
+}
+
+func TestStatusCommandReport(t *testing.T) {
+	const kubeconfig = `apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster:
+    server: http://status-test.invalid
+contexts:
+- name: test
+  context:
+    cluster: test
+    user: test
+current-context: test
+users:
+- name: test
+  user: {}
+`
+	configPath := filepath.Join(t.TempDir(), "kubeconfig")
+	if err := os.WriteFile(configPath, []byte(kubeconfig), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		name           string
+		failed         int
+		requests       int
+		startupFail    bool
+		queueDeadline  bool
+		queueBlocked   bool
+		noSettings     bool
+		wantErr        string
+		license        string
+		licenseSummary string
+	}{
+		{name: "complete without licensing CRD", requests: 9},
+		{name: "module config without settings", requests: 9, noSettings: true},
+		{name: "with licensing", requests: 10, license: "violation", licenseSummary: "[WARN]  Licensing"},
+		{name: "licensing not started", requests: 9, license: "not started", licenseSummary: "[INFO]  Licensing"},
+		{name: "licensing forbidden", requests: 9, license: "forbidden", licenseSummary: "[INFO]  Licensing"},
+		{name: "queue deadline", requests: 9, queueDeadline: true},
+		{name: "queue blocked past deadline", requests: 9, queueDeadline: true, queueBlocked: true},
+		{name: "partial with one empty success", failed: 8, requests: 10},
+		{name: "every section fails", failed: 9, requests: 10, wantErr: "all cluster status sections failed"},
+		{name: "client setup fails", startupFail: true, wantErr: "failed to setup Kubernetes client"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			previous := http.DefaultTransport
+			t.Cleanup(func() { http.DefaultTransport = previous })
+			var requests []string
+			var requestsMu sync.Mutex
+			queueStarted := make(chan struct{})
+			releaseQueue := make(chan struct{})
+			defer close(releaseQueue)
+
+			queueWatchdogExpired := make(chan struct{})
+			http.DefaultTransport = statusTransport(func(req *http.Request) (*http.Response, error) {
+				path := req.URL.Path
+				if tt.queueDeadline && path == "/api/v1/nodes" {
+					select {
+					case <-queueStarted:
+					case <-time.After(2 * time.Second):
+						return nil, fmt.Errorf("queue did not start concurrently")
+					}
+				}
+				requestsMu.Lock()
+				requests = append(requests, path)
+				requestsMu.Unlock()
+				body := `{"apiVersion":"v1","kind":"Status","status":"Failure","message":"test API denied","reason":"Forbidden","code":403}`
+				code := http.StatusForbidden
+				if tt.failed == 0 || (tt.failed == 8 && path == "/api/v1/nodes") {
+					code = http.StatusOK
+					switch {
+					case path == "/api/v1/nodes":
+						body = `{"apiVersion":"v1","kind":"NodeList","items":[]}`
+						if tt.failed == 0 {
+							body = `{"apiVersion":"v1","kind":"NodeList","items":[{"metadata":{"name":"test-master-0"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`
+						}
+					case path == "/api/v1/namespaces/d8-system/pods":
+						body = `{"apiVersion":"v1","kind":"PodList","items":[]}`
+					case strings.HasSuffix(path, "/deployments/deckhouse"):
+						body = `{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"annotations":{"core.deckhouse.io/edition":"CE"}}}`
+					case strings.HasSuffix(path, "/secrets/deckhouse-registry"):
+						body = `{"apiVersion":"v1","kind":"Secret","data":{"imagesRegistry":"ZXhhbXBsZS5pbnZhbGlk","scheme":"aHR0cHM="}}`
+					case strings.HasSuffix(path, "/moduleconfigs/deckhouse"):
+						body = `{"apiVersion":"deckhouse.io/v1alpha1","kind":"ModuleConfig","spec":{"settings":{}}}`
+						if tt.noSettings {
+							body = `{"apiVersion":"deckhouse.io/v1alpha1","kind":"ModuleConfig","metadata":{"name":"deckhouse"},"spec":{"enabled":true}}`
+						} else if tt.license != "" {
+							body = `{"apiVersion":"deckhouse.io/v1alpha1","kind":"ModuleConfig","spec":{"settings":{"bundle":"Default"}}}`
+						}
+					default:
+						body = `{"apiVersion":"deckhouse.io/v1alpha1","kind":"List","items":[]}`
+					}
+				}
+				if strings.HasSuffix(path, "/effectivelicenses/deckhouse-platform") {
+					switch tt.license {
+					case "violation":
+						code, body = http.StatusOK, `{"apiVersion":"deckhouse.io/v1alpha1","kind":"EffectiveLicense","status":{"compliance":{"state":"Violation","reason":"Unregistered"}}}`
+					case "not started":
+						code, body = http.StatusNotFound, `{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"NotFound","code":404,"details":{"name":"deckhouse-platform"}}`
+					case "forbidden":
+						code, body = http.StatusForbidden, `{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Forbidden","code":403}`
+					default:
+						code, body = http.StatusNotFound, `{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"NotFound","code":404}`
+					}
+				}
+				return &http.Response{
+					StatusCode: code,
+					Header:     http.Header{"Content-Type": {"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+					Request:    req,
+				}, nil
+			})
+
+			cmd := NewCommand()
+			if tt.failed == 0 && !tt.startupFail {
+				// Replace the queue collector so the success case needs no SPDY connection.
+				cmd = newCommand(func(ctx context.Context, _ kubernetes.Interface, _ *rest.Config, _ statusstyle.Palette) statusresult.StatusResult {
+					close(queueStarted)
+					result := statusresult.StatusResult{Title: "Deckhouse queue", Output: "Deckhouse Queue"}
+					switch {
+					case tt.queueBlocked:
+						select {
+						case <-releaseQueue:
+						case <-time.After(2 * time.Second):
+							close(queueWatchdogExpired)
+						}
+					case tt.queueDeadline:
+						<-ctx.Done()
+						result.Err = ctx.Err()
+						result.Output = "Queue: " + result.Err.Error()
+					}
+					return result
+				}, 25*time.Millisecond)
+			}
+			path := configPath
+			if tt.startupFail {
+				path = filepath.Join(t.TempDir(), "missing")
+			}
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetArgs([]string{"--kubeconfig", path})
+			err := cmd.ExecuteContext(t.Context())
+			select {
+			case <-queueWatchdogExpired:
+				t.Fatal("command waited for the blocked queue collector")
+			default:
+			}
+
+			if tt.wantErr == "" && err != nil {
+				t.Fatalf("unexpected command error: %v\n%s", err, out.String())
+			}
+			if tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+				t.Fatalf("command error = %v, want %q", err, tt.wantErr)
+			}
+			if len(requests) != tt.requests {
+				t.Errorf("API requests = %v, want %d", requests, tt.requests)
+			}
+			if got := strings.Count(out.String(), "test API denied"); got != tt.failed {
+				t.Errorf("printed %d section errors, want %d\n%s", got, tt.failed, out.String())
+			}
+			if !tt.startupFail {
+				total, collected := 9, 9-tt.failed
+				if tt.license != "" {
+					total++
+					if tt.license != "forbidden" {
+						collected++
+					}
+					settingsAt := strings.Index(out.String(), "┌ ModuleConfig Deckhouse Settings:")
+					licenseAt := strings.Index(out.String(), "┌ Deckhouse Licensing key\n")
+					registryAt := strings.Index(out.String(), "┌ Deckhouse Registry Information:")
+					if settingsAt < 0 || settingsAt >= licenseAt || licenseAt >= registryAt ||
+						!strings.Contains(out.String(), tt.licenseSummary) {
+						t.Errorf("missing or misplaced licensing section or summary:\n%s", out.String())
+					}
+				} else if strings.Contains(out.String(), "Licensing") {
+					t.Errorf("unsupported licensing unexpectedly present:\n%s", out.String())
+				}
+				if tt.noSettings {
+					for _, unexpected := range []string{"[ERROR]", "Error getting ModuleConfig settings", "ModuleConfig Deckhouse Settings:", "%!w(<nil>)"} {
+						if strings.Contains(out.String(), unexpected) {
+							t.Errorf("unexpected %q in report:\n%s", unexpected, out.String())
+						}
+					}
+				}
+
+				if tt.queueDeadline {
+					collected--
+					queueAt := strings.Index(out.String(), "Error getting Deckhouse queue: context deadline exceeded")
+					if queueAt <= strings.Index(out.String(), "No CNI modules found") || queueAt < 0 ||
+						!strings.Contains(out.String(), "[ERROR] Deckhouse queue") {
+						t.Errorf("missing or misplaced queue error in:\n%s", out.String())
+					}
+				}
+				want := fmt.Sprintf("Collected %d of %d sections", collected, total)
+				summaryAt := strings.Index(out.String(), "Cluster Summary")
+				firstSection := "No Control plane nodes found"
+				if tt.failed == 0 {
+					firstSection = "┌ Control plane nodes:"
+					assertSummaryAlignment(t, out.String())
+				} else if tt.failed == 9 {
+					firstSection = "Error getting Control plane nodes"
+				}
+				firstSectionAt := strings.Index(out.String(), firstSection)
+				if summaryAt < 0 || !strings.Contains(out.String(), want) || firstSectionAt <= summaryAt {
+					t.Errorf("missing or misplaced summary %q in:\n%s", want, out.String())
+				}
+			}
+			if tt.startupFail && out.Len() != 0 {
+				t.Errorf("unexpected report on startup failure: %q", out.String())
+			}
+		})
+	}
+}
+
+func assertSummaryAlignment(t *testing.T, report string) {
+	t.Helper()
+	summaryColumn, statusColumn := -1, -1
+	for _, line := range strings.Split(report, "\n") {
+		if strings.Contains(line, "Control plane nodes") && strings.Contains(line, "[OK]") {
+			summaryColumn = strings.Index(line, "1/1 nodes ready")
+		}
+		if strings.HasPrefix(line, "├ NAME ") && strings.Contains(line, "IP-ADDRESS") {
+			statusColumn = strings.Index(line, "STATUS")
+		}
+	}
+	if summaryColumn < 0 || summaryColumn != statusColumn {
+		t.Errorf("summary text starts at %d, STATUS starts at %d", summaryColumn, statusColumn)
+	}
+}
+
+func TestClusterSummaryStyle(t *testing.T) {
+	results := []statusresult.StatusResult{
+		{Summary: statusresult.Summary{Label: "Control plane nodes", Text: "1/1 nodes ready", State: statusresult.SummaryOK}},
+		{Summary: statusresult.Summary{Label: "Cluster alerts", Text: "2 alerts reported", State: statusresult.SummaryInfo}},
+		{Summary: statusresult.Summary{Label: "Deckhouse queue", Text: "1 task", State: statusresult.SummaryWarn}},
+		{Title: "Edition", Err: io.ErrUnexpectedEOF},
+	}
+	var plain, colored bytes.Buffer
+	if got := writeClusterSummary(&plain, results, statusstyle.Palette{}); got != 3 {
+		t.Fatalf("collected %d, want 3", got)
+	}
+	const want = "┌ Cluster Summary:\n" +
+		"├ Collected 3 of 4 sections\n" +
+		"├ [ERROR] Edition               Collection failed\n" +
+		"├ [WARN]  Deckhouse queue       1 task\n" +
+		"├ [INFO]  Cluster alerts        2 alerts reported\n" +
+		"└ [OK]    Control plane nodes   1/1 nodes ready\n\n"
+	if got := plain.String(); got != want {
+		t.Errorf("summary mismatch\nwant:\n%s\ngot:\n%s", want, got)
+	}
+	writeClusterSummary(&colored, results, statusstyle.New(termenv.TrueColor, false))
+	for _, mark := range []string{"\x1b[31m[ERROR]", "\x1b[38;2;215;141;76m[WARN]", "\x1b[38;2;143;183;207m[INFO]", "\x1b[32m[OK]"} {
+		if !strings.Contains(colored.String(), mark) {
+			t.Errorf("missing foreground color %q in %q", mark, colored.String())
+		}
+	}
+}
+
+func TestLicensingSummaryWarningColors(t *testing.T) {
+	for _, tt := range []struct {
+		tone  statusresult.WarningTone
+		state string
+		color string
+	}{
+		{statusresult.WarningRed, "Violation (Unregistered)", "\x1b[31m"},
+		{statusresult.WarningYellow, "Warning (ExpiringSoon)", "\x1b[33m"},
+	} {
+		results := []statusresult.StatusResult{
+			{Summary: statusresult.Summary{Label: "Licensing", Text: tt.state, State: statusresult.SummaryWarn, WarningTone: tt.tone}},
+		}
+		var plain, colored bytes.Buffer
+		writeClusterSummary(&plain, results, statusstyle.Palette{})
+		writeClusterSummary(&colored, results, statusstyle.New(termenv.TrueColor, false))
+		if !strings.Contains(plain.String(), "[WARN]  Licensing   "+tt.state) || strings.Contains(plain.String(), "\x1b[") {
+			t.Errorf("unexpected plain summary: %q", plain.String())
+		}
+		if !strings.Contains(colored.String(), tt.color+"[WARN]") {
+			t.Errorf("unexpected colored summary: %q", colored.String())
+		}
+	}
+}
+
+func TestQueueCollectionDeadline(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		release   bool
+		early     bool
+		cancel    bool
+		wantError error
+	}{
+		{name: "blocked at deadline", wantError: context.DeadlineExceeded},
+		{name: "late result already published", release: true, wantError: context.DeadlineExceeded},
+		{name: "timely result after slow sections", release: true, early: true},
+		{name: "blocked at parent cancellation", cancel: true, wantError: context.Canceled},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+
+				const timeout = 25 * time.Millisecond
+				queueCtx, cancelQueue := context.WithTimeout(ctx, timeout)
+				defer cancelQueue()
+
+				release := make(chan struct{}, 1)
+				defer close(release)
+
+				result := collectQueueAsync(queueCtx, func() statusresult.StatusResult {
+					<-release
+
+					return statusresult.StatusResult{Output: "queue ready"}
+				})
+				synctest.Wait()
+
+				if tt.early {
+					release <- struct{}{}
+					synctest.Wait()
+				}
+
+				if tt.cancel {
+					cancel()
+				} else {
+					<-queueCtx.Done()
+				}
+
+				if tt.release && !tt.early {
+					release <- struct{}{}
+					synctest.Wait()
+				}
+
+				got := awaitQueueResult(queueCtx, result)
+				if !errors.Is(got.Err, tt.wantError) {
+					t.Fatalf("queue error = %v, want %v", got.Err, tt.wantError)
+				}
+
+				if tt.wantError == nil && got.Output != "queue ready" {
+					t.Errorf("queue output = %q, want timely result", got.Output)
+				}
+			})
+		})
 	}
 }

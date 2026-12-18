@@ -99,6 +99,14 @@ func TestGetDeckhouseLeaderPod(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "deckhouse-leader", name)
 
+	pod, err = GetDeckhouseLeaderPodContext(t.Context(), kubeCl)
+	require.NoError(t, err)
+	require.Equal(t, "deckhouse-leader", pod.Name)
+
+	name, err = GetDeckhousePodContext(t.Context(), kubeCl)
+	require.NoError(t, err)
+	require.Equal(t, "deckhouse-leader", name)
+
 	_, err = GetDeckhouseLeaderPod(fake.NewClientset(standby))
 	require.EqualError(t, err, "no pods deckhouse available in namespace d8-system")
 

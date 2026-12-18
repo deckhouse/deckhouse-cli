@@ -21,27 +21,55 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/fatih/color"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusresult"
+	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusstyle"
 )
 
 // Status orchestrates retrieval, processing, and formatting of the resource's current status.
-func Status(ctx context.Context, kubeCl kubernetes.Interface) statusresult.StatusResult {
+func Status(ctx context.Context, kubeCl kubernetes.Interface, palette statusstyle.Palette) statusresult.StatusResult {
 	nodes, err := getMasterNodes(ctx, kubeCl)
 
-	output := color.RedString("Error getting master nodes: %v\n", err)
+	output := fmt.Sprintf("Error getting Control plane nodes: %v\n", err)
+	summary := statusresult.Summary{Label: "Control plane nodes"}
+
 	if err == nil {
-		output = formatMasterNodes(nodes)
+		statuses := make([]MasterNodeStatus, 0, len(nodes))
+		ready := 0
+
+		for _, node := range nodes {
+			status := masterNodeStatus(node)
+			if status.Status == "Ready" {
+				ready++
+			}
+
+			statuses = append(statuses, status)
+		}
+
+		output = formatMasterNodes(statuses, palette)
+		switch {
+		case len(statuses) == 0:
+			summary.State, summary.Text = statusresult.SummaryEmpty, "No Control plane nodes found"
+		case ready == len(statuses):
+			summary.State = statusresult.SummaryOK
+		default:
+			summary.State = statusresult.SummaryWarn
+		}
+
+		if len(statuses) > 0 {
+			summary.Text = fmt.Sprintf("%d/%d nodes ready", ready, len(statuses))
+		}
 	}
 
 	return statusresult.StatusResult{
-		Title:  "Master Nodes",
-		Level:  0,
-		Output: output,
+		Title:   "Control plane nodes",
+		Level:   0,
+		Output:  output,
+		Err:     err,
+		Summary: summary,
 	}
 }
 
@@ -58,7 +86,7 @@ func getMasterNodes(ctx context.Context, kubeCl kubernetes.Interface) ([]corev1.
 		LabelSelector: "node-role.kubernetes.io/master",
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to list master nodes: %w", err)
+		return nil, fmt.Errorf("failed to list Control plane nodes: %w", err)
 	}
 
 	return nodes.Items, nil
@@ -98,37 +126,31 @@ func nodeInternalIP(node corev1.Node) string {
 }
 
 // Format returns a readable view of resource status for CLI display.
-func formatMasterNodes(nodes []corev1.Node) string {
-	if len(nodes) == 0 {
-		return color.YellowString("❗ No master nodes found\n")
+func formatMasterNodes(statuses []MasterNodeStatus, palette statusstyle.Palette) string {
+	if len(statuses) == 0 {
+		return palette.Warn("❗ No Control plane nodes found\n")
 	}
 
-	statuses := make([]MasterNodeStatus, 0, len(nodes))
 	maxNameLen := len("NAME")
 
-	for _, node := range nodes {
-		status := masterNodeStatus(node)
-
+	for _, status := range statuses {
 		nameRuneLen := len([]rune(status.Name))
 		if nameRuneLen > maxNameLen {
 			maxNameLen = nameRuneLen
 		}
-
-		statuses = append(statuses, status)
 	}
 
 	nameColWidth, statusColWidth, versionColWidth := getNameColWidth(maxNameLen)
-	yellow := color.New(color.FgYellow).SprintFunc()
 
 	var sb strings.Builder
-	sb.WriteString(yellow("┌ Master Nodes Status:\n"))
-	sb.WriteString(yellow(fmt.Sprintf(
-		"├ %-*s %-*s %-*s %s\n",
+	sb.WriteString(palette.Heading("Control plane nodes:") + "\n")
+	sb.WriteString(palette.Frame("├") + " " + palette.Column(fmt.Sprintf(
+		"%-*s %-*s %-*s %s",
 		nameColWidth, "NAME",
 		statusColWidth, "STATUS",
 		versionColWidth, "VERSION",
 		"IP-ADDRESS",
-	)))
+	)) + "\n")
 
 	for i, s := range statuses {
 		prefix := "├"
@@ -138,7 +160,7 @@ func formatMasterNodes(nodes []corev1.Node) string {
 
 		nodeName := truncateName(s.Name, nameColWidth)
 		fmt.Fprintf(&sb, "%s %-*s %-*s %-*s %s\n",
-			yellow(prefix),
+			palette.Frame(prefix),
 			nameColWidth, nodeName,
 			statusColWidth, s.Status,
 			versionColWidth, s.Version,

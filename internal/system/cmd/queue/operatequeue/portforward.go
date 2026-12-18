@@ -34,6 +34,7 @@ import (
 	"k8s.io/client-go/tools/portforward"
 	"k8s.io/client-go/transport/spdy"
 
+	"github.com/deckhouse/deckhouse-cli/internal/deckhousequeue"
 	"github.com/deckhouse/deckhouse-cli/internal/utilk8s"
 )
 
@@ -44,6 +45,11 @@ const (
 
 	// protectedControllerAPIEnv carries the enableProtectedControllerAPI setting of the deckhouse module.
 	protectedControllerAPIEnv = "DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API"
+)
+
+const (
+	namespace     = "d8-system"
+	containerName = "deckhouse"
 )
 
 // debugTunnel sends HTTP requests to the controller's debug server through the pods/portforward
@@ -115,7 +121,7 @@ func (t *debugTunnel) get(ctx context.Context, path string) (string, error) {
 
 	headers := http.Header{}
 	headers.Set(corev1.StreamType, corev1.StreamTypeError)
-	headers.Set(corev1.PortHeader, strconv.Itoa(debugServerPort))
+	headers.Set(corev1.PortHeader, strconv.Itoa(deckhousequeue.DebugServerPort))
 	headers.Set(corev1.PortForwardRequestIDHeader, strconv.Itoa(t.requestID))
 
 	errorStream, err := t.conn.CreateStream(headers)
@@ -180,7 +186,7 @@ func (t *debugTunnel) get(ctx context.Context, path string) (string, error) {
 
 // roundTrip performs a single GET over stream, which acts as one TCP connection to the server.
 func roundTrip(ctx context.Context, stream io.ReadWriter, path string) (string, error) {
-	url := fmt.Sprintf("http://%s:%d%s", debugServerHost, debugServerPort, path)
+	url := deckhousequeue.DebugServerURL(path)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {

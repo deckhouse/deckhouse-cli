@@ -18,8 +18,13 @@ import (
 
 // GetDeckhouseLeaderPod returns the Pod of the leading Deckhouse controller replica.
 func GetDeckhouseLeaderPod(kubeCl kubernetes.Interface) (*v1.Pod, error) {
-	pods, err := kubeCl.CoreV1().Pods("d8-system").List(context.Background(), metav1.ListOptions{
-		LabelSelector: "leader=true",
+	return GetDeckhouseLeaderPodContext(context.Background(), kubeCl)
+}
+
+// GetDeckhouseLeaderPodContext looks up the current Deckhouse leader using ctx.
+func GetDeckhouseLeaderPodContext(ctx context.Context, kubeCl kubernetes.Interface) (*v1.Pod, error) {
+	pods, err := kubeCl.CoreV1().Pods("d8-system").List(ctx, metav1.ListOptions{
+		LabelSelector: "app=deckhouse,leader=true",
 	})
 	if err != nil {
 		return nil, fmt.Errorf("error listing pods: %w", err)
@@ -34,7 +39,12 @@ func GetDeckhouseLeaderPod(kubeCl kubernetes.Interface) (*v1.Pod, error) {
 
 // GetDeckhousePod returns the name of the Pod of the leading Deckhouse controller replica.
 func GetDeckhousePod(kubeCl kubernetes.Interface) (string, error) {
-	pod, err := GetDeckhouseLeaderPod(kubeCl)
+	return GetDeckhousePodContext(context.Background(), kubeCl)
+}
+
+// GetDeckhousePodContext returns the leader name and supports cancellation.
+func GetDeckhousePodContext(ctx context.Context, kubeCl kubernetes.Interface) (string, error) {
+	pod, err := GetDeckhouseLeaderPodContext(ctx, kubeCl)
 	if err != nil {
 		return "", err
 	}

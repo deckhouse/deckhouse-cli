@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
-	"time"
 
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -14,36 +12,41 @@ import (
 	"github.com/deckhouse/deckhouse-cli/internal/utilk8s"
 )
 
-func Tarball(config *rest.Config, kubeCl kubernetes.Interface, excludeFiles []string, commandTimeout time.Duration, requestInterval time.Duration) error {
-	const (
-		namespace     = "d8-system"
-		containerName = "deckhouse"
-	)
-
-	podName, err := utilk8s.GetDeckhousePod(kubeCl)
-	if err != nil {
-		return fmt.Errorf("failed to get Deckhouse pod: %w", err)
-	}
-
-	activeModules, modulesErr := fetchActiveModules(config, kubeCl, podName, namespace, containerName, commandTimeout)
-	if modulesErr != nil {
-		fmt.Fprintf(os.Stderr, "ERROR: could not fetch the list of active modules: %v\n", modulesErr)
-		fmt.Fprintf(os.Stderr, "  collection continues without module filtering: module-gated commands run anyway and may produce empty files; per-module commands are skipped because their file names cannot be resolved (%s)\n",
-			strings.Join(moduleScopedFiles(debugCommands), ", "))
-	}
-
-	commands, acceptedNames := filterAndExpandCommands(debugCommands, activeModules, modulesErr == nil, newExcludeSet(excludeFiles))
-
-	if err := validateExcludeNames(excludeFiles, acceptedNames); err != nil {
+// Tarball collects the cluster-wide debug archive.
+func Tarball(ctx context.Context, config *rest.Config, kubeCl kubernetes.Interface, excludeFiles []string, opts Options) error {
+	if err := ValidateExcludes(excludeFiles); err != nil {
 		return err
 	}
 
-	return writeArchive(
-		config, kubeCl, podName, namespace, containerName,
-		commands, commandTimeout, requestInterval,
-		"Collecting debug info from Deckhouse...",
-		"Debug archive collection completed.",
-	)
+	pod, err := deckhousePod(ctx, kubeCl, opts.CommandTimeout)
+	if err != nil {
+		return err
+	}
+
+	modulesCtx, cancel := context.WithTimeout(ctx, opts.CommandTimeout)
+	activeModules, modulesErr := fetchActiveModules(modulesCtx, config, kubeCl, pod)
+
+	cancel()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	commands, skipped := filterAndExpandCommands(debugCommands, activeModules, modulesErr == nil, newExcludeSet(excludeFiles))
+
+	var report string
+	if modulesErr != nil {
+		report = fmt.Sprintf("Could not fetch the list of active modules: %v\nCollection continues without module filtering.\n", modulesErr)
+		if len(skipped) > 0 {
+			report += fmt.Sprintf("Skipped module-dependent entries: %s\n", strings.Join(skipped, ", "))
+		}
+
+		report += "\n"
+	}
+
+	fmt.Fprintln(opts.Diagnostics, "Collecting debug info from Deckhouse...")
+
+	return writeArchive(ctx, opts, deckhouseCollector(config, kubeCl, pod), commands, report)
 }
 
 type moduleList struct {
@@ -58,28 +61,20 @@ type moduleList struct {
 }
 
 // fetchActiveModules returns a map with the names of modules that are in the Ready phase.
-func fetchActiveModules(
-	config *rest.Config,
-	kubeCl kubernetes.Interface,
-	podName, namespace, containerName string,
-	timeout time.Duration,
-) (map[string]bool, error) {
-	cmdLine := []string{"kubectl", "get", "module", "-o", "json"}
+func fetchActiveModules(ctx context.Context, config *rest.Config, kubeCl kubernetes.Interface, pod string) (map[string]bool, error) {
+	data, stderr, err := utilk8s.ExecCommandInPod(ctx, config, kubeCl, []string{"kubectl", "get", "module", "-o", "json"}, pod, "d8-system", "deckhouse")
 
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-
-	stdout, stderr, err := utilk8s.ExecCommandInPod(ctx, config, kubeCl, cmdLine, podName, namespace, containerName)
+	diagnostic := truncateForReport(strings.TrimSpace(stderr))
 	if err != nil {
-		return nil, fmt.Errorf("stream kubectl get module: %w (stderr: %s)", err, stderr)
+		return nil, fmt.Errorf("stream kubectl get module: %w (stderr: %s)", err, diagnostic)
 	}
 
-	if len(stdout) == 0 {
-		return nil, fmt.Errorf("kubectl get module returned no output (stderr: %s)", stderr)
+	if len(data) == 0 {
+		return nil, fmt.Errorf("kubectl get module returned no output (stderr: %s)", diagnostic)
 	}
 
 	var list moduleList
-	if err = json.Unmarshal(stdout, &list); err != nil {
+	if err = json.Unmarshal(data, &list); err != nil {
 		return nil, fmt.Errorf("parse module list: %w", err)
 	}
 

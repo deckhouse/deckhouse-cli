@@ -22,6 +22,7 @@ import (
 	"github.com/spf13/cobra"
 	"k8s.io/kubectl/pkg/util/templates"
 
+	"github.com/deckhouse/deckhouse-cli/internal/deckhousequeue"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/queue/flags"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/queue/operatequeue"
 	"github.com/deckhouse/deckhouse-cli/internal/utilk8s"
@@ -73,9 +74,7 @@ func mainQueue(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("Failed to get http flag: %w", err)
 	}
 
-	pathFromOption := "main." + format
-
-	err = operatequeue.OperateQueue(config, kubeCl, pathFromOption, false, overHTTP)
+	err = operatequeue.OperateQueue(cmd.Context(), config, kubeCl, deckhousequeue.MainPath(format), false, overHTTP)
 	if err != nil {
 		return fmt.Errorf("Error list main queue: %w", err)
 	}

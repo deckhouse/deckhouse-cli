@@ -22,27 +22,28 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/fatih/color"
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusresult"
+	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusstyle"
 )
 
 // Status orchestrates retrieval, processing, and formatting of the resource's current status.
-func Status(ctx context.Context, kubeCl kubernetes.Interface) statusresult.StatusResult {
+func Status(ctx context.Context, kubeCl kubernetes.Interface, palette statusstyle.Palette) statusresult.StatusResult {
 	edition, err := getDeckhouseEdition(ctx, kubeCl)
 
-	output := color.RedString("Error getting Deckhouse edition: %v\n", err)
+	output := fmt.Sprintf("Error getting Deckhouse edition: %v\n", err)
 	if err == nil {
-		output = formatDeckhouseEdition(edition)
+		output = formatDeckhouseEdition(edition, palette)
 	}
 
 	return statusresult.StatusResult{
 		Title:  "Deckhouse Edition",
 		Level:  0,
 		Output: output,
+		Err:    err,
 	}
 }
 
@@ -71,12 +72,11 @@ func deckhouseEditionProcessing(deployment *appsv1.Deployment) (deckhouseEdition
 }
 
 // Format returns a readable view of resource status for CLI display.
-func formatDeckhouseEdition(info deckhouseEditionInfo) string {
+func formatDeckhouseEdition(info deckhouseEditionInfo, palette statusstyle.Palette) string {
 	var sb strings.Builder
 
-	yellow := color.New(color.FgYellow).SprintFunc()
-	sb.WriteString(yellow("┌ Deckhouse Edition:\n"))
-	fmt.Fprintf(&sb, "%s %s\n", yellow("└"), info.Edition)
+	sb.WriteString(palette.Heading("Deckhouse Edition:") + "\n")
+	fmt.Fprintf(&sb, "%s %s\n", palette.Frame("└"), info.Edition)
 
 	return sb.String()
 }

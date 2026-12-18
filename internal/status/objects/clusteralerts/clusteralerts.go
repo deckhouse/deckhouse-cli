@@ -22,27 +22,42 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/fatih/color"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 
 	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusresult"
+	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusstyle"
 )
 
 // Status orchestrates retrieval, processing, and formatting of the resource's current status.
-func Status(ctx context.Context, dynamicClient dynamic.Interface) statusresult.StatusResult {
+func Status(ctx context.Context, dynamicClient dynamic.Interface, palette statusstyle.Palette) statusresult.StatusResult {
 	alerts, err := getClusterAlerts(ctx, dynamicClient)
 
-	output := color.RedString("Error getting cluster alerts: %v\n", err)
+	output := fmt.Sprintf("Error getting cluster alerts: %v\n", err)
+	summary := statusresult.Summary{Label: "Cluster alerts"}
+
 	if err == nil {
-		output = formatClusterAlerts(alerts)
+		output = formatClusterAlerts(alerts, palette)
+		switch len(alerts) {
+		case 0:
+			summary.State, summary.Text = statusresult.SummaryOK, "No cluster alerts found"
+		case 1:
+			summary.State, summary.Text = statusresult.SummaryInfo, "1 alert reported"
+		default:
+			summary.State, summary.Text = statusresult.SummaryInfo, fmt.Sprintf("%d alerts reported", len(alerts))
+		}
+	} else if apierrors.IsNotFound(err) {
+		summary.Text = "Resource not found"
 	}
 
 	return statusresult.StatusResult{
-		Title:  "Cluster Alerts",
-		Level:  0,
-		Output: output,
+		Title:   "Cluster Alerts",
+		Level:   0,
+		Output:  output,
+		Err:     err,
+		Summary: summary,
 	}
 }
 
@@ -112,9 +127,9 @@ type AlertKey struct {
 	Name     string
 }
 
-func formatClusterAlerts(alerts []ClusterAlert) string {
+func formatClusterAlerts(alerts []ClusterAlert, palette statusstyle.Palette) string {
 	if len(alerts) == 0 {
-		return color.YellowString("✅ No Cluster Alerts found\n")
+		return "✅ No Cluster Alerts found\n"
 	}
 
 	countMap := make(map[AlertKey]int)
@@ -147,9 +162,8 @@ func formatClusterAlerts(alerts []ClusterAlert) string {
 
 	var sb strings.Builder
 
-	yellow := color.New(color.FgYellow).SprintFunc()
-	sb.WriteString(yellow("┌ Cluster Alerts:\n"))
-	sb.WriteString(yellow(fmt.Sprintf("├ %-10s %-*s %s\n", "SEVERITY", nameColWidth, "ALERT", "SUM")))
+	sb.WriteString(palette.Heading("Cluster Alerts:") + "\n")
+	sb.WriteString(palette.Frame("├") + " " + palette.Column(fmt.Sprintf("%-10s %-*s %s", "SEVERITY", nameColWidth, "ALERT", "SUM")) + "\n")
 
 	for i, key := range sortedKeys {
 		prefix := "├"
@@ -161,7 +175,7 @@ func formatClusterAlerts(alerts []ClusterAlert) string {
 		count := countMap[key]
 
 		fmt.Fprintf(&sb, "%s %-10s %-*s %d\n",
-			yellow(prefix),
+			palette.Frame(prefix),
 			key.Severity,
 			nameColWidth, truncName,
 			count)

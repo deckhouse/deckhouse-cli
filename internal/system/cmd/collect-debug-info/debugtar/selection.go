@@ -7,20 +7,15 @@ import (
 
 // filterAndExpandCommands selects the commands to run: it resolves the
 // {module-name} placeholder against the active modules and drops the entries
-// excluded on the command line. It also returns every name --exclude accepts
-// for this run, including the names of entries these very excludes dropped, so
-// a valid name is never reported as unknown.
+// excluded on the command line. It reports templates skipped because the
+// module list was unavailable.
 func filterAndExpandCommands(commands []command, activeModules map[string]bool, modulesKnown bool, excludeSet map[string]bool) ([]command, []string) {
 	selected := make([]command, 0, len(commands))
-	acceptedNames := make([]string, 0, len(commands))
+
+	var skipped []string
 
 	for _, cmd := range commands {
-		// The token stays accepted even when the command is gated out below:
-		// --exclude ccm-logs must not fail on a cluster without a cloud provider.
-		token := excludeBaseName(cmd)
-		acceptedNames = append(acceptedNames, token)
-
-		if excludedByName(excludeSet, cmd.File, token) {
+		if excludeSet[trimArchiveExt(excludeBaseName(cmd))] {
 			continue
 		}
 
@@ -32,6 +27,8 @@ func filterAndExpandCommands(commands []command, activeModules map[string]bool, 
 		if !modulesKnown {
 			if !needsModuleExpansion(cmd) {
 				selected = append(selected, cmd)
+			} else {
+				skipped = append(skipped, cmd.File)
 			}
 
 			continue
@@ -43,12 +40,6 @@ func filterAndExpandCommands(commands []command, activeModules map[string]bool, 
 				expanded := cmd
 				expanded.File = strings.ReplaceAll(cmd.File, "{module-name}", moduleName)
 				expanded.Args = replaceModuleName(cmd.Args, moduleName)
-
-				acceptedNames = append(acceptedNames, expanded.File)
-
-				if excludedByName(excludeSet, expanded.File) {
-					continue
-				}
 
 				selected = append(selected, expanded)
 			}
@@ -62,7 +53,7 @@ func filterAndExpandCommands(commands []command, activeModules map[string]bool, 
 		}
 	}
 
-	return selected, acceptedNames
+	return selected, skipped
 }
 
 func matchingModules(activeModules map[string]bool, required string) []string {
@@ -81,18 +72,4 @@ func matchingModules(activeModules map[string]bool, required string) []string {
 
 func isModuleMatch(moduleName, required string) bool {
 	return moduleName == required || strings.HasPrefix(moduleName, required)
-}
-
-// moduleScopedFiles lists the File templates that can only be resolved with a
-// known module list, for the warning printed when that list is unavailable.
-func moduleScopedFiles(commands []command) []string {
-	var files []string
-
-	for _, cmd := range commands {
-		if cmd.RequiredModule != "" && needsModuleExpansion(cmd) {
-			files = append(files, cmd.File)
-		}
-	}
-
-	return files
 }

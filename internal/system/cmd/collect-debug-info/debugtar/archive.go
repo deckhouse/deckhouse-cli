@@ -7,98 +7,109 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
+	"io"
+	"slices"
 	"strings"
 	"time"
 
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/remotecommand"
+	"k8s.io/utils/exec"
 
 	"github.com/deckhouse/deckhouse-cli/internal/utilk8s"
 )
 
 const (
-	// stdoutBufferSize keeps the gzip stream from reaching os.Stdout one small
-	// block at a time: without it every flush of the compressor is a syscall.
-	stdoutBufferSize = 256 << 10
-
-	// collectionErrorsFile is the archive entry that lists the commands which
-	// failed or timed out. The warnings printed during collection go to stderr,
-	// which is not part of the archive and is gone by the time anyone opens it,
-	// so without this entry a truncated file is indistinguishable from a
-	// complete one.
-	collectionErrorsFile = "collection-errors.txt"
-
-	// reportStderrLimit caps how much of a command's stderr is quoted in
-	// collectionErrorsFile: a failing log collection can produce a lot of it,
-	// and the report is meant to be read, not to hold the output again.
-	reportStderrLimit = 2 << 10
+	archiveDiagnosticsFile = "archive-diagnostics.txt"
+	collectionReportIntro  = "This report contains errors, warnings, and informational messages from debug archive collection. If you see critical errors, contact the debug archive developers.\n\n"
+	reportStderrLimit      = 2 << 10
 )
 
-// commandFailure records one command that did not complete cleanly, so the
-// archive can describe its own gaps.
-type commandFailure struct {
-	file     string
-	command  string
-	err      error
-	timedOut bool
-	timeout  time.Duration
-	kept     int
-	stderr   string
+// Options supplies the archive destination and collection limits.
+type Options struct {
+	Output          io.Writer
+	Diagnostics     io.Writer
+	TempDir         string
+	CommandTimeout  time.Duration
+	RequestInterval time.Duration
 }
 
-// writeArchive streams a gzipped tar of the given commands' output to stdout.
-// It is the shared body of the debug archives: only the command set and the
-// progress banners differ between them.
-func writeArchive(
-	config *rest.Config,
-	kubeCl kubernetes.Interface,
-	podName, namespace, containerName string,
-	commands []command,
-	commandTimeout, requestInterval time.Duration,
-	startBanner, doneBanner string,
-) (err error) {
-	if err = validateCommands(commands); err != nil {
+type commandFailure struct {
+	file           string
+	command        string
+	err            error
+	timedOut       bool
+	timeout        time.Duration
+	kept           int64
+	stderr         string
+	emptySelection bool
+}
+
+type collector func(context.Context, []string, io.Writer, io.Writer) error
+
+func deckhousePod(ctx context.Context, kubeCl kubernetes.Interface, timeout time.Duration) (string, error) {
+	lookupCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	pod, err := utilk8s.GetDeckhousePodContext(lookupCtx, kubeCl)
+	if err != nil {
+		return "", fmt.Errorf("failed to get Deckhouse pod: %w", err)
+	}
+
+	return pod, nil
+}
+
+func deckhouseCollector(config *rest.Config, kubeCl kubernetes.Interface, pod string) collector {
+	return func(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+		executor, err := utilk8s.ExecInPod(config, kubeCl, args, pod, "d8-system", "deckhouse")
+		if err != nil {
+			return fmt.Errorf("prepare pod exec: %w", err)
+		}
+
+		return executor.StreamWithContext(ctx, remotecommand.StreamOptions{Stdout: stdout, Stderr: stderr})
+	}
+}
+
+func writeArchive(ctx context.Context, opts Options, collect collector, commands []command, initialReport string) error {
+	if err := validateCommands(commands); err != nil {
 		return err
 	}
 
-	bufferedStdout := bufio.NewWriterSize(os.Stdout, stdoutBufferSize)
-	gzipWriter := gzip.NewWriter(bufferedStdout)
+	buffered := bufio.NewWriterSize(opts.Output, 256<<10)
+	gzipWriter := gzip.NewWriter(buffered)
 	tarWriter := tar.NewWriter(gzipWriter)
 
-	defer func() {
-		if closeErr := tarWriter.Close(); closeErr != nil && err == nil {
-			err = fmt.Errorf("failed to finalize tar archive: %w", closeErr)
-		}
-
-		if closeErr := gzipWriter.Close(); closeErr != nil && err == nil {
-			err = fmt.Errorf("failed to finalize gzip stream: %w", closeErr)
-		}
-
-		if flushErr := bufferedStdout.Flush(); flushErr != nil && err == nil {
-			err = fmt.Errorf("failed to flush the archive to stdout: %w", flushErr)
-		}
-	}()
-
-	fmt.Fprintf(os.Stderr, "%s\n", startBanner)
-
-	failures, err := runCommands(tarWriter, config, kubeCl, podName, namespace, containerName, commands, commandTimeout, requestInterval)
+	failures, err := runCommands(ctx, opts, collect, tarWriter, commands)
 	if err != nil {
 		return err
 	}
 
-	if err = writeCollectionErrors(tarWriter, failures); err != nil {
+	if initialReport != "" || len(failures) > 0 {
+		report := command{File: archiveDiagnosticsFile}
+		if err := report.writeToTar(tarWriter, []byte(collectionReportIntro), []byte(initialReport), formatCollectionErrors(failures)); err != nil {
+			return fmt.Errorf("write %s: %w", report.File, err)
+		}
+	}
+
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 
-	fmt.Fprintf(os.Stderr, "%s\n", doneBanner)
-
-	if len(failures) > 0 {
-		fmt.Fprintf(os.Stderr, "%d command(s) failed or timed out, see %s inside the archive\n",
-			len(failures), collectionErrorsFile)
+	if err := tarWriter.Close(); err != nil {
+		return fmt.Errorf("finalize tar archive: %w", err)
 	}
 
-	return nil
+	if err := gzipWriter.Close(); err != nil {
+		return fmt.Errorf("finalize gzip stream: %w", err)
+	}
+
+	if err := buffered.Flush(); err != nil {
+		return fmt.Errorf("flush debug archive: %w", err)
+	}
+
+	return ctx.Err()
 }
 
 // validateCommands rejects a command list that cannot produce a well-formed
@@ -119,7 +130,7 @@ func validateCommands(commands []command) error {
 			return fmt.Errorf("unresolved {module-name} placeholder in archive entry %q", cmd.File)
 		}
 
-		if cmd.File == collectionErrorsFile {
+		if cmd.File == archiveDiagnosticsFile {
 			return fmt.Errorf("archive entry %q is reserved for the collection error report", cmd.File)
 		}
 
@@ -133,115 +144,118 @@ func validateCommands(commands []command) error {
 	return nil
 }
 
-// runCommands executes each command inside the Deckhouse pod and streams its
-// output into the tar archive, honoring the optional rate limit between command
-// executions. The command list is already filtered by the caller. It returns
-// the commands that did not complete cleanly; a returned error means the
-// archive itself could not be written and collection cannot continue.
-func runCommands(
-	tarWriter *tar.Writer,
-	config *rest.Config,
-	kubeCl kubernetes.Interface,
-	podName, namespace, containerName string,
-	commands []command,
-	commandTimeout, requestInterval time.Duration,
-) ([]commandFailure, error) {
-	var (
-		tickCh   <-chan time.Time
-		failures []commandFailure
-	)
+func runCommands(ctx context.Context, opts Options, collect collector, tarWriter *tar.Writer, commands []command) ([]commandFailure, error) {
+	var failures []commandFailure
 
-	if requestInterval > 0 {
-		ticker := time.NewTicker(requestInterval)
-		defer ticker.Stop()
-
-		tickCh = ticker.C
-	}
-
-	for i, cmd := range commands {
-		if tickCh != nil && i > 0 {
-			<-tickCh
+	for index, cmd := range commands {
+		if index > 0 && opts.RequestInterval > 0 {
+			if err := waitInterval(ctx, opts.RequestInterval); err != nil {
+				return nil, err
+			}
 		}
 
-		fullCommand := append([]string{cmd.Cmd}, cmd.Args...)
-
-		cmdCtx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-		output, stderrOutput, streamErr := utilk8s.ExecCommandInPod(cmdCtx, config, kubeCl, fullCommand, podName, namespace, containerName)
-
-		cancel()
-
-		if streamErr != nil {
-			timedOut := errors.Is(streamErr, context.DeadlineExceeded)
-
-			if timedOut {
-				fmt.Fprintf(os.Stderr, "  WARNING: timed out collecting %s after %s, keeping %d bytes collected so far\n",
-					cmd.File, commandTimeout, len(output))
-			} else {
-				fmt.Fprintf(os.Stderr, "  ERROR: collecting %s: %v, keeping %d bytes\n    command: %s\n",
-					cmd.File, streamErr, len(output), strings.Join(fullCommand, " "))
-			}
-
-			if trimmed := strings.TrimSpace(stderrOutput); trimmed != "" {
-				fmt.Fprintf(os.Stderr, "    stderr: %s\n", trimmed)
-			}
-
-			failures = append(failures, commandFailure{
-				file:     cmd.File,
-				command:  strings.Join(fullCommand, " "),
-				err:      streamErr,
-				timedOut: timedOut,
-				timeout:  commandTimeout,
-				kept:     len(output),
-				stderr:   stderrOutput,
-			})
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 
-		// The notice is passed as a separate chunk rather than prepended to
-		// output: prepending would copy the whole collected output to add a
-		// couple of lines in front of it.
-		if err := cmd.writeToTar(tarWriter, []byte(defaultedContainerNotice(stderrOutput)), output); err != nil {
-			return nil, fmt.Errorf("failed to write tar file %s: %w", cmd.File, err)
+		failure, err := collectEntry(ctx, opts, collect, tarWriter, cmd)
+		if err != nil {
+			return nil, fmt.Errorf("collect archive entry %s: %w", cmd.File, err)
+		}
+
+		if failure.err != nil || failure.stderr != "" {
+			failures = append(failures, failure)
 		}
 	}
 
 	return failures, nil
 }
 
-// writeCollectionErrors stores the list of failed commands as the last archive
-// entry, so the archive states its own gaps to whoever opens it.
-func writeCollectionErrors(tarWriter *tar.Writer, failures []commandFailure) error {
-	if len(failures) == 0 {
+func waitInterval(ctx context.Context, interval time.Duration) error {
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
 		return nil
 	}
-
-	entry := command{File: collectionErrorsFile}
-
-	if err := entry.writeToTar(tarWriter, formatCollectionErrors(failures)); err != nil {
-		return fmt.Errorf("failed to write tar file %s: %w", collectionErrorsFile, err)
-	}
-
-	return nil
 }
 
-// formatCollectionErrors renders the failure list as the body of
-// collectionErrorsFile.
+func collectEntry(ctx context.Context, opts Options, collect collector, tw *tar.Writer, cmd command) (commandFailure, error) {
+	args := append([]string{cmd.Cmd}, cmd.Args...)
+	cmdCtx, cancel := context.WithTimeout(ctx, opts.CommandTimeout)
+	stdout := &entryOutput{dir: opts.TempDir, cancel: cancel}
+	stderr := &entryStderr{}
+	streamErr := collect(cmdCtx, args, stdout, stderr)
+
+	cancel()
+
+	notice, diagnostic := stderr.seal()
+
+	err := stdout.writeEntry(ctx, tw, cmd.File, notice)
+	if cleanupErr := stdout.cleanup(); cleanupErr != nil {
+		if err == nil {
+			err = ctx.Err()
+		}
+
+		if err == nil {
+			fmt.Fprintf(opts.Diagnostics, "Warning: %v\n", cleanupErr)
+		} else {
+			err = errors.Join(err, cleanupErr)
+		}
+	}
+
+	return commandFailure{
+		file: cmd.File, command: strings.Join(args, " "), err: streamErr,
+		timedOut: errors.Is(streamErr, context.DeadlineExceeded), timeout: opts.CommandTimeout,
+		kept: stdout.size, stderr: diagnostic,
+		emptySelection: streamErr == nil && isEmptyLogSelection(cmd, diagnostic),
+	}, err
+}
+
+func isEmptyLogSelection(cmd command, stderr string) bool {
+	if cmd.Cmd != "kubectl" || !slices.Contains(cmd.Args, "logs") {
+		return false
+	}
+
+	namespace, ok := strings.CutPrefix(stderr, "No resources found in ")
+	if !ok {
+		return false
+	}
+
+	namespace, ok = strings.CutSuffix(namespace, " namespace.")
+	if !ok || len(validation.IsDNS1123Label(namespace)) != 0 {
+		return false
+	}
+
+	return slices.ContainsFunc(cmd.Args, func(arg string) bool {
+		return arg == "-l" || arg == "--selector" || strings.HasPrefix(arg, "-l=") || strings.HasPrefix(arg, "--selector=")
+	})
+}
+
 func formatCollectionErrors(failures []commandFailure) []byte {
 	var report strings.Builder
 
-	report.WriteString("Commands that did not complete during this collection.\n")
-	report.WriteString("The archive entries they produced are empty or truncated.\n\n")
-
 	for _, failure := range failures {
-		if failure.timedOut {
+		switch {
+		case failure.timedOut:
 			fmt.Fprintf(&report, "%s: TIMED OUT after %s, %d bytes kept\n", failure.file, failure.timeout, failure.kept)
-		} else {
+		case isLicensingUnavailable(failure):
+			fmt.Fprintf(&report, "[INFO] %s: licensing API is unavailable in this cluster, %d bytes kept\n", failure.file, failure.kept)
+		case failure.err != nil:
 			fmt.Fprintf(&report, "%s: %v, %d bytes kept\n", failure.file, failure.err, failure.kept)
+		case failure.emptySelection:
+			fmt.Fprintf(&report, "[INFO] %s: no pods matched the selector (exit status 0), %d bytes kept\n", failure.file, failure.kept)
+		default:
+			fmt.Fprintf(&report, "%s: stderr diagnostics (exit status 0), %d bytes kept\n", failure.file, failure.kept)
 		}
 
 		fmt.Fprintf(&report, "  command: %s\n", failure.command)
 
-		if trimmed := strings.TrimSpace(failure.stderr); trimmed != "" {
-			fmt.Fprintf(&report, "  stderr: %s\n", truncateForReport(trimmed))
+		if failure.stderr != "" {
+			fmt.Fprintf(&report, "  stderr: %s\n", truncateForReport(failure.stderr))
 		}
 
 		report.WriteString("\n")
@@ -250,27 +264,26 @@ func formatCollectionErrors(failures []commandFailure) []byte {
 	return []byte(report.String())
 }
 
-// truncateForReport keeps one quoted stderr from taking over the report.
+func isLicensingUnavailable(failure commandFailure) bool {
+	if failure.file != licensingArchiveFile {
+		return false
+	}
+
+	switch failure.stderr {
+	case `error: the server doesn't have a resource type "effectivelicenses"`,
+		`error: the server doesn't have a resource type "effectivelicenses.deckhouse.io"`:
+		var exitErr exec.ExitError
+
+		return errors.As(failure.err, &exitErr) && exitErr.ExitStatus() == 1
+	default:
+		return false
+	}
+}
+
 func truncateForReport(s string) string {
 	if len(s) <= reportStderrLimit {
 		return s
 	}
 
 	return s[:reportStderrLimit] + "... (truncated)"
-}
-
-// defaultedContainerNotice extracts kubectl's client-side "Defaulted container
-// ... out of: ..." notice(s) from a command's stderr, so they can be prepended
-// to the collected log output.
-func defaultedContainerNotice(stderrOutput string) string {
-	var notice strings.Builder
-
-	for _, line := range strings.Split(stderrOutput, "\n") {
-		if strings.Contains(line, "Defaulted container") {
-			notice.WriteString(line)
-			notice.WriteString("\n")
-		}
-	}
-
-	return notice.String()
 }

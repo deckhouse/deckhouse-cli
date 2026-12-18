@@ -10,14 +10,20 @@ import (
 // may reach the archive with an unresolved {module-name} placeholder in its
 // file name.
 func TestFilterAndExpandCommandsWithoutModuleList(t *testing.T) {
-	commands, _ := filterAndExpandCommands(debugCommands, nil, false, nil)
-
+	commands, skipped := filterAndExpandCommands(debugCommands, nil, false, nil)
 	var expected int
+	var wantSkipped []string
 
 	for _, cmd := range debugCommands {
-		if !needsModuleExpansion(cmd) {
+		if needsModuleExpansion(cmd) {
+			wantSkipped = append(wantSkipped, cmd.File)
+		} else {
 			expected++
 		}
+	}
+
+	if !slices.Equal(skipped, wantSkipped) {
+		t.Errorf("skipped templates %v, want %v", skipped, wantSkipped)
 	}
 
 	if len(commands) != expected {
@@ -28,6 +34,14 @@ func TestFilterAndExpandCommandsWithoutModuleList(t *testing.T) {
 		if needsModuleExpansion(cmd) {
 			t.Errorf("command %q still carries an unresolved {module-name} placeholder", cmd.File)
 		}
+	}
+
+	_, skipped = filterAndExpandCommands(debugCommands, nil, false, newExcludeSet([]string{"ccm-logs"}))
+	wantSkipped = slices.DeleteFunc(wantSkipped, func(file string) bool {
+		return file == "d8-{module-name}-ccm-logs.txt"
+	})
+	if !slices.Equal(skipped, wantSkipped) {
+		t.Errorf("skipped templates with an explicit exclude %v, want %v", skipped, wantSkipped)
 	}
 }
 

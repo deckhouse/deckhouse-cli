@@ -31,7 +31,7 @@ import (
 func TestOneShotHTTPLooksUpLeaderOnce(t *testing.T) {
 	var lookups atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/namespaces/d8-system/pods" || r.URL.Query().Get("labelSelector") != "leader=true" {
+		if r.URL.Path != "/api/v1/namespaces/d8-system/pods" || r.URL.Query().Get("labelSelector") != "app=deckhouse,leader=true" {
 			http.NotFound(w, r)
 			return
 		}
@@ -45,6 +45,6 @@ func TestOneShotHTTPLooksUpLeaderOnce(t *testing.T) {
 	config := &rest.Config{Host: server.URL}
 	client, err := kubernetes.NewForConfig(config)
 	require.NoError(t, err)
-	require.ErrorContains(t, OperateQueue(config, client, "main.json", false, true), "no pods deckhouse available")
+	require.ErrorContains(t, OperateQueue(t.Context(), config, client, "/queue/main.json", false, true), "no pods deckhouse available")
 	require.EqualValues(t, 1, lookups.Load())
 }
