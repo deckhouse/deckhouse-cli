@@ -38,13 +38,17 @@ vars:
       version="$(go list -m -f '{{"{{"}}.Replace.Version{{"}}"}}' github.com/werf/werf/v2)"
       echo "-X 'github.com/werf/werf/v2/pkg/werf.Version=${version}'"
 
+  # The Linux ELF signer in delivery-kit-sdk links its bundled static archive by filename.
+  cgoLDFlagsAllow: '^-l:welf[.]a$'
   cgoTags: "clionly dfrunsecurity dfrunnetwork dfrunmount dfssh containers_image_openpgp osusergo exclude_graphdriver_devicemapper netgo no_devmapper static_build cni"
   goTags: "clionly dfrunsecurity dfrunnetwork dfrunmount dfssh containers_image_openpgp"
 
-  cgoDevLDFlags: "-linkmode external -extldflags=-static -s -w -X 'github.com/deckhouse/deckhouse-cli/internal/version.Version=local-dev' {{ .werfLDFlags }}"
+  # Debian Trixie's static libcrypto needs zlib after it in the linker arguments.
+  cgoLinkFlags: "-linkmode external -extldflags '-static -lz' -s -w"
+  cgoDevLDFlags: "{{ .cgoLinkFlags }} -X 'github.com/deckhouse/deckhouse-cli/internal/version.Version=local-dev' {{ .werfLDFlags }}"
   goDevLDFlags: "-s -w -X 'github.com/deckhouse/deckhouse-cli/internal/version.Version=local-dev' {{ .werfLDFlags }}"
 
-  cgoReleaseLDFlags: "-linkmode external -extldflags=-static -s -w -X 'github.com/deckhouse/deckhouse-cli/internal/version.Version={{ .version }}' {{ .werfLDFlags }} {{ .kubectlLDFlags }}"
+  cgoReleaseLDFlags: "{{ .cgoLinkFlags }} -X 'github.com/deckhouse/deckhouse-cli/internal/version.Version={{ .version }}' {{ .werfLDFlags }} {{ .kubectlLDFlags }}"
   goReleaseLDFlags: "-s -w -X 'github.com/deckhouse/deckhouse-cli/internal/version.Version={{ .version }}' {{ .werfLDFlags }} {{ .kubectlLDFlags }}"
 
 tasks:
@@ -55,6 +59,7 @@ tasks:
         -compiler gc -ldflags="{{ .cgoDevLDFlags }}" -tags="{{ .cgoTags }}" {{ .CLI_ARGS }} ./cmd/d8/
     env:
       CGO_ENABLED: "1"
+      CGO_LDFLAGS_ALLOW: "{{ .cgoLDFlagsAllow }}"
       GOOS: "{{ .targetOS }}"
       GOARCH: "{{ .targetArch }}"
 
@@ -65,6 +70,7 @@ tasks:
         -compiler gc -ldflags="{{ .cgoReleaseLDFlags }}" -tags="{{ .cgoTags }}" {{ .CLI_ARGS }} ./cmd/d8/
     env:
       CGO_ENABLED: "1"
+      CGO_LDFLAGS_ALLOW: "{{ .cgoLDFlagsAllow }}"
       GOOS: "{{ .targetOS }}"
       GOARCH: "{{ .targetArch }}"
 
@@ -90,6 +96,8 @@ tasks:
 
   _test:go:
     internal: true
+    env:
+      CGO_LDFLAGS_ALLOW: "{{ .cgoLDFlagsAllow }}"
     cmds:
       - go test -count=1 -tags="{{ .cgoTags }}" ./...
 
@@ -269,11 +277,15 @@ tasks:
 
   lint:
     desc: Run golangci-lint with auto-fix
+    env:
+      CGO_LDFLAGS_ALLOW: "{{ .cgoLDFlagsAllow }}"
     cmds:
       - golangci-lint run ./... --fix --build-tags="{{ .goTags }}"
 
   lint:check:
     desc: Run golangci-lint without auto-fix (CI mode)
+    env:
+      CGO_LDFLAGS_ALLOW: "{{ .cgoLDFlagsAllow }}"
     cmds:
       - golangci-lint run ./... --build-tags="{{ .goTags }}"
 

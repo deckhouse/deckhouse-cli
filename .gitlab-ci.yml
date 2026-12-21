@@ -26,7 +26,7 @@ workflow:
 
 variables:
   GOPRIVATE: "flant.internal"
-  GO_IMAGE: registry.deckhouse.io/container-factory@sha256:ce80d4ec2053430e81b1a07492a403c4fb5382a27570984318ea75b87bbe5109
+  GO_IMAGE: registry.deckhouse.io/container-factory@sha256:79a73ef6e1d795b9b2494d82d8d053c4666015f87dd8aa497a82b1bf68de2560 # builder/golang-1.26, Go 1.26.12
   GOLANGCI_LINT_VERSION: "2.11.4"
   CRANE_VERSION: v0.22.1
   TASK_VERSION: v3.41.0
