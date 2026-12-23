@@ -24,6 +24,7 @@ import (
 	"log/slog"
 	neturl "net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -46,6 +47,13 @@ const (
 	itemTypeFile = "file"
 	itemTypeLink = "link"
 )
+
+// rootPath is the root of the volume, and what ParseArgs returns when the command
+// names no path.
+const rootPath = "/"
+
+// lostAndFoundDir is the directory mkfs creates in the root of an ext4 volume.
+const lostAndFoundDir = "lost+found"
 
 // maxParallelFiles bounds how many files of a tree are fetched at once.
 const maxParallelFiles = 10
@@ -73,12 +81,15 @@ func cmdExamples() string {
 		"  # Start exporter + Download + Stop for Filesystem",
 		fmt.Sprintf("    ... %s [flags] kind/volume_name path/file.ext [-o out_file.ext]", cmdName),
 		fmt.Sprintf("    ... %s -n target-namespace pvc/my-file-volume mydir/testdir/file.txt -o file.txt", cmdName),
+		"  # Start exporter + Download + Stop for a directory or a whole Filesystem volume (the output directory is created)",
+		fmt.Sprintf("    ... %s -n target-namespace pvc/my-file-volume mydir/ -o out_dir", cmdName),
+		fmt.Sprintf("    ... %s -n target-namespace pvc/my-file-volume -o out_dir", cmdName),
 		"  # Start exporter + Download + Stop for Block",
 		fmt.Sprintf("    ... %s [flags] kind/volume_name [-o out_file.ext]", cmdName),
 		fmt.Sprintf("    ... %s -n target-namespace vs/my-vs-volume -o file.txt", cmdName),
-		"  # Start exporter + Download + Stop for VirtualDisk (Block)",
+		"  # Start exporter + Download + Stop for VirtualDisk (Block, or Filesystem with a single disk image)",
 		fmt.Sprintf("    ... %s -n target-namespace vd/my-virtualdisk -o file.img", cmdName),
-		"  # Start exporter + Download + Stop for VirtualDiskSnapshot (Block)",
+		"  # Start exporter + Download + Stop for VirtualDiskSnapshot (Block, or Filesystem with a single disk image)",
 		fmt.Sprintf("    ... %s -n target-namespace vds/my-virtualdisk-snapshot -o file.img", cmdName),
 		"  # Published endpoint with a self-signed certificate (certificate is not verified)",
 		fmt.Sprintf("    ... %s --publish --data-insecure-skip-tls-verify pvc/my-file-volume file.txt -o file.txt", cmdName),
@@ -102,7 +113,7 @@ func NewCommand(ctx context.Context, log *slog.Logger) *cobra.Command {
 	}
 
 	dataio.AddNamespaceFlag(cmd)
-	cmd.Flags().StringP("output", "o", "", "file to save data (default: same as resource)") // TODO support /dev/stdout
+	cmd.Flags().StringP("output", "o", "", "file to save data, or directory when several files are downloaded; a single file goes inside an existing directory (default: same as resource)") // TODO support /dev/stdout
 	cmd.Flags().Bool("publish", false, "Provide access outside of cluster")
 	cmd.Flags().String("ttl", "2m", "Time to live for auto-created DataExport")
 	cmd.Flags().Bool("cleanup", false, "Delete auto-created DataExport without prompting (--cleanup=true to delete, --cleanup=false to keep)")
@@ -278,14 +289,96 @@ func checkEntryName(srcPath, name string) error {
 // and returned once every entry has finished, so a tree download reports what did
 // not arrive instead of dropping the files that would still have arrived.
 func (d *downloader) downloadDir(ctx context.Context, baseURL, srcPath, dstPath string) error {
-	dirURL, err := neturl.JoinPath(baseURL, srcPath)
-	if err != nil {
-		return fmt.Errorf("build export path URL: %w", err)
-	}
-
-	entries, err := d.listDir(ctx, dirURL, srcPath)
+	entries, err := d.listPath(ctx, baseURL, srcPath)
 	if err != nil {
 		return err
+	}
+
+	return d.downloadEntries(ctx, baseURL, srcPath, dstPath, entries)
+}
+
+// downloadVolume downloads a whole Filesystem volume for a command that named no
+// path inside it. A volume that holds a single file — the disk of a virtual
+// machine is one disk.img — is that file, so dstPath names the file. Anything
+// else is a tree, and dstPath names the directory to put it into.
+func (d *downloader) downloadVolume(ctx context.Context, baseURL, dstPath string) error {
+	entries, err := d.listPath(ctx, baseURL, rootPath)
+	if err != nil {
+		return err
+	}
+
+	// A trailing separator asks for a directory whatever the volume holds.
+	if dstPath != "" && !os.IsPathSeparator(dstPath[len(dstPath)-1]) {
+		if name, ok := d.soleFile(ctx, baseURL, entries); ok {
+			return d.downloadPath(ctx, baseURL, rootPath+name, fileDestination(dstPath, name))
+		}
+	}
+
+	return d.downloadEntries(ctx, baseURL, rootPath, dstPath, entries)
+}
+
+// soleFile returns the name of the only file in the root of a volume. An empty
+// lost+found does not count: mkfs puts it on every ext4 volume. One that cannot be
+// listed, or holds something, keeps the volume a tree, so nothing is skipped
+// silently.
+func (d *downloader) soleFile(ctx context.Context, baseURL string, entries []listedEntry) (string, bool) {
+	var (
+		name         string
+		hasLostFound bool
+	)
+
+	for _, entry := range entries {
+		switch {
+		case entry.itemType == itemTypeDir && entry.name == lostAndFoundDir:
+			hasLostFound = true
+		case name == "" && (entry.itemType == itemTypeFile || entry.itemType == itemTypeLink):
+			name = entry.name
+		default:
+			return "", false
+		}
+	}
+
+	if name == "" {
+		return "", false
+	}
+
+	if hasLostFound {
+		recovered, err := d.listPath(ctx, baseURL, rootPath+lostAndFoundDir+"/")
+		if err != nil || len(recovered) > 0 {
+			return "", false
+		}
+	}
+
+	return name, true
+}
+
+// fileDestination returns the path a single object is written to: dstPath itself,
+// or name inside it when dstPath is an existing directory.
+func fileDestination(dstPath, name string) string {
+	if info, err := os.Stat(dstPath); err == nil && info.IsDir() {
+		return filepath.Join(dstPath, name)
+	}
+
+	return dstPath
+}
+
+// listPath lists the directory srcPath names under baseURL.
+func (d *downloader) listPath(ctx context.Context, baseURL, srcPath string) ([]listedEntry, error) {
+	dirURL, err := neturl.JoinPath(baseURL, srcPath)
+	if err != nil {
+		return nil, fmt.Errorf("build export path URL: %w", err)
+	}
+
+	return d.listDir(ctx, dirURL, srcPath)
+}
+
+// downloadEntries downloads the listed entries of srcPath into the directory
+// dstPath, which it creates first: a file may come before any subdirectory.
+func (d *downloader) downloadEntries(ctx context.Context, baseURL, srcPath, dstPath string, entries []listedEntry) error {
+	if dstPath != "" {
+		if err := os.MkdirAll(dstPath, os.ModePerm); err != nil {
+			return fmt.Errorf("create destination directory: %w", err)
+		}
 	}
 
 	var (
@@ -319,12 +412,6 @@ func (d *downloader) downloadDir(ctx context.Context, baseURL, srcPath, dstPath 
 
 		switch entry.itemType {
 		case itemTypeDir:
-			if err := os.MkdirAll(filepath.Join(dstPath, subPath), os.ModePerm); err != nil {
-				setFirstErr(subPath, fmt.Errorf("Create dir error: %s", err.Error()))
-
-				continue
-			}
-
 			subPath += "/"
 		case itemTypeFile, itemTypeLink:
 			// downloadable, proceed below
@@ -557,6 +644,10 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 		return fmt.Errorf("arguments parsing error: %s", err.Error())
 	}
 
+	// ParseArgs returns the root both for no path and for an explicit "/", and only
+	// the latter says that a directory is wanted.
+	pathNamed := len(args) > 1 && args[1] != ""
+
 	flags := cmd.Flags()
 	safeClient.SupportNoAuth = false
 
@@ -611,15 +702,21 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 			return fmt.Errorf("invalid source path: '%s'", srcPath)
 		}
 
-		if dstPath == "" {
-			pathList := strings.Split(srcPath, "/")
-			dstPath = pathList[len(pathList)-1]
+		if !strings.HasSuffix(srcPath, "/") {
+			name := path.Base(srcPath)
+			if dstPath == "" {
+				dstPath = name
+			} else {
+				dstPath = fileDestination(dstPath, name)
+			}
 		}
 	case "Block":
 		srcPath = ""
 
 		if dstPath == "" {
 			dstPath = deName
+		} else {
+			dstPath = fileDestination(dstPath, deName)
 		}
 	default:
 		return fmt.Errorf("%w: %s", dataio.ErrUnsupportedVolumeMode, volumeMode)
@@ -636,7 +733,13 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 		sem:     make(chan struct{}, maxParallelFiles),
 	}
 
-	downloadErr := transfer.downloadPath(ctx, url, srcPath, dstPath)
+	var downloadErr error
+	if srcPath == rootPath && !pathNamed {
+		downloadErr = transfer.downloadVolume(ctx, url, dstPath)
+	} else {
+		downloadErr = transfer.downloadPath(ctx, url, srcPath, dstPath)
+	}
+
 	if downloadErr != nil {
 		log.Error("Not all files have been downloaded", slog.String("error", downloadErr.Error()))
 	} else {

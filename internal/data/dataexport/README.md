@@ -41,12 +41,37 @@ d8 k auth can-i get dataexports.storage.deckhouse.io -n NAMESPACE
 
 ### Available Commands:
 * create      - Create k8s DataExport object.
+* download    - Download the exported data.
 
 ### Examples
 #### create
 ```shell
 d8 data create export-name pvc/test-pvc-name
 ```
+
+#### download
+
+```shell
+d8 data export download -n project pvc/my-volume mydir/file.txt -o file.txt
+d8 data export download -n project pvc/my-volume mydir/ -o out_dir
+d8 data export download -n project vd/my-disk -o disk.img
+```
+
+What `-o` means depends on what is downloaded:
+
+| Source | `-o` |
+| --- | --- |
+| A file inside the volume | File name |
+| A Block volume | File name |
+| A Filesystem volume without a path, its root holds a single file | File name |
+| A directory (the path ends with `/`, including `/` itself) | Directory, created if it does not exist |
+| A Filesystem volume without a path, anything else in its root | Directory, created if it does not exist |
+
+If `-o` is an existing directory, a single file is saved inside it under its own name, and a Block volume under the
+name of the DataExport. For a volume without a path, a trailing `/` in `-o` always means a directory. An empty
+`lost+found` in the root of the volume is not counted.
+
+Without `-o`, the data is saved to the current directory. If the download fails, the command exits with a non-zero code.
 
 #### create from a snapshot
 
