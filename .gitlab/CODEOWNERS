@@ -1,6 +1,7 @@
 * @pavel.okhlopkov
-/cmd/delivery.go @alexey.igrychev @ilya.lesikov
-/cmd/stronghold.go @maksim.kiselev
-/cmd/virtualization.go @pavel.tishkov @ivan.mikheykin
-/internal/virtualization/ @pavel.tishkov @ivan.mikheykin
+/cmd/commands/delivery*.go @alexey.igrychev @ilya.lesikov
+/cmd/commands/stronghold*.go @maksim.kiselev
+/cmd/commands/virtualization*.go @pavel.tishkov @ivan.mikheykin
+/internal/data/ @vasily.oleynikov @alexandr.zimin
+/internal/strongholddiscovery/ @maksim.kiselev
 /Taskfile.yml @bush-access/team-d8-ssdlc-all
