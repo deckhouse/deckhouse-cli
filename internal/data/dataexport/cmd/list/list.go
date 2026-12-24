@@ -169,13 +169,19 @@ func downloadFunc(
 	}
 }
 
-func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []string) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-
+func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []string) (err error) {
 	ttl, _ := cmd.Flags().GetString("ttl")
 	cleanup, _ := cmd.Flags().GetBool("cleanup")
 	cleanupExplicit := cmd.Flags().Changed("cleanup")
+
+	// Kept apart from ctx: after the timeout ctx no longer tells about a signal, and the cleanup has to know.
+	interruptCtx, stop := util.WithInterrupt(ctx, cmd.Context(), cleanup)
+	defer stop()
+
+	defer func() { err = util.ExplainInterrupt(interruptCtx, err) }()
+
+	ctx, cancel := context.WithTimeout(interruptCtx, 5*time.Minute)
+	defer cancel()
 
 	dataName, srcPath, err := parseArgs(args)
 	if err != nil {
@@ -219,13 +225,37 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 	dataio.WarnUnusedPublishPort(log, sClient.PublishPort(), publish)
 
 	deName, err := util.CreateDataExporterIfNeededFunc(ctx, log, dataName, namespace, publish, ttl, rtClient)
-	if err != nil {
-		return fmt.Errorf("prepare DataExport: %w", err)
+
+	if deName != dataName {
+		stopWarning := util.WarnOnInterrupt(interruptCtx, log, deName, namespace)
+		defer stopWarning()
 	}
 
-	log.Info("DataExport created", slog.String("name", deName), slog.String("namespace", namespace))
+	if err != nil {
+		err = fmt.Errorf("prepare DataExport: %w", err)
+		if cleanup && errors.Is(err, util.ErrCreateUnconfirmed) {
+			err = errors.Join(err, util.CleanupDataExport(interruptCtx, log, deName, namespace, rtClient))
+		}
 
-	err = downloadFunc(ctx, log, backend, namespace, deName, srcPath, publish, sClient, func(body io.Reader) error {
+		return err
+	}
+
+	if deName == dataName {
+		if cleanup {
+			log.Warn("--cleanup deletes only a DataExport created by this command, this one is kept", slog.String("name", deName))
+		}
+	} else {
+		log.Info("DataExport created", slog.String("name", deName), slog.String("namespace", namespace))
+
+		// Deferred, so that every failure below leaves no DataExport behind either.
+		defer func() {
+			if dataio.ShouldCleanup(cleanup, cleanupExplicit) {
+				err = errors.Join(err, util.CleanupDataExport(interruptCtx, log, deName, namespace, rtClient))
+			}
+		}()
+	}
+
+	return downloadFunc(ctx, log, backend, namespace, deName, srcPath, publish, sClient, func(body io.Reader) error {
 		_, err := io.Copy(os.Stdout, body)
 		if err == io.EOF {
 			err = nil
@@ -233,16 +263,4 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 
 		return err
 	})
-	if err != nil {
-		return err
-	}
-
-	// Clean up auto-created DataExport
-	if deName != dataName && dataio.ShouldCleanup(cleanup, cleanupExplicit) {
-		if err := util.DeleteDataExport(ctx, deName, namespace, rtClient); err != nil {
-			log.Warn("Failed to delete DataExport", slog.String("name", deName), slog.String("error", err.Error()))
-		}
-	}
-
-	return nil
 }

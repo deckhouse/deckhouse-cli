@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	neturl "net/url"
 	"slices"
 	"strings"
@@ -29,6 +30,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 	ctrlrtclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	dataio "github.com/deckhouse/deckhouse-cli/internal/data"
@@ -36,6 +38,25 @@ import (
 	"github.com/deckhouse/deckhouse-cli/internal/data/dataexport/api/v1alpha1"
 	safeClient "github.com/deckhouse/deckhouse-cli/pkg/libsaferequest/client"
 )
+
+const (
+	requestTimeout  = time.Minute
+	cleanupTimeout  = time.Minute
+	cleanupAttempts = 5
+	// interruptedCleanupTimeout fits into the 30 seconds a Pod gets by default between SIGTERM and SIGKILL.
+	interruptedCleanupTimeout = 20 * time.Second
+	// interruptedCreateTimeout is how long the answer to a sent creation request is waited for after a signal.
+	interruptedCreateTimeout = 5 * time.Second
+)
+
+// ErrInterrupted is the cause of a context cancelled by SIGINT or SIGTERM.
+var ErrInterrupted = errors.New("interrupted by a signal")
+
+// ErrCreateUnconfirmed means that a creation request was sent, but its outcome is unknown: the DataExport may exist.
+var ErrCreateUnconfirmed = errors.New("it is not known whether the DataExport was created")
+
+// var instead of const to allow test override.
+var cleanupRetryDelay = 2 * time.Second
 
 // Function pointers for test stubbing
 var (
@@ -118,12 +139,28 @@ func GetDataExportWithRestart(ctx context.Context, deName, namespace string, rtC
 			// two would leave the user with neither, and this object is theirs, not ours.
 			group := recreateTargetGroup(deObj, log)
 
-			if err := DeleteDataExport(ctx, deName, namespace, rtClient); err != nil {
+			if ctx.Err() != nil {
+				return nil, fmt.Errorf("recreate DataExport %s/%s: %w", namespace, deName, context.Cause(ctx))
+			}
+
+			// For the same reason a signal does not stop the replacement once it has begun.
+			stop := onInterrupt(ctx, func() {
+				log.Warn("Interrupted, but the expired DataExport is being created again. If you interrupt again, it may be missing from the cluster",
+					slog.String("name", deName), slog.String("namespace", namespace))
+			})
+			defer stop()
+
+			deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), requestTimeout)
+			err := DeleteDataExport(deleteCtx, deName, namespace, rtClient)
+
+			cancel()
+
+			if err != nil {
 				return nil, err
 			}
 
 			if err := CreateDataExport(
-				ctx,
+				context.WithoutCancel(ctx),
 				deName, namespace, "",
 				group,
 				deObj.Spec.TargetRef.Kind,
@@ -172,7 +209,11 @@ func GetDataExportWithRestart(ctx context.Context, deName, namespace string, rtC
 				slog.Int("attempt", i))
 		}
 
-		time.Sleep(time.Second * 3)
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("wait for DataExport %s/%s: %w", namespace, deName, context.Cause(ctx))
+		case <-time.After(time.Second * 3):
+		}
 	}
 
 	return deObj, nil
@@ -258,6 +299,9 @@ func CreateDataExporterIfNeeded(ctx context.Context, log *slog.Logger, deName, n
 		return deName, fmt.Errorf("resolve source API group: %w", err)
 	}
 
+	stop := WarnOnInterrupt(ctx, log, deName, namespace)
+	defer stop()
+
 	err = CreateDataExport(ctx, deName, namespace, ttl, group, volumeKind, volumeName, publish, rtClient)
 	if err != nil {
 		return deName, err
@@ -296,12 +340,38 @@ func CreateDataExport(ctx context.Context, deName, namespace, ttl, group, kind, 
 		},
 	}
 
-	err := rtClient.Create(ctx, deCfg)
-	if err != nil && !apierrors.IsAlreadyExists(err) {
-		return fmt.Errorf("DataExporter create error: %s", err.Error())
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("DataExporter create error: %w", err)
 	}
 
-	return nil
+	// A request that is cancelled halfway may still create the object, so its answer is waited for a little longer.
+	requestCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), requestTimeout)
+	defer cancel()
+
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(interruptedCreateTimeout, cancel) })
+	defer stop()
+
+	err := rtClient.Create(requestCtx, deCfg)
+
+	switch {
+	case err == nil || apierrors.IsAlreadyExists(err):
+		return nil
+	case createRefused(err):
+		return fmt.Errorf("DataExporter create error: %w", err)
+	default:
+		return fmt.Errorf("DataExporter create error: %w, it may still appear in the cluster and hold the volume, delete it then with \"%s\": %w",
+			ErrCreateUnconfirmed, deleteCommand(deName, namespace), err)
+	}
+}
+
+// createRefused tells whether err proves that nothing was created.
+func createRefused(err error) bool {
+	var status apierrors.APIStatus
+	if errors.As(err, &status) {
+		return status.Status().Code >= http.StatusBadRequest && status.Status().Code < http.StatusInternalServerError
+	}
+
+	return utilnet.IsConnectionRefused(err)
 }
 
 func DeleteDataExport(ctx context.Context, deName, namespace string, rtClient ctrlrtclient.Client) error {
@@ -318,6 +388,102 @@ func DeleteDataExport(ctx context.Context, deName, namespace string, rtClient ct
 	}
 
 	return nil
+}
+
+// WithInterrupt returns ctx that is also cancelled, with ErrInterrupted as the cause, by the first SIGINT or
+// SIGTERM. The root command of d8 turns that signal into the cancellation of commandCtx and restores the default
+// handling, so the second signal ends the process at once.
+//
+// It is used only with --cleanup: without it there is nothing to do after a signal.
+func WithInterrupt(ctx, commandCtx context.Context, cleanup bool) (context.Context, context.CancelFunc) {
+	if !cleanup {
+		return ctx, func() {}
+	}
+
+	ctx, cancel := context.WithCancelCause(ctx)
+	stop := context.AfterFunc(commandCtx, func() { cancel(ErrInterrupted) })
+
+	return ctx, func() {
+		stop()
+		cancel(nil)
+	}
+}
+
+// ExplainInterrupt names the signal as the reason of err if that is what cancelled ctx.
+func ExplainInterrupt(ctx context.Context, err error) error {
+	if err == nil || errors.Is(err, ErrInterrupted) || !errors.Is(context.Cause(ctx), ErrInterrupted) {
+		return err
+	}
+
+	return fmt.Errorf("%w: %w", ErrInterrupted, err)
+}
+
+// CleanupDataExport deletes the DataExport a command created for its target, and does not give up on the first
+// API error: a DataExport left behind keeps the volume away from its owner until the TTL expires. It works
+// after ctx is cancelled as well, since the volume has to be returned then too. A DataExport that is already
+// gone is not an error.
+//
+// A signal, received before or during the cleanup, leaves it interruptedCleanupTimeout.
+func CleanupDataExport(commandCtx context.Context, log *slog.Logger, deName, namespace string, rtClient ctrlrtclient.Client) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(commandCtx), cleanupTimeout)
+	defer cancel()
+
+	stop := onInterrupt(commandCtx, func() { time.AfterFunc(interruptedCleanupTimeout, cancel) })
+	defer stop()
+
+	var err error
+
+	for attempt := 1; ; attempt++ {
+		err = DeleteDataExport(ctx, deName, namespace, rtClient)
+		if err == nil {
+			log.Info("DataExport deleted", slog.String("name", deName), slog.String("namespace", namespace))
+			return nil
+		}
+
+		if apierrors.IsNotFound(err) {
+			log.Info("DataExport not found, nothing to delete", slog.String("name", deName), slog.String("namespace", namespace))
+			return nil
+		}
+
+		if attempt == cleanupAttempts || apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
+			break
+		}
+
+		log.Warn("Failed to delete DataExport, retrying", slog.String("name", deName), slog.String("error", err.Error()))
+
+		select {
+		case <-ctx.Done():
+		case <-time.After(cleanupRetryDelay):
+		}
+
+		if ctx.Err() != nil {
+			break
+		}
+	}
+
+	return fmt.Errorf("DataExport %s/%s was not deleted and holds the volume while it exists, delete it with \"%s\": %w",
+		namespace, deName, deleteCommand(deName, namespace), err)
+}
+
+func deleteCommand(deName, namespace string) string {
+	return fmt.Sprintf("d8 data export delete -n %s %s", namespace, deName)
+}
+
+// WarnOnInterrupt prints, at the first signal, what to do after the second one: that ends the process without a
+// chance to print anything.
+func WarnOnInterrupt(ctx context.Context, log *slog.Logger, deName, namespace string) func() bool {
+	return onInterrupt(ctx, func() {
+		log.Warn("Interrupted, deleting DataExport. If you interrupt again, it stays in the cluster and holds the volume: delete it yourself",
+			slog.String("name", deName), slog.String("command", deleteCommand(deName, namespace)))
+	})
+}
+
+func onInterrupt(ctx context.Context, f func()) func() bool {
+	return context.AfterFunc(ctx, func() {
+		if errors.Is(context.Cause(ctx), ErrInterrupted) {
+			f()
+		}
+	})
 }
 
 func getExportStatus(ctx context.Context, log *slog.Logger, deName, namespace string, public bool, rtClient ctrlrtclient.Client) ( /*podURL*/ string /*volumeMode*/, string /*internalCAData*/, string, error) {

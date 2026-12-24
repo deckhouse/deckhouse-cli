@@ -73,6 +73,14 @@ name of the DataExport. For a volume without a path, a trailing `/` in `-o` alwa
 
 Without `-o`, the data is saved to the current directory. If the download fails, the command exits with a non-zero code.
 
+`download` and `list` create a DataExport when they are given a volume, for example `vd/my-disk`. While this DataExport
+exists, the volume cannot be used. With `--cleanup` the command deletes it at the end, also after a failure. If the
+deletion does not succeed, the command exits with a non-zero code and prints how to delete the DataExport. A DataExport
+passed by its own name is not deleted by `--cleanup`.
+
+With `--cleanup`, Ctrl+C or SIGTERM stops the command and deletes the DataExport, which takes up to 25 seconds, or longer if an expired DataExport is being created again at that moment. A second
+signal ends the command at once, and the DataExport may stay in the cluster.
+
 #### create from a snapshot
 
 1. Enable snapshot-controller module
