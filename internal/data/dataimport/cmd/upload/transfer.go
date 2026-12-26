@@ -94,6 +94,23 @@ type uploader struct {
 	//   - the value upload seeds it with, which is zero unless --resume asked
 	//     the importer where a previous run left off.
 	offset int64
+
+	// emptyStored is set once the importer has confirmed a file of no bytes: by
+	// a 2xx, or by a HEAD that reports a finished file of that size. Such a file
+	// needs one request too, and its offset equals its size from the start, so
+	// the offset cannot say whether that request has succeeded.
+	emptyStored bool
+}
+
+// unsent reports whether the importer still has to be sent something.
+func (u *uploader) unsent() bool {
+	return u.offset < u.totalSize || u.offset == 0 && u.totalSize == 0 && !u.emptyStored
+}
+
+// confirm records that the importer holds the whole file.
+func (u *uploader) confirm() {
+	u.offset = u.totalSize
+	u.emptyStored = u.totalSize == 0
 }
 
 // run streams the file to the importer, continuing from the importer's own
@@ -121,7 +138,7 @@ func (u *uploader) run(ctx context.Context) error {
 			errUploadIncomplete, u.offset, u.url, u.totalSize)
 	}
 
-	if u.offset < u.totalSize {
+	if u.unsent() {
 		return fmt.Errorf("%w: %d of %d bytes at %s", errUploadIncomplete, u.offset, u.totalSize, u.url)
 	}
 
@@ -134,7 +151,7 @@ func (u *uploader) run(ctx context.Context) error {
 func (u *uploader) attempt(ctx context.Context) (dataplane.Progress, error) {
 	start := u.offset
 
-	for u.offset < u.totalSize {
+	for u.unsent() {
 		if err := u.putChunk(ctx); err != nil {
 			return dataplane.Progress{Start: start, Durable: u.offset}, err
 		}
@@ -149,8 +166,12 @@ func (u *uploader) putChunk(ctx context.Context) error {
 	offset := u.offset
 	sendLen := min(u.chunkSize, u.totalSize-offset)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u.url,
-		io.NopCloser(io.NewSectionReader(u.file, offset, sendLen)))
+	var body io.Reader = http.NoBody
+	if sendLen > 0 {
+		body = io.NopCloser(io.NewSectionReader(u.file, offset, sendLen))
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u.url, body)
 	if err != nil {
 		return fmt.Errorf("build chunk upload request: %w", err)
 	}
@@ -184,12 +205,18 @@ func (u *uploader) putChunk(ctx context.Context) error {
 		return err
 	}
 
+	if u.totalSize == 0 && next == 0 {
+		u.confirm()
+
+		return nil
+	}
+
 	// An acceptance that leaves the offset where it was would spin this loop
 	// forever against an importer that keeps acknowledging without accepting.
 	// It is handed to the retry loop rather than failed outright because the
 	// loop is what bounds it and says so out loud. It can only arise from an
 	// X-Next-Offset naming the offset back: sendLen is at least one byte for
-	// every chunk the loop sends, so the header-less reading always moves.
+	// every chunk of a file that has any, so the header-less reading always moves.
 	if next == offset {
 		return fmt.Errorf("%w: accepted the chunk at offset %d and still names offset %d",
 			dataplane.ErrDataPlaneNotAccepted, offset, next)
@@ -236,10 +263,10 @@ func (u *uploader) transportFailure(ctx context.Context, offset int64, cause err
 	case state.OffsetKnown:
 		u.offset = state.Offset
 	case u.complete(state):
-		u.offset = u.totalSize
+		u.confirm()
 	}
 
-	if u.offset >= u.totalSize {
+	if !u.unsent() {
 		// The request that broke was the last one and the importer now holds
 		// the whole file: its answer was lost, not its bytes.
 		return nil
@@ -293,7 +320,7 @@ func (u *uploader) resolveConflict(ctx context.Context, resp *http.Response, off
 
 		return nil
 	case u.complete(state):
-		u.offset = u.totalSize
+		u.confirm()
 
 		return nil
 	default:

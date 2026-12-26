@@ -3,6 +3,7 @@ package upload
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/rand"
@@ -1185,4 +1186,148 @@ func TestImporterStub_AnswersTheContractItClaims(t *testing.T) {
 	require.Equal(t, http.StatusOK, full.StatusCode)
 	require.Empty(t, full.Header.Get("X-Next-Offset"), "a full destination must name NO resume offset")
 	require.Equal(t, int64(len(src)), full.ContentLength, "a full destination must report its size")
+}
+
+// --- an empty file ----------------------------------------------------------
+
+// emptyImporter keeps files the way the filesystem importer does: a PUT creates
+// the temporary file and, when it holds every declared byte, renames it. Its
+// answers are the ones of that importer for a file of no bytes, where the offset
+// alone cannot tell "nothing sent yet" from "everything is there".
+type emptyImporter struct {
+	final, temp int // sizes, -1 if there is no such file
+	failures    int // PUTs that leave the temporary file and answer 500
+	breaks      int // PUTs whose connection dies before anything is stored
+	lostAnswers int // PUTs that are stored, but whose connection dies then
+	block       bool
+
+	puts     []http.Header
+	lengths  []int64
+	finished int
+}
+
+func (im *emptyImporter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case r.URL.Path == "/api/v1/finished":
+		im.finished++
+	case r.Method == http.MethodHead:
+		im.head(w)
+	default:
+		im.puts = append(im.puts, r.Header.Clone())
+		im.lengths = append(im.lengths, r.ContentLength)
+		im.put(w, r)
+	}
+}
+
+func (im *emptyImporter) head(w http.ResponseWriter) {
+	switch {
+	case im.block:
+		w.Header().Set("X-Next-Offset", "0")
+	case im.temp >= 0:
+		w.Header().Set("X-Next-Offset", strconv.Itoa(im.temp))
+	case im.final >= 0:
+		w.Header().Set("Content-Length", strconv.Itoa(im.final))
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+func (im *emptyImporter) put(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case im.breaks > 0:
+		im.breaks--
+
+		panic(http.ErrAbortHandler)
+	case im.block:
+		w.Header().Set("X-Next-Offset", "0")
+		w.WriteHeader(http.StatusCreated)
+	case im.final == 0:
+		w.WriteHeader(http.StatusConflict)
+	case im.temp > 0:
+		w.Header().Set("X-Expected-Offset", strconv.Itoa(im.temp))
+		w.WriteHeader(http.StatusConflict)
+	case im.failures > 0:
+		im.failures--
+		im.temp = 0
+		w.WriteHeader(http.StatusInternalServerError)
+	default:
+		im.final, im.temp = 0, -1
+
+		if im.lostAnswers > 0 {
+			im.lostAnswers--
+
+			panic(http.ErrAbortHandler)
+		}
+
+		w.WriteHeader(http.StatusCreated)
+	}
+}
+
+// TestUpload_EmptyFile holds that the import ends only after the importer has
+// confirmed the empty file, whatever it answered before that.
+func TestUpload_EmptyFile(t *testing.T) {
+	// runUpload creates its file with the same mode, which Windows does not keep.
+	sample := filepath.Join(t.TempDir(), "sample")
+	require.NoError(t, os.WriteFile(sample, nil, 0o600))
+
+	fi, err := os.Stat(sample)
+	require.NoError(t, err)
+
+	perm := fmt.Sprintf("%04o", fi.Mode().Perm())
+
+	for _, tc := range []struct {
+		name string
+		im   emptyImporter
+		puts int
+		err  string
+	}{
+		{name: "new file", im: emptyImporter{final: -1, temp: -1}, puts: 1},
+		{name: "replaces a file", im: emptyImporter{final: 7, temp: -1}, puts: 1},
+		{name: "already there", im: emptyImporter{final: 0, temp: -1}, puts: 1},
+		{name: "left under the temporary name", im: emptyImporter{final: -1, temp: 0}, puts: 1},
+		{name: "block volume", im: emptyImporter{final: -1, temp: -1, block: true}, puts: 1},
+		{name: "connection dies before the file is stored", im: emptyImporter{final: -1, temp: -1, breaks: 2}, puts: 3},
+		{name: "connection dies, the temporary file is there", im: emptyImporter{final: -1, temp: 0, breaks: 1}, puts: 2},
+		{name: "answer is lost", im: emptyImporter{final: -1, temp: -1, lostAnswers: 1}, puts: 1},
+		{name: "connection always dies", im: emptyImporter{final: -1, temp: -1, breaks: 1000}, err: "no progress"},
+		{name: "importer fails", im: emptyImporter{final: -1, temp: -1, failures: 1}, puts: 1, err: "status 500"},
+		{name: "partial upload of another file", im: emptyImporter{final: -1, temp: 5}, puts: 1, err: "different file"},
+	} {
+		for _, resume := range []bool{false, true} {
+			t.Run(tc.name+", resume="+strconv.FormatBool(resume), func(t *testing.T) {
+				fastRetries(t)
+
+				im := tc.im
+				srv := httptest.NewServer(&im)
+				t.Cleanup(srv.Close)
+
+				log, _ := captureLog()
+				err := runUpload(t, srv, nil, log, "--resume="+strconv.FormatBool(resume))
+
+				if tc.err != "" {
+					require.ErrorContains(t, err, tc.err)
+					require.Zero(t, im.finished, "a failed upload must not be finalised")
+
+					return
+				}
+
+				require.NoError(t, err)
+				require.Equal(t, 1, im.finished)
+				require.Len(t, im.puts, tc.puts)
+
+				if !im.block {
+					require.Zero(t, im.final, "the importer must hold the empty file")
+				}
+
+				for i, header := range im.puts {
+					require.Zero(t, im.lengths[i], "the length of the body must be declared")
+					require.Equal(t, "0", header.Get("X-Content-Length"))
+					require.Equal(t, "0", header.Get("X-Offset"))
+					require.Equal(t, perm, header.Get("X-Attribute-Permissions"))
+					require.Equal(t, strconv.Itoa(os.Getuid()), header.Get("X-Attribute-Uid"))
+					require.Equal(t, strconv.Itoa(os.Getgid()), header.Get("X-Attribute-Gid"))
+				}
+			})
+		}
+	}
 }
