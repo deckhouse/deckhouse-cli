@@ -29,7 +29,7 @@ var (
 )
 
 // Summary accents, following the semantic palette convention of
-// internal/mirror/summaryui. Apply colours AFTER width padding: the escape
+// internal/mirror/cmd/summaryui. Apply colours AFTER width padding: the escape
 // codes are zero-width on screen but count toward fmt's field widths.
 var (
 	sumTitle = color.New(color.FgCyan, color.Bold).SprintFunc() // section headers

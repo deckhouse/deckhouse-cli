@@ -26,9 +26,9 @@ import (
 
 	dkplog "github.com/deckhouse/deckhouse/pkg/log"
 
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/archive"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/bundle"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/pack"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/puller"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/oci/download"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/log"
 	"github.com/deckhouse/deckhouse-cli/pkg/registry/image"
 	registryservice "github.com/deckhouse/deckhouse-cli/pkg/registry/service"
@@ -49,7 +49,7 @@ type Options struct {
 	BundleChunkSize int64
 	// Timeout is the timeout for the installer access check
 	Timeout time.Duration
-	// DryRun prints the pull plan without downloading any image blobs
+	// DryRun previews the selection without writing a bundle. Metadata reads are allowed.
 	DryRun bool
 }
 type Service struct {
@@ -60,7 +60,7 @@ type Service struct {
 	// downloadList manages the list of images to be downloaded
 	downloadList *ImageDownloadList
 	// pullerService handles the pulling of images
-	pullerService *puller.PullerService
+	pullerService *download.Service
 
 	// options contains service configuration
 	options *Options
@@ -107,7 +107,7 @@ func NewService(
 		registryService: registryService,
 		layout:          layout,
 		downloadList:    NewImageDownloadList(registryService.GetRoot()),
-		pullerService:   puller.NewPullerService(logger, userLogger),
+		pullerService:   download.NewService(logger, userLogger),
 		options:         options,
 		logger:          logger,
 		userLogger:      userLogger,
@@ -125,16 +125,10 @@ func (svc *Service) PullInstaller(ctx context.Context) error {
 		return nil
 	}
 
-	tagsToMirror := svc.findTagsToMirror(ctx)
-
-	svc.downloadList.FillInstallerImages(tagsToMirror)
+	svc.downloadList.FillInstallerImages([]string{svc.targetTag()})
 
 	if svc.options.DryRun {
-		svc.userLogger.InfoLn("[dry-run] Installer images that would be pulled:")
-
-		for ref := range svc.downloadList.Installer {
-			svc.userLogger.InfoLn("  " + ref)
-		}
+		download.PrintPlan(svc.userLogger, "Installer", svc.downloadList.Installer)
 
 		return nil
 	}
@@ -148,11 +142,7 @@ func (svc *Service) PullInstaller(ctx context.Context) error {
 }
 
 func (svc *Service) validateInstallerAccess(ctx context.Context) error {
-	targetTag := defaultTargetTag
-
-	if svc.options.TargetTag != "" {
-		targetTag = svc.options.TargetTag
-	}
+	targetTag := svc.targetTag()
 
 	svc.logger.Debug("Validating access to the installer registry", slog.String("tag", targetTag))
 
@@ -164,21 +154,19 @@ func (svc *Service) validateInstallerAccess(ctx context.Context) error {
 	return nil
 }
 
-func (svc *Service) findTagsToMirror(_ context.Context) []string {
-	targetTag := defaultTargetTag
-
+func (svc *Service) targetTag() string {
 	if svc.options.TargetTag != "" {
-		targetTag = svc.options.TargetTag
+		return svc.options.TargetTag
 	}
 
-	return []string{targetTag}
+	return defaultTargetTag
 }
 
 func (svc *Service) pullInstaller(ctx context.Context) error {
 	logger := svc.userLogger
 
 	err := logger.Process("Pull installer", func() error {
-		config := puller.PullConfig{
+		config := download.PullConfig{
 			Name:             "installer",
 			ImageSet:         svc.downloadList.Installer,
 			Layout:           svc.layout.image,
@@ -198,8 +186,8 @@ func (svc *Service) pullInstaller(ctx context.Context) error {
 	svc.pulledImages = image.CountManifests(svc.layout.AsList())
 
 	if err := logger.Process("Pack Deckhouse images into installer.tar", func() error {
-		return pack.Bundle(ctx, svc.options.BundleDir, "installer.tar", svc.options.BundleChunkSize, func(w io.Writer) error {
-			return bundle.PackOCI(ctx, w, bundle.PackSource{Dir: svc.layout.workingDir})
+		return archive.Bundle(ctx, svc.options.BundleDir, "installer.tar", svc.options.BundleChunkSize, func(w io.Writer) error {
+			return bundle.PackOCI(ctx, w, archive.Source{Dir: svc.layout.workingDir})
 		})
 	}); err != nil {
 		return err

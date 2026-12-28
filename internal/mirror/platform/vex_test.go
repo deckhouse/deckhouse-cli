@@ -37,8 +37,8 @@ import (
 
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/bundle"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/log"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/vex"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/vex/vextest"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/oci/vex"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/testkit/vextest"
 	"github.com/deckhouse/deckhouse-cli/pkg"
 	pkgclient "github.com/deckhouse/deckhouse-cli/pkg/registry/client"
 	regimage "github.com/deckhouse/deckhouse-cli/pkg/registry/image"

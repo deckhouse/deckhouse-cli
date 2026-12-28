@@ -37,10 +37,7 @@ type ComponentStats struct {
 // mirrored. This applies to dry-run as well: a skipped phase must not show up
 // in the plan.
 func (svc *Service) Stats() ComponentStats {
-	tag := defaultTargetTag
-	if svc.options.TargetTag != "" {
-		tag = svc.options.TargetTag
-	}
+	tag := svc.targetTag()
 
 	if svc.accessSkipped {
 		return ComponentStats{Attempted: false, Tag: tag}

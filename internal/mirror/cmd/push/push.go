@@ -31,31 +31,18 @@ import (
 	"github.com/spf13/cobra"
 
 	dkplog "github.com/deckhouse/deckhouse/pkg/log"
-	regclient "github.com/deckhouse/deckhouse/pkg/registry/client"
 
-	"github.com/deckhouse/deckhouse-cli/internal/mirror"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/bundle"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/cmd/push/errdetect"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/operations/params"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/summaryui"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/cmd/summaryui"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/push"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/log"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/validation"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/workspace"
 	"github.com/deckhouse/deckhouse-cli/internal/version"
 	pkgclient "github.com/deckhouse/deckhouse-cli/pkg/registry/client"
 )
 
-// CLI Parameters.
-//
-// Shared state passed between the command's hooks, relying on cobra's
-// PreRun -> Run -> PostRun ordering:
-//   - PreRunE (parseAndValidateParameters) writes RegistryHost and RegistryPath
-//     from the registry argument, plus Packages, ImagesBundlePath, and TempDir
-//     with removeEmptyTempDir when --tmp-dir is not set, via resolvePackages.
-//   - RunE (NewPusher().Execute()) reads them to build the push params and the
-//     push service options. It creates the work dir inside TempDir before the
-//     registry pre-check and removes it before returning (see createWorkDir).
-//
-// The remaining vars are bound to flags by addFlags before Run.
-var (
+type options struct {
 	// TempDir is the parent of the work dir, never cleaned itself: it may be
 	// any user directory, including "/".
 	TempDir string
@@ -78,8 +65,11 @@ var (
 	// assembled from the bundle directory argument and/or the --file flag.
 	Packages []string
 
-	MirrorTimeout time.Duration = -1
-)
+	MirrorTimeout time.Duration
+	factory       pkgclient.Factory
+}
+
+func newOptions() *options { return &options{MirrorTimeout: -1, factory: pkgclient.Connect} }
 
 const pushLong = `Upload Deckhouse Kubernetes Platform distribution bundle to the third-party registry.
 
@@ -110,7 +100,12 @@ valid license for any commercial version of the Deckhouse Kubernetes Platform.
 
 © Flant JSC 2025`
 
-func NewCommand() *cobra.Command {
+func NewCommand() *cobra.Command { return NewCommandWithRegistry(pkgclient.Connect) }
+
+// NewCommandWithRegistry builds an independent command with a caller-provided registry client factory.
+func NewCommandWithRegistry(factory pkgclient.Factory) *cobra.Command {
+	o := newOptions()
+	o.factory = factory
 	pushCmd := &cobra.Command{
 		Use:           "push [images-bundle-path] <registry>",
 		Short:         "Copy Deckhouse Kubernetes Platform distribution to the third-party registry",
@@ -119,16 +114,14 @@ func NewCommand() *cobra.Command {
 		ValidArgs:     []string{"images-bundle-path", "registry"},
 		SilenceErrors: true,
 		SilenceUsage:  true,
-		// PreRunE fills the package-level CLI Parameters that RunE and PostRunE
-		// consume; see the "CLI Parameters" var block for the write/read contract.
-		PreRunE: parseAndValidateParameters,
-		RunE: func(_ *cobra.Command, _ []string) error {
-			return NewPusher().Execute()
+		PreRunE:       o.parseAndValidateParameters,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return o.newPusher().Execute(cmd.Context())
 		},
 	}
 
-	addFlags(pushCmd.Flags())
-	ParseEnvironmentVariables()
+	o.addFlags(pushCmd.Flags())
+	o.parseEnvironmentVariables()
 
 	return pushCmd
 }
@@ -142,83 +135,33 @@ func setupLogger() *log.SLogger {
 	return log.NewSLogger(logLevel)
 }
 
-func buildPushParams(logger params.Logger) *params.PushParams {
-	pushParams := &params.PushParams{
-		BaseParams: params.BaseParams{
-			Logger:              logger,
-			Insecure:            Insecure,
-			SkipTLSVerification: TLSSkipVerify,
-			RegistryHost:        RegistryHost,
-			RegistryPath:        RegistryPath,
-			ModulesPathSuffix:   ModulesPathSuffix,
-			BundleDir:           ImagesBundlePath,
-		},
-
-		Parallelism: params.ParallelismConfig{
-			Blobs:  4,
-			Images: 1,
-		},
-	}
-
-	return pushParams
-}
-
-func validateRegistryAccess(ctx context.Context, pushParams *params.PushParams) error {
-	opts := []validation.Option{
-		validation.UseAuthProvider(pushParams.RegistryAuth),
-		validation.WithInsecure(pushParams.Insecure),
-		validation.WithTLSVerificationSkip(pushParams.SkipTLSVerification),
-	}
-
-	accessValidator := validation.NewRemoteRegistryAccessValidator()
-
-	err := accessValidator.ValidateWriteAccessForRepo(ctx, path.Join(pushParams.RegistryHost, pushParams.RegistryPath), opts...)
-	if err != nil {
-		return fmt.Errorf("validate write access to registry %s: %w", path.Join(pushParams.RegistryHost, pushParams.RegistryPath), err)
-	}
-
-	return nil
-}
-
-// Pusher handles the push operation for Deckhouse distribution
 type Pusher struct {
-	logger     params.Logger
-	pushParams *params.PushParams
+	opts   *options
+	logger *log.SLogger
 }
 
-// NewPusher creates a new Pusher instance
-func NewPusher() *Pusher {
-	logger := setupLogger()
-	pushParams := buildPushParams(logger)
-
-	return &Pusher{
-		logger:     logger,
-		pushParams: pushParams,
-	}
+func (o *options) newPusher() *Pusher {
+	return &Pusher{opts: o, logger: setupLogger()}
 }
 
 // Execute runs the full push process
-func (p *Pusher) Execute() error {
+func (p *Pusher) Execute(parent context.Context) error {
 	summaryui.ConfigureColor()
 
 	p.logger.Infof("d8 version: %s", version.Version)
 
 	p.warnNonDefaultModulesPath()
 
-	if RegistryUsername != "" {
-		p.pushParams.RegistryAuth = authn.FromConfig(authn.AuthConfig{Username: RegistryUsername, Password: RegistryPassword})
-	}
-
 	// Set up graceful cancellation on Ctrl+C before the work dir is created, so
 	// a signal stops the operation before its work dir is cleaned up.
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, cancel := signal.NotifyContext(parent, syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
 	// The work dir is claimed before the registry is contacted, so a leftover
 	// one stops push without any network call or write to the registry.
-	workDir, cleanupWorkDir, err := createWorkDir(TempDir, removeEmptyTempDir)
+	workDir, cleanupWorkDir, err := workspace.OpenPush(p.opts.TempDir, p.opts.removeEmptyTempDir)
 	if err != nil {
-		return err
+		return fmt.Errorf("open push workspace: %w", err)
 	}
 
 	cleanupPending := true
@@ -229,38 +172,16 @@ func (p *Pusher) Execute() error {
 		}
 	}()
 
-	p.pushParams.WorkingDir = workDir
-	operationErr := p.executeWithWorkDir(ctx)
+	operationErr := p.executeWithWorkDir(ctx, workDir)
 	cleanupPending = false
 
+	if operationErr != nil {
+		if diag := errdetect.Diagnose(operationErr); diag != nil {
+			operationErr = diag
+		}
+	}
+
 	return errors.Join(operationErr, cleanupWorkDir())
-}
-
-func (p *Pusher) executeWithWorkDir(ctx context.Context) error {
-	if err := p.validateRegistryAccess(ctx); err != nil {
-		// Nothing is pushed yet, so a cancelled pre-check is a clean exit,
-		// like a cancelled push.
-		if errors.Is(err, context.Canceled) {
-			p.logger.WarnLn("Operation cancelled by user")
-			return nil
-		}
-
-		if diag := errdetect.Diagnose(err); diag != nil {
-			return diag
-		}
-
-		return err
-	}
-
-	if err := p.executeNewPush(ctx); err != nil {
-		if diag := errdetect.Diagnose(err); diag != nil {
-			return diag
-		}
-
-		return err
-	}
-
-	return nil
 }
 
 // warnNonDefaultModulesPath opens the log with the moved-modules-path warning,
@@ -270,69 +191,63 @@ func (p *Pusher) executeWithWorkDir(ctx context.Context) error {
 // Which components the bundle carries is unknown this early, so the warning
 // covers every non-default path.
 func (p *Pusher) warnNonDefaultModulesPath() {
-	target := path.Join(p.pushParams.RegistryHost, p.pushParams.RegistryPath)
+	target := path.Join(p.opts.RegistryHost, p.opts.RegistryPath)
 
-	report := mirror.BuildModulesPathReport(target, p.pushParams.ModulesPathSuffix)
+	report := bundle.BuildModulesPathReport(target, p.opts.ModulesPathSuffix)
 
-	if warning := report.Warning(); warning != "" {
+	if warning := summaryui.ModulesPathWarning(report); warning != "" {
 		p.logger.WarnLn(warning)
 	}
 }
 
-// executeNewPush runs the push using the push service.
-// This service expects the bundle to have the exact same structure as the registry:
-// - Each OCI layout's relative path becomes its registry segment
-// - Works with unified bundles where pull saved the structure as-is
-//
-// ctx is cancelled on SIGINT/SIGTERM; p.pushParams.WorkingDir must already exist.
-func (p *Pusher) executeNewPush(ctx context.Context) error {
+func (p *Pusher) executeWithWorkDir(ctx context.Context, workDir string) error {
+	var auth authn.Authenticator
+	if p.opts.RegistryUsername != "" {
+		auth = authn.FromConfig(authn.AuthConfig{Username: p.opts.RegistryUsername, Password: p.opts.RegistryPassword})
+	}
+
 	logger := dkplog.NewNop()
 
 	if log.DebugLogLevel() >= 3 {
 		logger = dkplog.NewLogger(dkplog.WithLevel(slog.LevelDebug))
 	}
 
-	// Create registry client
-	clientOpts := []regclient.Option{
-		regclient.WithInsecure(p.pushParams.Insecure),
-		regclient.WithTLSSkipVerify(p.pushParams.SkipTLSVerification),
-		regclient.WithAuth(p.pushParams.RegistryAuth),
-		regclient.WithLogger(logger),
-	}
-	if MirrorTimeout >= 0 {
-		clientOpts = append(clientOpts, regclient.WithTimeout(MirrorTimeout))
-	}
-
-	client := pkgclient.NewFromOptions(p.pushParams.RegistryHost, clientOpts...)
+	client := p.opts.factory(p.opts.RegistryHost, pkgclient.Config{
+		Insecure: p.opts.Insecure, SkipTLSVerify: p.opts.TLSSkipVerify,
+		Timeout: p.opts.MirrorTimeout, Auth: auth, Logger: logger,
+	})
 
 	// A target that ends with an edition (.../deckhouse/ee) is an edition
 	// repo: the client is scoped to the root above it, and the push service
 	// pushes edition-scoped layouts back under the edition.
-	rootPath, edition := mirror.SplitTargetEdition(p.pushParams.RegistryPath)
+	rootPath, edition := push.SplitTargetEdition(p.opts.RegistryPath)
 
 	// Scope to the registry path
 	if rootPath != "" {
-		client = client.WithSegment(rootPath)
+		client = client.WithSegment(pkgclient.PathToSegments(rootPath)...)
 	}
 
-	svc := mirror.NewPushService(
+	svc := push.NewService(
 		client,
-		&mirror.PushServiceOptions{
-			Packages:          Packages,
-			WorkingDir:        p.pushParams.WorkingDir,
-			ModulesPathSuffix: p.pushParams.ModulesPathSuffix,
+		&push.Options{
+			Packages:          p.opts.Packages,
+			WorkingDir:        workDir,
+			ModulesPathSuffix: p.opts.ModulesPathSuffix,
 			Edition:           edition,
 		},
 		logger.Named("push"),
-		p.logger.(*log.SLogger),
+		p.logger,
 	)
 
-	start := time.Now()
-	// Push always returns a non-nil summary, even on error.
-	summary, err := svc.Push(ctx)
-	summary.Elapsed = time.Since(start)
+	summary, pushErr := svc.Run(ctx, p.opts.MirrorTimeout, os.Getenv("MIRROR_BYPASS_ACCESS_CHECKS") == "1")
+	if summary == nil {
+		if errors.Is(pushErr, context.Canceled) {
+			p.logger.WarnLn("Operation cancelled by user")
+			return nil
+		}
 
-	pushErr := classifyPushOutcome(summary, err)
+		return fmt.Errorf("push preflight: %w", pushErr)
+	}
 
 	p.logger.InfoLn(renderPushSummary(summary))
 
@@ -340,49 +255,8 @@ func (p *Pusher) executeNewPush(ctx context.Context) error {
 		p.logger.WarnLn("Operation cancelled by user")
 	}
 
-	return pushErr
-}
-
-// classifyPushOutcome records the push's terminal state on the summary and
-// returns the error Execute should propagate:
-//   - nil error        -> success, returns nil;
-//   - context.Canceled -> Cancelled, returns nil (a graceful interrupt is a clean exit);
-//   - any other error  -> Failed, returns the wrapped error.
-func classifyPushOutcome(summary *mirror.PushSummary, err error) error {
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, context.Canceled):
-		summary.Cancelled = true
-		return nil
-	default:
-		summary.Failed = true
-		return fmt.Errorf("push to registry: %w", err)
-	}
-}
-
-// validateRegistryAccess validates access to the registry
-func (p *Pusher) validateRegistryAccess(parent context.Context) error {
-	p.logger.InfoLn("Validating registry access")
-
-	// Add timeout to prevent hanging on slow/unreachable registries
-	timeout := 15 * time.Second
-	if MirrorTimeout >= 0 {
-		timeout = MirrorTimeout
-	}
-
-	ctx, cancel := context.WithTimeout(parent, timeout)
-	defer cancel()
-
-	err := validateRegistryAccess(ctx, p.pushParams)
-
-	// A cancellation is never bypassed: it stops the run, not just the check.
-	if parentErr := parent.Err(); parentErr != nil {
-		return parentErr
-	}
-
-	if err != nil && os.Getenv("MIRROR_BYPASS_ACCESS_CHECKS") != "1" {
-		return fmt.Errorf("registry credentials validation failure: %w", err)
+	if pushErr != nil {
+		return fmt.Errorf("complete push: %w", pushErr)
 	}
 
 	return nil

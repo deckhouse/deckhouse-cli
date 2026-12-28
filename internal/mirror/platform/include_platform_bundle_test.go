@@ -23,7 +23,7 @@ import (
 
 	"github.com/deckhouse/deckhouse-cli/internal"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/bundle"
-	mlayouts "github.com/deckhouse/deckhouse-cli/internal/mirror/layouts"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/oci"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/log"
 	"github.com/deckhouse/deckhouse-cli/pkg"
 	pkgclient "github.com/deckhouse/deckhouse-cli/pkg/registry/client"
@@ -103,7 +103,7 @@ func TestPullPlatform_IncludePlatform_RangeBundleChannels(t *testing.T) {
 			require.NoError(t, bundle.Unpack(ctx, archive, unpackDir, "platform"))
 			releaseChannels := layout.Path(filepath.Join(unpackDir, internal.ReleaseChannelSegment))
 			for _, channel := range internal.GetAllDefaultReleaseChannels() {
-				descriptor, err := mlayouts.FindImageDescriptorByTag(releaseChannels, channel)
+				descriptor, err := oci.FindImageDescriptorByTag(releaseChannels, channel)
 				if !slices.Contains(tt.includedChannels, channel) {
 					assert.Errorf(t, err, "channel %s outside the range must be absent", channel)
 					continue
@@ -115,7 +115,7 @@ func TestPullPlatform_IncludePlatform_RangeBundleChannels(t *testing.T) {
 			}
 			for _, segment := range []string{"", internal.ReleaseChannelSegment} {
 				for _, version := range versions {
-					_, err := mlayouts.FindImageDescriptorByTag(layout.Path(filepath.Join(unpackDir, segment)), version)
+					_, err := oci.FindImageDescriptorByTag(layout.Path(filepath.Join(unpackDir, segment)), version)
 					if slices.Contains(selectedVersions, version) {
 						assert.NoError(t, err, "%s:%s must be included", segment, version)
 					} else {

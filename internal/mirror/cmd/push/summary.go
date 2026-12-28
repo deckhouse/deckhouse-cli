@@ -21,11 +21,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/deckhouse/deckhouse-cli/internal/mirror"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/summaryui"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/cmd/summaryui"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/push"
 )
 
-// renderPushSummary formats a PushSummary as a single multi-line, framed block,
+// renderPushSummary formats a Summary as a single multi-line, framed block,
 // matching the pull summary's look. It warns about a moved modules path
 // (--modules-path-suffix) only when modules were actually pushed to it.
 //
@@ -51,7 +51,7 @@ import (
 //
 // The Elapsed line is preceded by a state line when the push did not succeed:
 // "Push failed; ..." or "Push was cancelled; ...".
-func renderPushSummary(s *mirror.PushSummary) string {
+func renderPushSummary(s *push.Summary) string {
 	var b strings.Builder
 
 	b.WriteByte('\n')
@@ -84,7 +84,7 @@ func renderPushSummary(s *mirror.PushSummary) string {
 }
 
 // pushSummaryTitle is the framed-block title for the push's terminal state.
-func pushSummaryTitle(s *mirror.PushSummary) string {
+func pushSummaryTitle(s *push.Summary) string {
 	if s.Failed {
 		return "Push failed"
 	}

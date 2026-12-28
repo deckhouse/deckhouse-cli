@@ -27,6 +27,8 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/selection"
+
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -34,7 +36,6 @@ import (
 	dkpclient "github.com/deckhouse/deckhouse/pkg/registry/client"
 
 	"github.com/deckhouse/deckhouse-cli/internal"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/modules"
 	"github.com/deckhouse/deckhouse-cli/pkg/diagnostic"
 )
 
@@ -199,7 +200,7 @@ func TestDiagnoseConstraintParseError_UnrelatedError(t *testing.T) {
 
 func TestDiagnoseConstraintParseError_MalformedConstraintIsNotDiagnosed(t *testing.T) {
 	// A constraint that is present but invalid is the user's own typo.
-	_, err := modules.NewFilter([]string{"console@^^1.0"}, modules.FilterTypeWhitelist)
+	_, err := selection.NewFilter([]string{"console@^^1.0"}, selection.FilterTypeWhitelist)
 	require.Error(t, err)
 	assert.Nil(t, DiagnoseConstraintParseError(err, "include-module", "console@^^1.0"))
 }
@@ -207,7 +208,7 @@ func TestDiagnoseConstraintParseError_MalformedConstraintIsNotDiagnosed(t *testi
 func TestDiagnoseConstraintParseError_EmptyConstraintButNoAtSuffix(t *testing.T) {
 	// No raw value ends with '@', so the constraint was not cut off by the
 	// shell. Return nil and let the caller use its own message.
-	assert.Nil(t, DiagnoseConstraintParseError(modules.ErrEmptyConstraint, "include-module", "console"))
+	assert.Nil(t, DiagnoseConstraintParseError(selection.ErrEmptyConstraint, "include-module", "console"))
 }
 
 func TestDiagnoseConstraintParseError_RealFilterError(t *testing.T) {
@@ -216,13 +217,13 @@ func TestDiagnoseConstraintParseError_RealFilterError(t *testing.T) {
 	// Shell hands cobra "console@" and redirects "=1.43.2" to a file.
 	// The error must be recognised as produced by modules.NewFilter, not as a
 	// string this package spells out for itself.
-	_, err := modules.NewFilter([]string{"console@"}, modules.FilterTypeWhitelist)
+	_, err := selection.NewFilter([]string{"console@"}, selection.FilterTypeWhitelist)
 	require.Error(t, err)
 
 	diag := DiagnoseConstraintParseError(err, "include-module", "console@")
 	require.NotNil(t, diag)
 	assert.Equal(t, categoryEmptyConstraint, diag.Category)
-	assert.True(t, errors.Is(diag, modules.ErrEmptyConstraint), "original error must stay reachable via errors.Is")
+	assert.True(t, errors.Is(diag, selection.ErrEmptyConstraint), "original error must stay reachable via errors.Is")
 	require.NotEmpty(t, diag.Suggestions)
 	assert.Contains(t, diag.Suggestions[0].Cause, `"console@"`, "cause should quote the value the parser rejected")
 
@@ -233,7 +234,7 @@ func TestDiagnoseConstraintParseError_RealFilterError(t *testing.T) {
 
 func TestDiagnoseConstraintParseError_NamesTheBrokenEntry(t *testing.T) {
 	// Several --include-module entries; only one ends with '@'.
-	diag := DiagnoseConstraintParseError(modules.ErrEmptyConstraint, "include-module", "cert-manager@^1.0.0", "console@ ", "ingress-nginx@~2.0.0")
+	diag := DiagnoseConstraintParseError(selection.ErrEmptyConstraint, "include-module", "cert-manager@^1.0.0", "console@ ", "ingress-nginx@~2.0.0")
 	require.NotNil(t, diag)
 	assert.Equal(t, categoryEmptyConstraint, diag.Category)
 	assert.Contains(t, diag.Suggestions[0].Cause, `"console@"`, "cause should name the broken entry, trimmed, not the intact ones")
@@ -241,7 +242,7 @@ func TestDiagnoseConstraintParseError_NamesTheBrokenEntry(t *testing.T) {
 
 func TestDiagnoseConstraintParseError_CausesAreSingleLine(t *testing.T) {
 	// Format() indents only the first line of a cause.
-	diag := DiagnoseConstraintParseError(modules.ErrEmptyConstraint, "include-module", "console@")
+	diag := DiagnoseConstraintParseError(selection.ErrEmptyConstraint, "include-module", "console@")
 	require.NotNil(t, diag)
 	require.Len(t, diag.Suggestions, 2, "both the shell and the empty-variable cause are offered")
 
@@ -252,7 +253,7 @@ func TestDiagnoseConstraintParseError_CausesAreSingleLine(t *testing.T) {
 
 func TestDiagnoseConstraintParseError_FlagNameAppearsInSolution(t *testing.T) {
 	for _, flagName := range []string{"exclude-module", "include-package", "exclude-package"} {
-		diag := DiagnoseConstraintParseError(modules.ErrEmptyConstraint, flagName, "foo@")
+		diag := DiagnoseConstraintParseError(selection.ErrEmptyConstraint, flagName, "foo@")
 		require.NotNil(t, diag)
 
 		solutions := allSolutions(diag)
@@ -270,7 +271,7 @@ func TestDiagnosePlatformConstraintParseError_NilError(t *testing.T) {
 func TestDiagnosePlatformConstraintParseError_ConstraintTypoIsNotDiagnosed(t *testing.T) {
 	// A malformed but path-less value is the user's own typo.
 	for _, value := range []string{"1.64.", "^^1.0", ">=1.64 <=x"} {
-		_, err := modules.ParseVersionConstraint(value)
+		_, err := selection.ParseVersionConstraint(value)
 		require.Error(t, err, "value %q should not parse", value)
 		assert.Nil(t, DiagnosePlatformConstraintParseError(err, value), "value %q is not a path", value)
 	}
@@ -299,7 +300,7 @@ func TestDiagnosePlatformConstraintParseError_BundlePathSwallowed(t *testing.T) 
 	//   --include-platform >=1.64 ./bundle  (no quotes)
 	// Shell redirects ">=1.64" into a file, so the flag takes the bundle path.
 	for _, path := range []string{"./bundle", "../bundle", "/tmp/bundle", "~/bundle"} {
-		_, err := modules.ParseVersionConstraint(path)
+		_, err := selection.ParseVersionConstraint(path)
 		require.Error(t, err)
 
 		diag := DiagnosePlatformConstraintParseError(err, path)

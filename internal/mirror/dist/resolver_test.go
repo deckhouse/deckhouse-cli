@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/selection"
+
 	"github.com/Masterminds/semver/v3"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/stretchr/testify/assert"
@@ -30,7 +32,6 @@ import (
 	dkpclient "github.com/deckhouse/deckhouse/pkg/registry/client"
 
 	"github.com/deckhouse/deckhouse-cli/internal"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/modules"
 )
 
 // catalogStub is an in-memory Catalog for resolver tests. The invariant of a
@@ -206,10 +207,10 @@ func semvers(versions ...string) []*semver.Version {
 	return out
 }
 
-func mustFilter(t *testing.T, expressions ...string) *modules.Filter {
+func mustFilter(t *testing.T, expressions ...string) *selection.Filter {
 	t.Helper()
 
-	filter, err := modules.NewFilter(expressions, modules.FilterTypeWhitelist)
+	filter, err := selection.NewFilter(expressions, selection.FilterTypeWhitelist)
 	require.NoError(t, err)
 
 	return filter

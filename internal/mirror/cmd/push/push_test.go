@@ -31,6 +31,10 @@ import (
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
+
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/archive"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/workspace"
+
 	ggcrregistry "github.com/google/go-containerregistry/pkg/registry"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
@@ -38,12 +42,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	dkplog "github.com/deckhouse/deckhouse/pkg/log"
+
 	upfake "github.com/deckhouse/deckhouse/pkg/registry/fake"
 
-	"github.com/deckhouse/deckhouse-cli/internal/mirror"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/bundle"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/push"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/log"
+
 	pkgclient "github.com/deckhouse/deckhouse-cli/pkg/registry/client"
+
 	regimage "github.com/deckhouse/deckhouse-cli/pkg/registry/image"
 )
 
@@ -65,7 +71,7 @@ func writeLayoutTar(t *testing.T, dir, tarName, prefix, shortTag string) {
 	require.NoError(t, err)
 	defer f.Close()
 
-	require.NoError(t, bundle.PackWithPrefix(context.Background(), layoutDir, prefix, f))
+	require.NoError(t, archive.PackWithPrefix(context.Background(), layoutDir, prefix, f))
 }
 
 // TestPush_TargetRepoRouting runs the push command against a live registry
@@ -73,6 +79,7 @@ func writeLayoutTar(t *testing.T, dir, tarName, prefix, shortTag string) {
 // the installer and deckhouse-cli in the root above the edition, with no flag;
 // any other target receives the bundle as is.
 func TestPush_TargetRepoRouting(t *testing.T) {
+	o := newOptions()
 	tests := []struct {
 		name       string
 		target     string
@@ -138,8 +145,7 @@ func TestPush_TargetRepoRouting(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			resetPushState()
-			t.Cleanup(resetPushState)
+			o = newOptions()
 
 			srv := httptest.NewServer(ggcrregistry.New())
 			t.Cleanup(srv.Close)
@@ -151,10 +157,10 @@ func TestPush_TargetRepoRouting(t *testing.T) {
 			writeLayoutTar(t, bundleDir, "deckhouse-cli.tar", "deckhouse-cli", "v0.13.1")
 			writeLayoutTar(t, bundleDir, "plugin-system.tar", path.Join("deckhouse-cli", "plugins", "system"), "v1.0.0")
 
-			require.NoError(t, parseAndValidateParameters(nil, []string{bundleDir, host + tt.target}))
-			Insecure = true
+			require.NoError(t, o.parseAndValidateParameters(nil, []string{bundleDir, host + tt.target}))
+			o.Insecure = true
 
-			require.NoError(t, NewPusher().Execute())
+			require.NoError(t, o.newPusher().Execute(t.Context()))
 
 			for _, ref := range tt.wantExists {
 				assert.NoErrorf(t, headImage(host+"/"+ref), "%s must be pushed", ref)
@@ -195,8 +201,6 @@ func TestPush_UnpackFailure(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			resetPushState()
-			t.Cleanup(resetPushState)
 			t.Setenv("D8_MIRROR_REGISTRY_LOGIN", "")
 			t.Setenv("D8_MIRROR_REGISTRY_PASSWORD", "")
 
@@ -221,7 +225,7 @@ func TestPush_UnpackFailure(t *testing.T) {
 			assert.NotContains(t, err.Error(), "Connection terminated")
 			assert.NoError(t, headImage(target+":d8WriteCheck"))
 			assert.Error(t, headImage(target+":v1.76.2"))
-			assert.NoDirExists(t, filepath.Join(tmp, workDirName))
+			assert.NoDirExists(t, filepath.Join(tmp, workspace.PushDirName))
 			assert.DirExists(t, tmp)
 			assert.FileExists(t, broken)
 		})
@@ -232,7 +236,7 @@ func TestPush_CancelledUnpack(t *testing.T) {
 	dir, tmp := t.TempDir(), t.TempDir()
 	writeLayoutTar(t, dir, "platform.tar", "", "v1.76.2")
 	reg := upfake.NewRegistry("registry.example.com/deckhouse/ee")
-	svc := mirror.NewPushService(pkgclient.Adapt(upfake.NewClient(reg)), &mirror.PushServiceOptions{
+	svc := push.NewService(pkgclient.Adapt(upfake.NewClient(reg)), &push.Options{
 		Packages:   []string{filepath.Join(dir, "platform.tar")},
 		WorkingDir: tmp,
 	}, dkplog.NewNop(), log.NewNop())
@@ -242,7 +246,7 @@ func TestPush_CancelledUnpack(t *testing.T) {
 	cancel()
 	summary, err := svc.Push(ctx)
 	require.ErrorIs(t, err, context.Canceled)
-	require.NoError(t, classifyPushOutcome(summary, err))
+	require.NoError(t, push.ClassifyOutcome(summary, err))
 	assert.Contains(t, renderPushSummary(summary), "Push was cancelled")
 	assert.False(t, summary.PlatformPushed)
 	assert.NoDirExists(t, filepath.Join(tmp, "unified"))
@@ -251,13 +255,13 @@ func TestPush_CancelledUnpack(t *testing.T) {
 // TestPush_TempDirContract checks that push keeps its temporary files in
 // <tmp-dir>/.d8-mirror-tmp and removes only that directory, whatever the outcome.
 func TestPush_TempDirContract(t *testing.T) {
+	o := newOptions()
 	// setup builds a bundle inside a user temp dir that also holds foreign data,
 	// the way --tmp-dir /llm/ held both the bundle and a database.
 	setup := func(t *testing.T, wrap func(http.Handler) http.Handler) (host, tmpDir, bundleDir, foreignFile string) {
 		t.Helper()
 
-		resetPushState()
-		t.Cleanup(resetPushState)
+		o = newOptions()
 
 		handler := ggcrregistry.New()
 		if wrap != nil {
@@ -283,14 +287,14 @@ func TestPush_TempDirContract(t *testing.T) {
 	t.Run("success removes only the work dir", func(t *testing.T) {
 		host, tmpDir, bundleDir, foreignFile := setup(t, nil)
 
-		TempDir = tmpDir
-		require.NoError(t, parseAndValidateParameters(nil, []string{bundleDir, host + "/deckhouse/ee"}))
-		Insecure = true
+		o.TempDir = tmpDir
+		require.NoError(t, o.parseAndValidateParameters(nil, []string{bundleDir, host + "/deckhouse/ee"}))
+		o.Insecure = true
 
-		require.NoError(t, NewPusher().Execute())
+		require.NoError(t, o.newPusher().Execute(t.Context()))
 
 		assert.NoError(t, headImage(host+"/deckhouse/ee:v1.76.2"))
-		assert.NoDirExists(t, filepath.Join(tmpDir, workDirName))
+		assert.NoDirExists(t, filepath.Join(tmpDir, workspace.PushDirName))
 		assert.FileExists(t, foreignFile)
 		assert.FileExists(t, filepath.Join(bundleDir, "platform.tar"))
 	})
@@ -298,30 +302,30 @@ func TestPush_TempDirContract(t *testing.T) {
 	t.Run("failure removes only the work dir", func(t *testing.T) {
 		host, tmpDir, bundleDir, foreignFile := setup(t, rejectManifestUploads)
 
-		TempDir = tmpDir
-		require.NoError(t, parseAndValidateParameters(nil, []string{bundleDir, host + "/deckhouse/ee"}))
-		Insecure = true
+		o.TempDir = tmpDir
+		require.NoError(t, o.parseAndValidateParameters(nil, []string{bundleDir, host + "/deckhouse/ee"}))
+		o.Insecure = true
 
 		// Failing past the access check means the work dir was created and used.
-		require.ErrorContains(t, NewPusher().Execute(), "push to registry")
+		require.ErrorContains(t, o.newPusher().Execute(t.Context()), "push to registry")
 
-		assert.NoDirExists(t, filepath.Join(tmpDir, workDirName))
+		assert.NoDirExists(t, filepath.Join(tmpDir, workspace.PushDirName))
 		assert.FileExists(t, foreignFile)
 		assert.FileExists(t, filepath.Join(bundleDir, "platform.tar"))
 	})
 
 	t.Run("existing work dir stops push and is left intact", func(t *testing.T) {
 		host, tmpDir, bundleDir, foreignFile := setup(t, nil)
-		leftover := filepath.Join(tmpDir, workDirName, "leftover")
+		leftover := filepath.Join(tmpDir, workspace.PushDirName, "leftover")
 		require.NoError(t, os.MkdirAll(filepath.Dir(leftover), 0o755))
 		require.NoError(t, os.WriteFile(leftover, []byte("keep"), 0o644))
 
-		TempDir = tmpDir
-		require.NoError(t, parseAndValidateParameters(nil, []string{bundleDir, host + "/deckhouse/ee"}))
-		Insecure = true
+		o.TempDir = tmpDir
+		require.NoError(t, o.parseAndValidateParameters(nil, []string{bundleDir, host + "/deckhouse/ee"}))
+		o.Insecure = true
 
-		err := NewPusher().Execute()
-		require.ErrorContains(t, err, filepath.Join(tmpDir, workDirName)+" already exists and is not empty")
+		err := o.newPusher().Execute(t.Context())
+		require.ErrorContains(t, err, filepath.Join(tmpDir, workspace.PushDirName)+" already exists and is not empty")
 
 		assert.Error(t, headImage(host+"/deckhouse/ee:d8WriteCheck"), "the registry must not be contacted")
 		assert.Error(t, headImage(host+"/deckhouse/ee:v1.76.2"), "nothing must be pushed")
@@ -332,10 +336,10 @@ func TestPush_TempDirContract(t *testing.T) {
 	t.Run("default temp dir is removed once empty", func(t *testing.T) {
 		host, _, bundleDir, _ := setup(t, nil)
 
-		require.NoError(t, parseAndValidateParameters(nil, []string{bundleDir, host + "/deckhouse/ee"}))
-		Insecure = true
+		require.NoError(t, o.parseAndValidateParameters(nil, []string{bundleDir, host + "/deckhouse/ee"}))
+		o.Insecure = true
 
-		require.NoError(t, NewPusher().Execute())
+		require.NoError(t, o.newPusher().Execute(t.Context()))
 
 		assert.NoDirExists(t, filepath.Join(bundleDir, ".tmp"))
 		assert.FileExists(t, filepath.Join(bundleDir, "platform.tar"))
@@ -365,14 +369,14 @@ func TestPush_TempDirContract(t *testing.T) {
 				return interruptOn(t, tt.interrupt, next)
 			})
 
-			TempDir = tmpDir
-			require.NoError(t, parseAndValidateParameters(nil, []string{bundleDir, host + "/deckhouse/ee"}))
-			Insecure = true
+			o.TempDir = tmpDir
+			require.NoError(t, o.parseAndValidateParameters(nil, []string{bundleDir, host + "/deckhouse/ee"}))
+			o.Insecure = true
 
-			require.NoError(t, NewPusher().Execute())
+			require.NoError(t, o.newPusher().Execute(t.Context()))
 
 			assert.Error(t, headImage(host+"/deckhouse/ee:v1.76.2"), "the interrupted manifest must not land")
-			assert.NoDirExists(t, filepath.Join(tmpDir, workDirName))
+			assert.NoDirExists(t, filepath.Join(tmpDir, workspace.PushDirName))
 			assert.FileExists(t, foreignFile)
 			assert.FileExists(t, filepath.Join(bundleDir, "platform.tar"))
 		})

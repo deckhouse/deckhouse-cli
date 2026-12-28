@@ -24,7 +24,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 
 	"github.com/deckhouse/deckhouse-cli/internal"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/puller"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/oci/download"
 	regimage "github.com/deckhouse/deckhouse-cli/pkg/registry/image"
 )
 
@@ -55,18 +55,18 @@ func (l *ModulesDownloadList) FillModulesImages(modules []string) {
 type ImageDownloadList struct {
 	rootURL string
 
-	Module                map[string]*puller.ImageMeta
-	ModuleReleaseChannels map[string]*puller.ImageMeta
-	ModuleExtra           map[string]*puller.ImageMeta
+	Module                map[string]*download.ImageMeta
+	ModuleReleaseChannels map[string]*download.ImageMeta
+	ModuleExtra           map[string]*download.ImageMeta
 }
 
 func NewImageDownloadList(rootURL string) *ImageDownloadList {
 	return &ImageDownloadList{
 		rootURL: rootURL,
 
-		Module:                make(map[string]*puller.ImageMeta),
-		ModuleReleaseChannels: make(map[string]*puller.ImageMeta),
-		ModuleExtra:           make(map[string]*puller.ImageMeta),
+		Module:                make(map[string]*download.ImageMeta),
+		ModuleReleaseChannels: make(map[string]*download.ImageMeta),
+		ModuleExtra:           make(map[string]*download.ImageMeta),
 	}
 }
 

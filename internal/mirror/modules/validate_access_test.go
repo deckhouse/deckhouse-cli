@@ -21,6 +21,8 @@ import (
 	"log/slog"
 	"testing"
 
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/selection"
+
 	"github.com/stretchr/testify/require"
 
 	dkplog "github.com/deckhouse/deckhouse/pkg/log"
@@ -98,26 +100,26 @@ func TestService_validateModulesAccess_WithFilter(t *testing.T) {
 	// filter configuration does not affect the access check result.
 	tests := []struct {
 		name   string
-		filter *Filter
+		filter *selection.Filter
 	}{
 		{
 			name: "whitelist subset of modules",
-			filter: func() *Filter {
-				f, _ := NewFilter([]string{"console", "ingress-nginx"}, FilterTypeWhitelist)
+			filter: func() *selection.Filter {
+				f, _ := selection.NewFilter([]string{"console", "ingress-nginx"}, selection.FilterTypeWhitelist)
 				return f
 			}(),
 		},
 		{
 			name: "blacklist single module",
-			filter: func() *Filter {
-				f, _ := NewFilter([]string{"sds-replicated-volume"}, FilterTypeBlacklist)
+			filter: func() *selection.Filter {
+				f, _ := selection.NewFilter([]string{"sds-replicated-volume"}, selection.FilterTypeBlacklist)
 				return f
 			}(),
 		},
 		{
 			name: "empty blacklist accepts all",
-			filter: func() *Filter {
-				f, _ := NewFilter(nil, FilterTypeBlacklist)
+			filter: func() *selection.Filter {
+				f, _ := selection.NewFilter(nil, selection.FilterTypeBlacklist)
 				return f
 			}(),
 		},
@@ -168,7 +170,7 @@ func TestService_validateModulesAccess_Timeout(t *testing.T) {
 func TestModule_Versions(t *testing.T) {
 	_ = log.NewSLogger(slog.LevelDebug) // silence unused-import lint
 
-	mod := &Module{
+	mod := &selection.Candidate{
 		Name: "console",
 		Releases: []string{
 			"alpha", "beta", "early-access", "stable", "rock-solid", // non-semver

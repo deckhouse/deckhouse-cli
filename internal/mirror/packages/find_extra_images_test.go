@@ -26,6 +26,10 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/oci/download"
+
+	metadata "github.com/deckhouse/deckhouse-cli/internal/mirror/oci/images"
+
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 	"github.com/stretchr/testify/assert"
@@ -91,7 +95,6 @@ func TestFindExtraImages_Discovery(t *testing.T) {
 // A transient registry error during discovery must be retried, not swallowed:
 // the version's extra images still land once the registry recovers.
 func TestFindExtraImages_RetriesTransientError(t *testing.T) {
-	setShortRetryDelay(t)
 
 	reg := upfake.NewRegistry(testHost)
 	reg.MustAddImage(internal.PackagesSegment+"/"+testPackageName, extraImagesTag, extraImagesImage(`{"scanner":"v1.2.3"}`))
@@ -99,6 +102,7 @@ func TestFindExtraImages_RetriesTransientError(t *testing.T) {
 	// Fail the first two GetImage calls, then let the third pass through.
 	client := newGetImageErrClient(upfake.NewClient(reg), errors.New("simulated registry 503"), 2)
 	svc := newService(t, pkgclient.Adapt(client), nil)
+	svc.extraRetryDelay = time.Millisecond
 
 	got, err := svc.findExtraImages(context.Background(), testPackageName, []string{extraImagesTag})
 
@@ -110,7 +114,6 @@ func TestFindExtraImages_RetriesTransientError(t *testing.T) {
 // A persistent registry error must fail the pull loudly instead of silently
 // dropping the version's extra images from the bundle.
 func TestFindExtraImages_FailsOnPersistentError(t *testing.T) {
-	setShortRetryDelay(t)
 
 	transientErr := errors.New("simulated registry 503")
 
@@ -118,30 +121,31 @@ func TestFindExtraImages_FailsOnPersistentError(t *testing.T) {
 	reg.MustAddImage(internal.PackagesSegment+"/"+testPackageName, extraImagesTag, extraImagesImage(`{"scanner":"v1.2.3"}`))
 
 	// Fail every attempt.
-	client := newGetImageErrClient(upfake.NewClient(reg), transientErr, int(extraImagesFetchRetries))
+	client := newGetImageErrClient(upfake.NewClient(reg), transientErr, int(download.ExtraImageAttempts))
 	svc := newService(t, pkgclient.Adapt(client), nil)
+	svc.extraRetryDelay = time.Millisecond
 
 	_, err := svc.findExtraImages(context.Background(), testPackageName, []string{extraImagesTag})
 
 	require.Error(t, err)
 	assert.ErrorIs(t, err, transientErr)
-	assert.Equal(t, int64(extraImagesFetchRetries), client.calls.Load(), "all retry attempts must be spent")
+	assert.Equal(t, int64(download.ExtraImageAttempts), client.calls.Load(), "all retry attempts must be spent")
 }
 
 // =============================================================================
-// Tests: extractExtraImagesJSON reads layers directly
+// Tests: metadata.ReadExtraImages reads layers directly
 // =============================================================================
 
 // A layer read failure (a network stream error) must surface as a real error,
-// not collapse into errExtraImagesJSONNotFound. This is the regression that
+// not collapse into metadata.ErrNoExtraImages. This is the regression that
 // img.Extract() (mutate.Extract) hid by flushing a clean io.EOF on such errors.
 func TestExtractExtraImagesJSON_LayerReadErrorIsNotSkipped(t *testing.T) {
 	img := layersImage{layers: []v1.Layer{failingLayer{}}}
 
-	_, err := extractExtraImagesJSON(img)
+	_, err := metadata.ReadExtraImages(img)
 
 	require.Error(t, err)
-	assert.False(t, errors.Is(err, errExtraImagesJSONNotFound),
+	assert.False(t, errors.Is(err, metadata.ErrNoExtraImages),
 		"a layer read failure must not be classified as a clean 'not found' skip")
 	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
 }
@@ -149,14 +153,14 @@ func TestExtractExtraImagesJSON_LayerReadErrorIsNotSkipped(t *testing.T) {
 // A version whose layer reads in full but has no extra_images.json is a clean
 // skip.
 func TestExtractExtraImagesJSON_AbsentFileIsNotFound(t *testing.T) {
-	_, err := extractExtraImagesJSON(versionImage("v1.0.0")) // carries only version.json
+	_, err := metadata.ReadExtraImages(versionImage("v1.0.0")) // carries only version.json
 
-	assert.ErrorIs(t, err, errExtraImagesJSONNotFound)
+	assert.ErrorIs(t, err, metadata.ErrNoExtraImages)
 }
 
 // The happy path still yields the declared extra images.
 func TestExtractExtraImagesJSON_PresentFileIsParsed(t *testing.T) {
-	got, err := extractExtraImagesJSON(extraImagesImage(`{"scanner":"v1.2.3"}`))
+	got, err := metadata.ReadExtraImages(extraImagesImage(`{"scanner":"v1.2.3"}`))
 
 	require.NoError(t, err)
 	assert.Equal(t, "v1.2.3", got["scanner"])
@@ -173,18 +177,9 @@ func extraImagesImage(extraImagesJSON string) v1.Image {
 		MustBuild()
 }
 
-// setShortRetryDelay shrinks the discovery retry delay for the duration of a
-// test so the retry paths don't wait the production 10s between attempts.
-func setShortRetryDelay(t *testing.T) {
-	t.Helper()
-	restore := extraImagesFetchRetryDelay
-	extraImagesFetchRetryDelay = time.Millisecond
-	t.Cleanup(func() { extraImagesFetchRetryDelay = restore })
-}
-
 // assertExtraImageRefs checks the discovered map against want (extra-name -> tags),
 // and that each entry carries the expected Name and full registry ref.
-func assertExtraImageRefs(t *testing.T, want map[string][]string, got map[string][]extraImageInfo) {
+func assertExtraImageRefs(t *testing.T, want map[string][]string, got map[string][]download.ExtraImage) {
 	t.Helper()
 
 	require.Len(t, got, len(want), "extra image group count mismatch: got %v", got)
@@ -240,7 +235,7 @@ func (c *getImageErrClient) GetImage(ctx context.Context, tag string, opts ...dk
 	return c.Client.GetImage(ctx, tag, opts...)
 }
 
-// layersImage is a minimal stand-in for what extractExtraImagesJSON consumes:
+// layersImage is a minimal stand-in for what metadata.ReadExtraImages consumes:
 // a value that yields image layers.
 type layersImage struct {
 	layers []v1.Layer

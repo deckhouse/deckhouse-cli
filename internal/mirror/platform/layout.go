@@ -24,29 +24,29 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 
 	"github.com/deckhouse/deckhouse-cli/internal"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/puller"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/oci/download"
 	regimage "github.com/deckhouse/deckhouse-cli/pkg/registry/image"
 )
 
 type ImageDownloadList struct {
 	rootURL string
 
-	Deckhouse                  map[string]*puller.ImageMeta
-	DeckhouseExtra             map[string]*puller.ImageMeta
-	DeckhouseInstall           map[string]*puller.ImageMeta
-	DeckhouseInstallStandalone map[string]*puller.ImageMeta
-	DeckhouseReleaseChannel    map[string]*puller.ImageMeta
+	Deckhouse                  map[string]*download.ImageMeta
+	DeckhouseExtra             map[string]*download.ImageMeta
+	DeckhouseInstall           map[string]*download.ImageMeta
+	DeckhouseInstallStandalone map[string]*download.ImageMeta
+	DeckhouseReleaseChannel    map[string]*download.ImageMeta
 }
 
 func NewImageDownloadList(rootURL string) *ImageDownloadList {
 	return &ImageDownloadList{
 		rootURL: rootURL,
 
-		Deckhouse:                  make(map[string]*puller.ImageMeta),
-		DeckhouseExtra:             make(map[string]*puller.ImageMeta),
-		DeckhouseInstall:           make(map[string]*puller.ImageMeta),
-		DeckhouseInstallStandalone: make(map[string]*puller.ImageMeta),
-		DeckhouseReleaseChannel:    make(map[string]*puller.ImageMeta),
+		Deckhouse:                  make(map[string]*download.ImageMeta),
+		DeckhouseExtra:             make(map[string]*download.ImageMeta),
+		DeckhouseInstall:           make(map[string]*download.ImageMeta),
+		DeckhouseInstallStandalone: make(map[string]*download.ImageMeta),
+		DeckhouseReleaseChannel:    make(map[string]*download.ImageMeta),
 	}
 }
 

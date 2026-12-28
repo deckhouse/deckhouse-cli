@@ -26,6 +26,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/selection"
+
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	golayout "github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/stretchr/testify/assert"
@@ -90,10 +92,10 @@ func TestPullModules_SemverConstraintPullsAllMatchingTags(t *testing.T) {
 	}
 
 	cases := []struct {
-		name        string
-		constraint  string   // text after "<module>@" in --include-module
-		wantTags    []string // tags expected to land in the download list
-		rejectTags  []string // tags present in the registry that the constraint must reject (out of range or older patch in same minor)
+		name       string
+		constraint string   // text after "<module>@" in --include-module
+		wantTags   []string // tags expected to land in the download list
+		rejectTags []string // tags present in the registry that the constraint must reject (out of range or older patch in same minor)
 	}{
 		{
 			// 1.40.x collapses to v1.40.1 (latest patch). 1.41/1.42/1.43 each
@@ -154,7 +156,7 @@ func TestPullModules_SemverConstraintPullsAllMatchingTags(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := singleModuleRegistry(testModuleName, channelVersion, registryVersions)
-			filter := mustNewFilter(t, FilterTypeWhitelist, testModuleName+"@"+tc.constraint)
+			filter := mustNewFilter(t, selection.FilterTypeWhitelist, testModuleName+"@"+tc.constraint)
 			svc := newService(t, pkgclient.Adapt(upfake.NewClient(reg)), filter)
 
 			require.NoError(t, svc.PullModules(context.Background()))
@@ -186,7 +188,7 @@ func TestPullModules_PerModuleConstraintIsolation(t *testing.T) {
 	addModule(reg, consoleName, "v1.40.1", []string{"v1.40.0", "v1.40.1", "v1.41.0", channelVersion})
 	addModule(reg, commanderName, "v0.5.1", []string{"v0.5.0", "v0.5.1", "v0.6.0"})
 
-	filter := mustNewFilter(t, FilterTypeWhitelist,
+	filter := mustNewFilter(t, selection.FilterTypeWhitelist,
 		consoleName+"@~1.40.0",   // tilde matches v1.40.x; collapses to latest patch v1.40.1
 		commanderName+"@=v0.6.0", // exact tag
 	)
@@ -246,7 +248,7 @@ func TestPullModules_Issue220_LatestPatchPerMinor(t *testing.T) {
 	}
 
 	reg := singleModuleRegistry(moduleName, issueChannelVersion, registryVersions)
-	filter := mustNewFilter(t, FilterTypeWhitelist, moduleName+"@v1.6.0")
+	filter := mustNewFilter(t, selection.FilterTypeWhitelist, moduleName+"@v1.6.0")
 	svc := newService(t, pkgclient.Adapt(upfake.NewClient(reg)), filter)
 
 	require.NoError(t, svc.PullModules(context.Background()))
@@ -295,7 +297,7 @@ func TestPullModules_BareIncludePullsChannelsOnly(t *testing.T) {
 	reg := singleModuleRegistry(moduleName, channelTarget, registryVersions)
 	counter := newListTagsCounter(upfake.NewClient(reg))
 	// Bare include: module name only, no "@version".
-	filter := mustNewFilter(t, FilterTypeWhitelist, moduleName)
+	filter := mustNewFilter(t, selection.FilterTypeWhitelist, moduleName)
 	svc := newService(t, pkgclient.Adapt(counter), filter)
 
 	require.NoError(t, svc.PullModules(context.Background()))
@@ -326,25 +328,25 @@ func TestPullModules_BareIncludePullsChannelsOnly(t *testing.T) {
 func TestPullModules_PerModuleListTagsCallCount(t *testing.T) {
 	cases := []struct {
 		name        string
-		filterType  FilterType
+		filterType  selection.FilterType
 		filterExprs []string
 		wantExtra   int64 // extra ListTags calls on top of the baseline
 	}{
 		{
 			name:        "exact constraint skips per-module ListTags",
-			filterType:  FilterTypeWhitelist,
+			filterType:  selection.FilterTypeWhitelist,
 			filterExprs: []string{testModuleName + "@=v1.40.0"},
 			wantExtra:   0,
 		},
 		{
 			name:        "blacklist filter (no constraint) skips per-module ListTags",
-			filterType:  FilterTypeBlacklist,
+			filterType:  selection.FilterTypeBlacklist,
 			filterExprs: nil,
 			wantExtra:   0,
 		},
 		{
 			name:        "semver constraint triggers one per-module ListTags",
-			filterType:  FilterTypeWhitelist,
+			filterType:  selection.FilterTypeWhitelist,
 			filterExprs: []string{testModuleName + "@1.40.0"},
 			wantExtra:   1,
 		},
@@ -394,7 +396,7 @@ func TestPullModules_PerModuleListTagsErrorHandling(t *testing.T) {
 			reg := singleModuleRegistry(testModuleName, channelVersion, defaultRegistryVersions)
 			client := newListTagsErrAtModule(upfake.NewClient(reg), tc.injected)
 			// Semver constraint to actually trigger the per-module ListTags.
-			filter := mustNewFilter(t, FilterTypeWhitelist, testModuleName+"@1.40.0")
+			filter := mustNewFilter(t, selection.FilterTypeWhitelist, testModuleName+"@1.40.0")
 			svc := newService(t, pkgclient.Adapt(client), filter)
 
 			err := svc.PullModules(context.Background())
@@ -419,7 +421,7 @@ func TestPullModules_PerModuleListTagsErrorHandling(t *testing.T) {
 // =============================================================================
 
 // newService wires a Service against the given fake client, with logs muted.
-func newService(t *testing.T, client dkpreg.Client, filter *Filter) *Service {
+func newService(t *testing.T, client dkpreg.Client, filter *selection.Filter) *Service {
 	t.Helper()
 
 	logger := dkplog.NewLogger(dkplog.WithLevel(slog.LevelWarn))
@@ -439,9 +441,9 @@ func newService(t *testing.T, client dkpreg.Client, filter *Filter) *Service {
 	)
 }
 
-func mustNewFilter(t *testing.T, ftype FilterType, exprs ...string) *Filter {
+func mustNewFilter(t *testing.T, ftype selection.FilterType, exprs ...string) *selection.Filter {
 	t.Helper()
-	f, err := NewFilter(exprs, ftype)
+	f, err := selection.NewFilter(exprs, ftype)
 	require.NoError(t, err)
 	return f
 }

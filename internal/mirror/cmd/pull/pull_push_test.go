@@ -67,11 +67,6 @@ func TestPullPushSharedTempDir(t *testing.T) {
 	}
 
 	download := pull.NewCommand()
-	// Both commands bind flags to package globals. Restore their defaults.
-	t.Cleanup(func() {
-		pull.NewCommand()
-		push.NewCommand()
-	})
 	download.SetArgs([]string{bundle, "--tmp-dir", tmp, "--no-platform", "--no-installer", "--no-modules", "--no-packages"})
 	require.NoError(t, download.ExecuteContext(t.Context()))
 	checkFiles()
@@ -121,7 +116,7 @@ func TestPullResumePacksOnlyCurrentImage(t *testing.T) {
 		t.Setenv(key, "")
 	}
 	t.Setenv("DOCKER_CONFIG", t.TempDir())
-	t.Cleanup(func() { pull.NewCommand() })
+
 	server := httptest.NewServer(registry.New())
 	defer server.Close()
 	source := strings.TrimPrefix(server.URL, "http://") + "/deckhouse/ee"

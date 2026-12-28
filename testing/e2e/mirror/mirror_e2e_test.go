@@ -17,235 +17,98 @@ limitations under the License.
 package mirror
 
 import (
-	"encoding/json"
-	"fmt"
-	"math/rand"
+	"context"
+
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
-	"github.com/Masterminds/semver/v3"
-	"github.com/google/go-containerregistry/pkg/authn"
-	"github.com/google/go-containerregistry/pkg/crane"
-	"github.com/google/go-containerregistry/pkg/name"
-	v1 "github.com/google/go-containerregistry/pkg/v1"
-	"github.com/google/go-containerregistry/pkg/v1/empty"
-	"github.com/google/go-containerregistry/pkg/v1/mutate"
-	"github.com/google/go-containerregistry/pkg/v1/random"
-	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/deckhouse/deckhouse/pkg/registry/fake"
 	"github.com/stretchr/testify/require"
-	"sigs.k8s.io/yaml"
 
-	"github.com/deckhouse/deckhouse-cli/internal"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/operations/params"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/auth"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/cmd/pull"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/cmd/push"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/testkit"
+	stub "github.com/deckhouse/deckhouse-cli/pkg/fake"
+	"github.com/deckhouse/deckhouse-cli/pkg/registry/client"
 )
 
 func TestMirrorE2E(t *testing.T) {
-	t.SkipNow()
+	ctx := t.Context()
+	source := fake.NewRegistry("source.invalid/project")
+	target := fake.NewRegistry("target.invalid")
+	img := fake.NewImageBuilder().WithFile("metadata.json", "{}").MustBuild()
+	source.MustAddImage("security/trivy-db", "2", img)
+	expected, err := img.Digest()
+	require.NoError(t, err)
+	src := client.Fixed(fake.NewClient(source))
+	dst := fake.NewClient(target)
+	bundle := filepath.Join(t.TempDir(), "bundle")
+	args := []string{bundle, "--source", "source.invalid/project", "--no-platform", "--no-installer", "--no-modules", "--no-packages", "--gost-digest=false"}
+	preview := pull.NewCommandWithRegistry(src)
+	download := pull.NewCommandWithRegistry(src)
+	preview.SetArgs(append(args, "--dry-run"))
+	download.SetArgs(args)
+	require.NoError(t, preview.ExecuteContext(ctx))
+	require.NoFileExists(t, filepath.Join(bundle, "security.tar"))
+	require.NoError(t, download.ExecuteContext(ctx))
+	mediaType, err := img.MediaType()
+	require.NoError(t, err)
+	require.Equal(t, []testkit.Descriptor{{
+		Index: "security/trivy-db/index.json", Tag: "2", Digest: expected, MediaType: mediaType,
+	}}, testkit.Descriptors(t, filepath.Join(bundle, "security.tar")))
+	upload := push.NewCommandWithRegistry(client.Fixed(dst))
+	upload.SetArgs([]string{bundle, "target.invalid/team/ee"})
+	require.NoError(t, upload.ExecuteContext(ctx))
+	edition := dst.WithSegment("team", "ee")
+	require.NoError(t, edition.CheckImageExists(ctx, "d8WriteCheck"))
+	got, err := edition.WithSegment("security", "trivy-db").GetDigest(ctx, "2")
+	require.NoError(t, err)
+	require.Equal(t, expected, *got)
 }
 
-func createDeckhouseReleaseChannelsInRegistry(t *testing.T, repo string) {
-	t.Helper()
-
-	createDeckhouseReleaseChannelImageInRegistry(t, repo+"/release-channel", internal.AlphaChannel, "v1.56.5")
-	createDeckhouseReleaseChannelImageInRegistry(t, repo+"/release-channel", internal.BetaChannel, "v1.56.5")
-	createDeckhouseReleaseChannelImageInRegistry(t, repo+"/release-channel", internal.EarlyAccessChannel, "v1.55.7")
-	createDeckhouseReleaseChannelImageInRegistry(t, repo+"/release-channel", internal.StableChannel, "v1.55.7")
-	createDeckhouseReleaseChannelImageInRegistry(t, repo+"/release-channel", internal.RockSolidChannel, "v1.55.7")
-	createDeckhouseReleaseChannelImageInRegistry(t, repo+"/release-channel", "v1.55.7", "v1.55.7")
-	createDeckhouseReleaseChannelImageInRegistry(t, repo+"/release-channel", "v1.56.5", "v1.56.5")
+// A cancelled preflight must not publish the archive or leave a stale work directory.
+func TestCancelledPush(t *testing.T) {
+	dst := fake.NewClient(fake.NewRegistry("target.invalid"))
+	bundle := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(bundle, "security.tar"), []byte("not an archive"), 0o600))
+	tmp := t.TempDir()
+	cmd := push.NewCommandWithRegistry(client.Fixed(dst))
+	cmd.SetArgs([]string{bundle, "target.invalid/team/ee", "--tmp-dir", tmp})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.NoError(t, cmd.ExecuteContext(ctx))
+	entries, err := os.ReadDir(tmp)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+	require.Error(t, dst.WithSegment("team", "ee").CheckImageExists(t.Context(), "d8WriteCheck"))
 }
 
-func createTrivyVulnerabilityDatabasesInRegistry(t *testing.T, repo string, insecure, useTLS bool) {
-	t.Helper()
-	nameOpts, remoteOpts := auth.MakeRemoteRegistryRequestOptions(authn.Anonymous, insecure, useTLS)
+func TestModulePullSelectsPluginAndPushRoutesBoth(t *testing.T) {
+	ctx := t.Context()
+	src := stub.NewRegistryClientStub()
+	dst := fake.NewClient(fake.NewRegistry("target.invalid"))
+	bundle := t.TempDir()
+	download := pull.NewCommandWithRegistry(client.Fixed(src))
+	download.SetArgs([]string{bundle, "--source", "source.invalid/project", "--no-platform", "--no-installer", "--no-security-db", "--no-packages", "--skip-vex-images", "--gost-digest=false"})
+	require.NoError(t, download.ExecuteContext(ctx))
+	upload := push.NewCommandWithRegistry(client.Fixed(dst))
+	upload.SetArgs([]string{bundle, "target.invalid/team/ee", "--modules-path-suffix", "ext/modules"})
+	require.NoError(t, upload.ExecuteContext(ctx))
 
-	images := []string{
-		repo + "/security/trivy-db:2",
-		repo + "/security/trivy-bdu:1",
-		repo + "/security/trivy-java-db:1",
-		repo + "/security/trivy-checks:0",
+	for _, tc := range []struct {
+		source, target, tag string
+	}{
+		{"modules/cert-manager", "team/ee/ext/modules/cert-manager", "v0.5.0"},
+		{"deckhouse-cli/plugins/cert-manager-tool", "team/deckhouse-cli/plugins/cert-manager-tool", "v1.0.0"},
+		{"deckhouse-cli", "team/deckhouse-cli", stub.StubCLIVersion},
+	} {
+		want, err := src.WithSegment(client.PathToSegments(tc.source)...).GetDigest(ctx, tc.tag)
+		require.NoError(t, err)
+		got, err := dst.WithSegment(client.PathToSegments(tc.target)...).GetDigest(ctx, tc.tag)
+		require.NoError(t, err)
+		require.Equal(t, want, got, tc.target)
 	}
-
-	for _, image := range images {
-		ref, err := name.ParseReference(image, nameOpts...)
-		require.NoError(t, err)
-		wantImage, err := random.Image(256, 1)
-		require.NoError(t, err)
-		require.NoError(t, remote.Write(ref, wantImage, remoteOpts...))
-	}
-}
-
-func createDeckhouseControllersAndInstallersInRegistry(t *testing.T, repo string) {
-	t.Helper()
-
-	nameOpts, remoteOpts := auth.MakeRemoteRegistryRequestOptions(nil, true, false)
-
-	createRandomImageInRegistry(t, repo+":"+internal.AlphaChannel)
-	createRandomImageInRegistry(t, repo+":"+internal.BetaChannel)
-	createRandomImageInRegistry(t, repo+":"+internal.EarlyAccessChannel)
-	createRandomImageInRegistry(t, repo+":"+internal.StableChannel)
-	createRandomImageInRegistry(t, repo+":"+internal.RockSolidChannel)
-	createRandomImageInRegistry(t, repo+":v1.56.5")
-	createRandomImageInRegistry(t, repo+":v1.55.7")
-
-	installers := map[string]v1.Image{
-		"v1.56.5": createSyntheticInstallerImage(t, "v1.56.5", repo),
-		"v1.55.7": createSyntheticInstallerImage(t, "v1.55.7", repo),
-	}
-	installers[internal.AlphaChannel] = installers["v1.56.5"]
-	installers[internal.BetaChannel] = installers["v1.56.5"]
-	installers[internal.EarlyAccessChannel] = installers["v1.55.7"]
-	installers[internal.StableChannel] = installers["v1.55.7"]
-	installers[internal.RockSolidChannel] = installers["v1.55.7"]
-
-	for shortTag, installer := range installers {
-		ref, err := name.ParseReference(repo+"/install:"+shortTag, nameOpts...)
-		require.NoError(t, err)
-
-		err = remote.Write(ref, installer, remoteOpts...)
-		require.NoError(t, err)
-
-		ref, err = name.ParseReference(repo+"/install-standalone:"+shortTag, nameOpts...)
-		require.NoError(t, err)
-
-		err = remote.Write(ref, installer, remoteOpts...)
-		require.NoError(t, err)
-	}
-}
-
-func createSyntheticInstallerImage(t *testing.T, version, repo string) v1.Image {
-	t.Helper()
-
-	// FROM scratch
-	base := empty.Image
-	layers := make([]v1.Layer, 0)
-
-	// COPY ./version /deckhouse/version
-	// COPY ./images_digests.json /deckhouse/candi/images_digests.json
-	imagesDigests, err := json.Marshal(
-		map[string]map[string]string{
-			"common": {
-				"alpine": createRandomImageInRegistry(t, repo+":alpine"+version),
-			},
-			"nodeManager": {
-				"bashibleApiserver": createRandomImageInRegistry(t, repo+":bashibleApiserver"+version),
-			},
-		})
-	require.NoError(t, err)
-	l, err := crane.Layer(map[string][]byte{
-		"deckhouse/version":                   []byte(version),
-		"deckhouse/candi/images_digests.json": imagesDigests,
-	})
-	require.NoError(t, err)
-	layers = append(layers, l)
-
-	img, err := mutate.AppendLayers(base, layers...)
-	require.NoError(t, err)
-
-	// ENTRYPOINT ["/bin/bash"]
-	img, err = mutate.Config(img, v1.Config{
-		Entrypoint: []string{"/bin/bash"},
-	})
-	require.NoError(t, err)
-
-	return img
-}
-
-func createRandomImageInRegistry(t *testing.T, tag string) (digest string) {
-	t.Helper()
-
-	img, err := random.Image(int64(rand.Intn(1024)+1), int64(rand.Intn(5)+1))
-	require.NoError(t, err)
-
-	nameOpts, remoteOpts := auth.MakeRemoteRegistryRequestOptions(nil, true, false)
-	ref, err := name.ParseReference(tag, nameOpts...)
-	require.NoError(t, err)
-
-	err = remote.Write(ref, img, remoteOpts...)
-	require.NoError(t, err)
-
-	digestHash, err := img.Digest()
-	require.NoError(t, err)
-
-	return digestHash.String()
-}
-
-func createDeckhouseReleaseChannelImageInRegistry(t *testing.T, repo, tag, version string) (digest string) {
-	t.Helper()
-
-	// FROM scratch
-	base := empty.Image
-	layers := make([]v1.Layer, 0)
-
-	// COPY ./version.json /version.json
-	changelog, err := yaml.JSONToYAML([]byte(`{"candi":{"fixes":[{"summary":"Fix deckhouse containerd start after installing new containerd-deckhouse package.","pull_request":"https://github.com/deckhouse/deckhouse/pull/6329"}]}}`))
-	require.NoError(t, err)
-	versionInfo := fmt.Sprintf(
-		`{"disruptions":{"1.56":["ingressNginx"]},"requirements":{"containerdOnAllNodes":"true","ingressNginx":"1.1","k8s":"1.23.0","nodesMinimalOSVersionUbuntu":"18.04"},"version":%q}`,
-		"v"+version,
-	)
-	l, err := crane.Layer(map[string][]byte{
-		"version.json":   []byte(versionInfo),
-		"changelog.yaml": changelog,
-	})
-	layers = append(layers, l)
-
-	img, err := mutate.AppendLayers(base, layers...)
-	require.NoError(t, err)
-
-	nameOpts, remoteOpts := auth.MakeRemoteRegistryRequestOptions(nil, true, false)
-	ref, err := name.ParseReference(repo+":"+tag, nameOpts...)
-	require.NoError(t, err)
-
-	err = remote.Write(ref, img, remoteOpts...)
-	require.NoError(t, err)
-
-	digestHash, err := img.Digest()
-	require.NoError(t, err)
-
-	return digestHash.String()
-}
-
-func validateDeckhouseReleasesManifests(t *testing.T, pullCtx *params.PullParams, versions []semver.Version) {
-	t.Helper()
-	deckhouseReleasesManifestsFilepath := filepath.Join(pullCtx.BundleDir, "deckhousereleases.yaml")
-	actualManifests, err := os.ReadFile(deckhouseReleasesManifestsFilepath)
-	require.NoError(t, err)
-
-	expectedManifests := strings.Builder{}
-	for _, version := range versions {
-		expectedManifests.WriteString(fmt.Sprintf(`---
-apiVersion: deckhouse.io/v1alpha1
-approved: false
-kind: DeckhouseRelease
-metadata:
-  creationTimestamp: null
-  name: v%[1]s
-spec:
-  changelog:
-    candi:
-      fixes:
-      - summary: Fix deckhouse containerd start after installing new containerd-deckhouse package.
-        pull_request: https://github.com/deckhouse/deckhouse/pull/6329
-  changelogLink: https://github.com/deckhouse/deckhouse/releases/tag/v%[1]s
-  disruptions:
-  - ingressNginx
-  requirements:
-    containerdOnAllNodes: 'true'
-    ingressNginx: '1.1'
-    k8s: 1.23.0
-    nodesMinimalOSVersionUbuntu: '18.04'
-  version: v%[1]s
-status:
-  approved: false
-  message: ""
-  transitionTime: "0001-01-01T00:00:00Z"
-`, version.String()))
-	}
-
-	require.FileExists(t, deckhouseReleasesManifestsFilepath, "deckhousereleases.yaml should be generated next tar bundle")
-	require.YAMLEq(t, expectedManifests.String(), string(actualManifests))
+	require.NoError(t, dst.WithSegment("team", "ee", "ext", "modules").CheckImageExists(ctx, "cert-manager"))
+	require.NoError(t, dst.WithSegment("team", "deckhouse-cli", "plugins").CheckImageExists(ctx, "cert-manager-tool"))
 }

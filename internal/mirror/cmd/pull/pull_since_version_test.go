@@ -25,8 +25,6 @@ import (
 
 	"github.com/fatih/color"
 	"github.com/stretchr/testify/require"
-
-	pullflags "github.com/deckhouse/deckhouse-cli/internal/mirror/cmd/pull/flags"
 )
 
 func TestPullCommandSinceVersion(t *testing.T) {
@@ -124,9 +122,6 @@ func TestPullCommandSinceVersion(t *testing.T) {
 
 func executeDryRunCommand(t *testing.T, extraArgs []string) (string, error) {
 	t.Helper()
-	defer saveFlagsAndRestore(t)()
-	pullflags.SinceVersion = nil
-	pullflags.PlatformConstraint = nil
 
 	dir := t.TempDir()
 	output, err := os.Create(filepath.Join(dir, "output.log"))

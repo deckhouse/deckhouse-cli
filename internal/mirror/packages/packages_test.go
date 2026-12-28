@@ -27,6 +27,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/selection"
+
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	golayout "github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/stretchr/testify/assert"
@@ -37,7 +39,6 @@ import (
 	upfake "github.com/deckhouse/deckhouse/pkg/registry/fake"
 
 	"github.com/deckhouse/deckhouse-cli/internal"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/modules"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/log"
 	"github.com/deckhouse/deckhouse-cli/pkg"
 	pkgclient "github.com/deckhouse/deckhouse-cli/pkg/registry/client"
@@ -121,7 +122,7 @@ func TestPullPackages_SemverConstraintPullsAllMatchingTags(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := singlePackageRegistry(testPackageName, channelVersion, registryVersions)
-			filter := mustNewFilter(t, modules.FilterTypeWhitelist, testPackageName+"@"+tc.constraint)
+			filter := mustNewFilter(t, selection.FilterTypeWhitelist, testPackageName+"@"+tc.constraint)
 			svc := newService(t, pkgclient.Adapt(upfake.NewClient(reg)), filter)
 
 			require.NoError(t, svc.PullPackages(context.Background()))
@@ -149,7 +150,7 @@ func TestPullPackages_PerPackageConstraintIsolation(t *testing.T) {
 	addPackage(reg, consoleName, "v1.40.1", []string{"v1.40.0", "v1.40.1", "v1.41.0", channelVersion})
 	addPackage(reg, scannerName, "v0.5.1", []string{"v0.5.0", "v0.5.1", "v0.6.0"})
 
-	filter := mustNewFilter(t, modules.FilterTypeWhitelist,
+	filter := mustNewFilter(t, selection.FilterTypeWhitelist,
 		consoleName+"@~1.40.0", // tilde matches v1.40.x; collapses to latest patch v1.40.1
 		scannerName+"@=v0.6.0", // exact tag
 	)
@@ -185,7 +186,7 @@ func TestPullPackages_LatestPatchPerMinor(t *testing.T) {
 	}
 
 	reg := singlePackageRegistry(packageName, issueChannelVersion, registryVersions)
-	filter := mustNewFilter(t, modules.FilterTypeWhitelist, packageName+"@v1.6.0")
+	filter := mustNewFilter(t, selection.FilterTypeWhitelist, packageName+"@v1.6.0")
 	svc := newService(t, pkgclient.Adapt(upfake.NewClient(reg)), filter)
 
 	require.NoError(t, svc.PullPackages(context.Background()))
@@ -219,25 +220,25 @@ func TestPullPackages_PerPackageListTagsCallCount(t *testing.T) {
 
 	cases := []struct {
 		name        string
-		filterType  modules.FilterType
+		filterType  selection.FilterType
 		filterExprs []string
 		wantExtra   int64 // extra ListTags calls on top of the baseline
 	}{
 		{
 			name:        "exact constraint skips per-package ListTags",
-			filterType:  modules.FilterTypeWhitelist,
+			filterType:  selection.FilterTypeWhitelist,
 			filterExprs: []string{testPackageName + "@=v1.40.0"},
 			wantExtra:   0,
 		},
 		{
 			name:        "blacklist filter (no constraint) skips per-package ListTags",
-			filterType:  modules.FilterTypeBlacklist,
+			filterType:  selection.FilterTypeBlacklist,
 			filterExprs: nil,
 			wantExtra:   0,
 		},
 		{
 			name:        "semver constraint triggers one per-package ListTags",
-			filterType:  modules.FilterTypeWhitelist,
+			filterType:  selection.FilterTypeWhitelist,
 			filterExprs: []string{testPackageName + "@1.40.0"},
 			wantExtra:   1,
 		},
@@ -287,7 +288,7 @@ func TestPullPackages_PerPackageListTagsErrorHandling(t *testing.T) {
 			reg := singlePackageRegistry(testPackageName, channelVersion, defaultRegistryVersions)
 			client := newListTagsErrAtPackage(upfake.NewClient(reg), tc.injected)
 			// Semver constraint to actually trigger the per-package ListTags.
-			filter := mustNewFilter(t, modules.FilterTypeWhitelist, testPackageName+"@1.40.0")
+			filter := mustNewFilter(t, selection.FilterTypeWhitelist, testPackageName+"@1.40.0")
 			svc := newService(t, pkgclient.Adapt(client), filter)
 
 			err := svc.PullPackages(context.Background())
@@ -642,7 +643,7 @@ func TestValidatePackagesAccess(t *testing.T) {
 		reg := upfake.NewRegistry(testHost)
 		svc := newServiceOpts(t, pkgclient.Adapt(upfake.NewClient(reg)), &Options{
 			ProxyRegistry: true,
-			Filter:        mustNewFilter(t, modules.FilterTypeWhitelist, testPackageName+"@1.0.0"),
+			Filter:        mustNewFilter(t, selection.FilterTypeWhitelist, testPackageName+"@1.0.0"),
 		})
 		require.NoError(t, svc.validatePackagesAccess(context.Background()))
 	})
@@ -799,7 +800,7 @@ func TestPullPackages_ProxyRegistryProbesTags(t *testing.T) {
 	svc := newServiceOpts(t, pkgclient.Adapt(counter), &Options{
 		ProxyRegistry: true,
 		SkipVexImages: true,
-		Filter:        mustNewFilter(t, modules.FilterTypeWhitelist, testPackageName+"@>=1.40.0"),
+		Filter:        mustNewFilter(t, selection.FilterTypeWhitelist, testPackageName+"@>=1.40.0"),
 	})
 
 	require.NoError(t, svc.PullPackages(context.Background()))
@@ -838,14 +839,14 @@ func newServiceOpts(t *testing.T, client dkpreg.Client, opts *Options) *Service 
 }
 
 // newService wires a Service with a filter and VEX pulls disabled.
-func newService(t *testing.T, client dkpreg.Client, filter *modules.Filter) *Service {
+func newService(t *testing.T, client dkpreg.Client, filter *selection.Filter) *Service {
 	t.Helper()
 	return newServiceOpts(t, client, &Options{Filter: filter, SkipVexImages: true})
 }
 
-func mustNewFilter(t *testing.T, ftype modules.FilterType, exprs ...string) *modules.Filter {
+func mustNewFilter(t *testing.T, ftype selection.FilterType, exprs ...string) *selection.Filter {
 	t.Helper()
-	f, err := modules.NewFilter(exprs, ftype)
+	f, err := selection.NewFilter(exprs, ftype)
 	require.NoError(t, err)
 	return f
 }

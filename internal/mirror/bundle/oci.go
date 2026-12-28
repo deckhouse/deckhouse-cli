@@ -28,11 +28,13 @@ import (
 	"sort"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/archive"
 )
 
 // PackOCI packs only active layouts and the blobs reachable from their indexes.
 // A resumed pull can have unrelated files and blobs from earlier selections.
-func PackOCI(ctx context.Context, sink io.Writer, sources ...PackSource) error {
+func PackOCI(ctx context.Context, sink io.Writer, sources ...archive.Source) error {
 	tw := tar.NewWriter(sink)
 
 	for _, src := range sources {
@@ -41,7 +43,7 @@ func PackOCI(ctx context.Context, sink io.Writer, sources ...PackSource) error {
 			return fmt.Errorf("select OCI files in %s: %w", src.Dir, err)
 		}
 
-		write := packFuncWithPrefix(ctx, src.Dir, src.Prefix, nil, tw)
+		write := src.WriteEntries(ctx, tw)
 
 		for _, path := range files {
 			info, err := os.Lstat(path)
@@ -66,7 +68,7 @@ func PackOCI(ctx context.Context, sink io.Writer, sources ...PackSource) error {
 	return nil
 }
 
-func layoutFiles(ctx context.Context, src PackSource) ([]string, error) {
+func layoutFiles(ctx context.Context, src archive.Source) ([]string, error) {
 	var files []string
 
 	err := filepath.WalkDir(src.Dir, func(path string, d fs.DirEntry, err error) error {

@@ -38,6 +38,72 @@ linters:
   settings:
     depguard:
       rules:
+        mirror-registry:
+          files:
+            - "**/internal/mirror/**/*.go"
+            - "!$test"
+          deny:
+            - pkg: "github.com/google/go-containerregistry/pkg/v1/remote$"
+              desc: "Use pkg/registry so tests can substitute the registry client."
+            - pkg: "github.com/google/go-containerregistry/pkg/crane$"
+              desc: "Use pkg/registry so tests can substitute the registry client."
+        mirror-core:
+          files:
+            - "**/internal/mirror/**/*.go"
+            - "!**/internal/mirror/cmd/*.go"
+            - "!**/internal/mirror/cmd/**/*.go"
+            - "!$test"
+          deny:
+            - pkg: "github.com/deckhouse/deckhouse-cli/internal/mirror/cmd"
+              desc: "Keep CLI dependencies in mirror/cmd."
+            - pkg: "github.com/spf13/cobra"
+              desc: "Keep Cobra in mirror/cmd."
+            - pkg: "github.com/deckhouse/deckhouse-cli/internal/mirror/testkit"
+              desc: "Keep mirror core independent of testkit."
+        mirror-pull:
+          files:
+            - "**/internal/mirror/pull/*.go"
+            - "!$test"
+          deny:
+            - pkg: "github.com/deckhouse/deckhouse-cli/internal/mirror/push"
+              desc: "Keep mirror pull independent of push."
+        mirror-push:
+          files:
+            - "**/internal/mirror/push/*.go"
+            - "!$test"
+          deny:
+            - pkg: "github.com/deckhouse/deckhouse-cli/internal/mirror/pull"
+              desc: "Keep mirror push independent of pull."
+        mirror-shared:
+          files:
+            - "**/internal/mirror/archive/*.go"
+            - "**/internal/mirror/archive/**/*.go"
+            - "**/internal/mirror/bundle/*.go"
+            - "**/internal/mirror/oci/*.go"
+            - "**/internal/mirror/oci/**/*.go"
+            - "**/internal/mirror/selection/*.go"
+            - "**/internal/mirror/workspace/*.go"
+            - "**/internal/mirror/dist/*.go"
+            - "**/internal/mirror/modules/*.go"
+            - "**/internal/mirror/packages/*.go"
+            - "**/internal/mirror/security/*.go"
+            - "**/internal/mirror/installer/*.go"
+            - "**/internal/mirror/platform/*.go"
+            - "!$test"
+          deny:
+            - pkg: "github.com/deckhouse/deckhouse-cli/internal/mirror/pull"
+              desc: "Keep mirror shared independent of pull."
+            - pkg: "github.com/deckhouse/deckhouse-cli/internal/mirror/push"
+              desc: "Keep mirror shared independent of push."
+        mirror-selection:
+          files:
+            - "**/internal/mirror/selection/*.go"
+            - "!$test"
+          deny:
+            - pkg: "github.com/spf13/cobra"
+              desc: "Parse command line input in cmd."
+            - pkg: "github.com/deckhouse/deckhouse-cli/pkg/registry"
+              desc: "Pass candidate tags or a ProbeChecker to selection."
         main:
           files:
             - $all

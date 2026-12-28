@@ -18,35 +18,41 @@ package platform
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"maps"
 	"slices"
-
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/images"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/puller"
 )
 
-// pullDeckhousePlatformDryRun resolves and prints platform images without pulling
-// any blobs to disk. It streams images_digests.json directly from the remote
-// installer image using ExtractFileFromImage (layer-by-layer, no OCI layout needed).
+// Read the same flattened installer metadata as a real pull without persisting an OCI layout.
 func (svc *Service) pullDeckhousePlatformDryRun(ctx context.Context, tagsToMirror []string) error {
 	logger := svc.userLogger
 
 	logger.Infof("Searching for Deckhouse built-in modules digests")
 
-	var prevDigests = make(map[string]struct{})
-
 	for _, tag := range tagsToMirror {
 		logger.Infof("[dry-run] Streaming installer metadata for %s from registry", tag)
 
-		digests, err := svc.extractImageDigestsFromRemote(ctx, tag, prevDigests)
+		installer, err := svc.deckhouseService.Installer().GetImage(ctx, tag)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+
+			logger.Warnf("[dry-run] Could not extract images from installer %q: %v", tag, err)
+
+			continue
+		}
+
+		refs, err := extractDeckhouseReleaseExtraImages(installer.Extract(), svc.deckhouseService.GetRoot())
 		if err != nil {
 			logger.Warnf("[dry-run] Could not extract images from installer %q: %v", tag, err)
 			continue
 		}
 
-		maps.Copy(svc.downloadList.Deckhouse, digests)
+		for ref := range refs {
+			svc.downloadList.Deckhouse[ref] = nil
+		}
+
+		logger.Infof("Deckhouse digests found: %d", len(refs))
 	}
 
 	totalImages := len(svc.downloadList.Deckhouse) +
@@ -83,69 +89,4 @@ func (svc *Service) pullDeckhousePlatformDryRun(ctx context.Context, tagsToMirro
 	svc.userLogger.Infof("  Total: %d platform images", totalImages)
 
 	return nil
-}
-
-// extractImageDigestsFromRemote streams images_digests.json (or images_tags.json)
-// directly from the remote installer image without saving the image to disk.
-// Uses ExtractFileFromImage which downloads only the layer containing the target file.
-func (svc *Service) extractImageDigestsFromRemote(
-	ctx context.Context,
-	tag string,
-	prevDigests map[string]struct{},
-) (map[string]*puller.ImageMeta, error) {
-	img, err := svc.deckhouseService.Installer().GetImage(ctx, tag)
-	if err != nil {
-		return nil, fmt.Errorf("get remote installer image %q: %w", tag, err)
-	}
-
-	rootURL := svc.deckhouseService.GetRoot()
-	result := make(map[string]*puller.ImageMeta)
-
-	// Try images_tags.json first (preferred)
-	tagsFile, err := images.ExtractFileFromImage(img, imagesTagsFile)
-	if err == nil && tagsFile.Len() > 0 {
-		var tags map[string]map[string]string
-		if err := json.NewDecoder(tagsFile).Decode(&tags); err != nil {
-			return nil, fmt.Errorf("decode %s: %w", imagesTagsFile, err)
-		}
-
-		for _, nameTagTuple := range tags {
-			for _, imageID := range nameTagTuple {
-				ref := rootURL + ":" + imageID
-				if _, ok := prevDigests[ref]; !ok {
-					prevDigests[ref] = struct{}{}
-					result[ref] = nil
-				}
-			}
-		}
-
-		svc.userLogger.Infof("Deckhouse digests found: %d", len(result))
-
-		return result, nil
-	}
-
-	// Fallback: images_digests.json
-	digestsFile, err := images.ExtractFileFromImage(img, imagesDigestsFile)
-	if err != nil {
-		return nil, fmt.Errorf("extract %s from installer %q: %w", imagesDigestsFile, tag, err)
-	}
-
-	var digests map[string]map[string]string
-	if err := json.NewDecoder(digestsFile).Decode(&digests); err != nil {
-		return nil, fmt.Errorf("decode %s: %w", imagesDigestsFile, err)
-	}
-
-	for _, nameDigestTuple := range digests {
-		for _, imageID := range nameDigestTuple {
-			ref := rootURL + "@" + imageID
-			if _, ok := prevDigests[ref]; !ok {
-				prevDigests[ref] = struct{}{}
-				result[ref] = nil
-			}
-		}
-	}
-
-	svc.userLogger.Infof("Deckhouse digests found: %d", len(result))
-
-	return result, nil
 }

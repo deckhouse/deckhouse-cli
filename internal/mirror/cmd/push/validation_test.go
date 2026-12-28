@@ -25,25 +25,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// resetPushState clears every package-level flag var this file touches.
-// Tests never rely on cobra flag defaults (addFlags is not called here), so
-// resetting to the zero value is equivalent to a clean process start.
-func resetPushState() {
-	RegistryUsername = ""
-	RegistryPassword = ""
-	TLSSkipVerify = false
-	Insecure = false
-	TempDir = ""
-	removeEmptyTempDir = false
-	ModulesPathSuffix = ""
-	Files = nil
-	ImagesBundlePath = ""
-	Packages = nil
-	RegistryHost = ""
-	RegistryPath = ""
-	MirrorTimeout = -1
-}
-
 func TestIsPackageFile(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -115,10 +96,10 @@ func TestCanonicalPackagePath(t *testing.T) {
 }
 
 // TestCanonicalPackagePathConsistency documents the invariant that
-// internal/mirror.packageNameFromPath relies on: every package file accepted
+// internal/mirror/push.packageNameFromPath relies on: every package file accepted
 // by isPackageFile (plain .tar or a .chunk fragment) canonicalizes to a path
 // ending in ".tar". If this ever regresses, package name derivation on the
-// mirror.PushService side silently breaks for chunked archives.
+// push.Service side silently breaks for chunked archives.
 func TestCanonicalPackagePathConsistency(t *testing.T) {
 	inputs := []string{
 		"platform.tar",
@@ -210,12 +191,11 @@ func TestCollectFilesPackages(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			resetPushState()
-			t.Cleanup(resetPushState)
+			o := newOptions()
 
-			Files = tt.files
+			o.Files = tt.files
 
-			err := collectFilesPackages()
+			err := o.collectFilesPackages()
 
 			if tt.expectError {
 				assert.Error(t, err)
@@ -226,15 +206,14 @@ func TestCollectFilesPackages(t *testing.T) {
 			}
 
 			require.NoError(t, err)
-			assert.Equal(t, tt.wantPackages, Packages)
+			assert.Equal(t, tt.wantPackages, o.Packages)
 		})
 	}
 }
 
 func TestCollectBundlePathPackages(t *testing.T) {
 	t.Run("directory with tar and chunked packages", func(t *testing.T) {
-		resetPushState()
-		t.Cleanup(resetPushState)
+		o := newOptions()
 
 		dir := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "platform.tar"), []byte("x"), 0644))
@@ -242,7 +221,7 @@ func TestCollectBundlePathPackages(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "module-foo.tar.0001.chunk"), []byte("x"), 0644))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "readme.txt"), []byte("x"), 0644))
 
-		err := collectBundlePathPackages(dir)
+		err := o.collectBundlePathPackages(dir)
 		require.NoError(t, err)
 
 		// Each chunk is appended once, so the two module-foo chunks both
@@ -252,110 +231,102 @@ func TestCollectBundlePathPackages(t *testing.T) {
 			filepath.Join(dir, "platform.tar"),
 			filepath.Join(dir, "module-foo.tar"),
 			filepath.Join(dir, "module-foo.tar"),
-		}, Packages)
+		}, o.Packages)
 	})
 
 	t.Run("directory without packages errors", func(t *testing.T) {
-		resetPushState()
-		t.Cleanup(resetPushState)
+		o := newOptions()
 
 		dir := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "readme.txt"), []byte("x"), 0644))
 
-		err := collectBundlePathPackages(dir)
+		err := o.collectBundlePathPackages(dir)
 		assert.ErrorContains(t, err, "no packages found in bundle directory")
 	})
 
 	t.Run("single tar file as bundle path", func(t *testing.T) {
-		resetPushState()
-		t.Cleanup(resetPushState)
+		o := newOptions()
 
 		dir := t.TempDir()
 		tarFile := filepath.Join(dir, "platform.tar")
 		require.NoError(t, os.WriteFile(tarFile, []byte("x"), 0644))
 
-		err := collectBundlePathPackages(tarFile)
+		err := o.collectBundlePathPackages(tarFile)
 		require.NoError(t, err)
-		assert.Equal(t, []string{tarFile}, Packages)
+		assert.Equal(t, []string{tarFile}, o.Packages)
 	})
 
 	t.Run("missing path errors", func(t *testing.T) {
-		resetPushState()
-		t.Cleanup(resetPushState)
+		o := newOptions()
 
-		err := collectBundlePathPackages(filepath.Join(t.TempDir(), "missing"))
+		err := o.collectBundlePathPackages(filepath.Join(t.TempDir(), "missing"))
 		assert.ErrorContains(t, err, "could not read images bundle")
 	})
 }
 
 func TestResolvePackages(t *testing.T) {
 	t.Run("bundle dir chunks dedup into one package and temp dir lands inside it", func(t *testing.T) {
-		resetPushState()
-		t.Cleanup(resetPushState)
+		o := newOptions()
 
 		dir := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "platform.tar.0000.chunk"), []byte("x"), 0644))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "platform.tar.0001.chunk"), []byte("x"), 0644))
 
-		err := resolvePackages([]string{dir})
+		err := o.resolvePackages([]string{dir})
 		require.NoError(t, err)
 
-		assert.Equal(t, []string{filepath.Join(dir, "platform.tar")}, Packages)
-		assert.Equal(t, filepath.Join(dir, ".tmp"), TempDir)
-		assert.True(t, removeEmptyTempDir, "push may remove the default temp dir it picked once empty")
+		assert.Equal(t, []string{filepath.Join(dir, "platform.tar")}, o.Packages)
+		assert.Equal(t, filepath.Join(dir, ".tmp"), o.TempDir)
+		assert.True(t, o.removeEmptyTempDir, "push may remove the default temp dir it picked once empty")
 	})
 
 	t.Run("single archive bundle path derives temp dir next to the file", func(t *testing.T) {
-		resetPushState()
-		t.Cleanup(resetPushState)
+		o := newOptions()
 
 		dir := t.TempDir()
 		tarFile := filepath.Join(dir, "platform.tar")
 		require.NoError(t, os.WriteFile(tarFile, []byte("x"), 0644))
 
-		err := resolvePackages([]string{tarFile})
+		err := o.resolvePackages([]string{tarFile})
 		require.NoError(t, err)
 
-		assert.Equal(t, []string{tarFile}, Packages)
-		assert.Equal(t, filepath.Join(dir, ".tmp"), TempDir)
-		assert.True(t, removeEmptyTempDir, "push may remove the default temp dir it picked once empty")
+		assert.Equal(t, []string{tarFile}, o.Packages)
+		assert.Equal(t, filepath.Join(dir, ".tmp"), o.TempDir)
+		assert.True(t, o.removeEmptyTempDir, "push may remove the default temp dir it picked once empty")
 	})
 
 	t.Run("--file alone, no bundle path argument", func(t *testing.T) {
-		resetPushState()
-		t.Cleanup(resetPushState)
+		o := newOptions()
 
 		dir := t.TempDir()
 		tarFile := filepath.Join(dir, "platform.tar")
 		require.NoError(t, os.WriteFile(tarFile, []byte("x"), 0644))
-		Files = []string{tarFile}
+		o.Files = []string{tarFile}
 
-		err := resolvePackages(nil)
+		err := o.resolvePackages(nil)
 		require.NoError(t, err)
-		assert.Equal(t, []string{tarFile}, Packages)
+		assert.Equal(t, []string{tarFile}, o.Packages)
 	})
 
 	t.Run("--file only run clears a stale bundle path from a previous invocation", func(t *testing.T) {
-		resetPushState()
-		t.Cleanup(resetPushState)
+		o := newOptions()
 
 		dir := t.TempDir()
 		tarFile := filepath.Join(dir, "platform.tar")
 		require.NoError(t, os.WriteFile(tarFile, []byte("x"), 0644))
-		Files = []string{tarFile}
+		o.Files = []string{tarFile}
 
 		// Simulate leftover state from an earlier command run in the same process.
-		ImagesBundlePath = "/leftover/bundle/from/previous/run"
+		o.ImagesBundlePath = "/leftover/bundle/from/previous/run"
 
-		err := resolvePackages(nil)
+		err := o.resolvePackages(nil)
 		require.NoError(t, err)
-		assert.Equal(t, []string{tarFile}, Packages)
-		assert.Empty(t, ImagesBundlePath, "stale bundle path must not leak into a --file-only run")
+		assert.Equal(t, []string{tarFile}, o.Packages)
+		assert.Empty(t, o.ImagesBundlePath, "stale bundle path must not leak into a --file-only run")
 	})
 
 	t.Run("bundle dir combined with --file merges both sources", func(t *testing.T) {
-		resetPushState()
-		t.Cleanup(resetPushState)
+		o := newOptions()
 
 		dir := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "platform.tar"), []byte("x"), 0644))
@@ -363,33 +334,31 @@ func TestResolvePackages(t *testing.T) {
 		otherDir := t.TempDir()
 		extraTar := filepath.Join(otherDir, "extra.tar")
 		require.NoError(t, os.WriteFile(extraTar, []byte("x"), 0644))
-		Files = []string{extraTar}
+		o.Files = []string{extraTar}
 
-		err := resolvePackages([]string{dir})
+		err := o.resolvePackages([]string{dir})
 		require.NoError(t, err)
-		assert.ElementsMatch(t, []string{filepath.Join(dir, "platform.tar"), extraTar}, Packages)
+		assert.ElementsMatch(t, []string{filepath.Join(dir, "platform.tar"), extraTar}, o.Packages)
 	})
 
 	t.Run("no bundle path and no --file errors", func(t *testing.T) {
-		resetPushState()
-		t.Cleanup(resetPushState)
+		o := newOptions()
 
-		err := resolvePackages(nil)
+		err := o.resolvePackages(nil)
 		assert.ErrorContains(t, err, "no packages to push")
 	})
 
 	t.Run("explicit temp dir is not overridden by the default", func(t *testing.T) {
-		resetPushState()
-		t.Cleanup(resetPushState)
+		o := newOptions()
 
 		dir := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "platform.tar"), []byte("x"), 0644))
-		TempDir = "/custom/tmp"
+		o.TempDir = "/custom/tmp"
 
-		err := resolvePackages([]string{dir})
+		err := o.resolvePackages([]string{dir})
 		require.NoError(t, err)
-		assert.Equal(t, "/custom/tmp", TempDir)
-		assert.False(t, removeEmptyTempDir, "a user-chosen temp dir must never be removed")
+		assert.Equal(t, "/custom/tmp", o.TempDir)
+		assert.False(t, o.removeEmptyTempDir, "a user-chosen temp dir must never be removed")
 	})
 }
 
@@ -408,13 +377,12 @@ func TestValidateRegistryCredentials(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			resetPushState()
-			t.Cleanup(resetPushState)
+			o := newOptions()
 
-			RegistryUsername = tt.username
-			RegistryPassword = tt.password
+			o.RegistryUsername = tt.username
+			o.RegistryPassword = tt.password
 
-			err := validateRegistryCredentials()
+			err := o.validateRegistryCredentials()
 			if tt.expectError {
 				assert.Error(t, err)
 				return
@@ -509,10 +477,9 @@ func TestParseAndValidateRegistryURLArg(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			resetPushState()
-			t.Cleanup(resetPushState)
+			o := newOptions()
 
-			err := parseAndValidateRegistryURLArg(tt.registry)
+			err := o.parseAndValidateRegistryURLArg(tt.registry)
 
 			if tt.expectError {
 				assert.Error(t, err)
@@ -523,8 +490,8 @@ func TestParseAndValidateRegistryURLArg(t *testing.T) {
 			}
 
 			require.NoError(t, err)
-			assert.Equal(t, tt.wantHost, RegistryHost)
-			assert.Equal(t, tt.wantPath, RegistryPath)
+			assert.Equal(t, tt.wantHost, o.RegistryHost)
+			assert.Equal(t, tt.wantPath, o.RegistryPath)
 		})
 	}
 }
@@ -538,7 +505,7 @@ func TestParseAndValidateParameters(t *testing.T) {
 	tests := []struct {
 		name        string
 		args        []string
-		setup       func()
+		setup       func(*options)
 		expectError bool
 		errorMsg    string
 	}{
@@ -549,8 +516,8 @@ func TestParseAndValidateParameters(t *testing.T) {
 		{
 			name: "registry only, with --file set",
 			args: []string{validRegistry},
-			setup: func() {
-				Files = []string{filepath.Join(dir, "platform.tar")}
+			setup: func(o *options) {
+				o.Files = []string{filepath.Join(dir, "platform.tar")}
 			},
 		},
 		{
@@ -579,8 +546,8 @@ func TestParseAndValidateParameters(t *testing.T) {
 		{
 			name: "password without username",
 			args: []string{dir, validRegistry},
-			setup: func() {
-				RegistryPassword = "secret"
+			setup: func(o *options) {
+				o.RegistryPassword = "secret"
 			},
 			expectError: true,
 			errorMsg:    "registry username not specified",
@@ -589,14 +556,13 @@ func TestParseAndValidateParameters(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			resetPushState()
-			t.Cleanup(resetPushState)
+			o := newOptions()
 
 			if tt.setup != nil {
-				tt.setup()
+				tt.setup(o)
 			}
 
-			err := parseAndValidateParameters(nil, tt.args)
+			err := o.parseAndValidateParameters(nil, tt.args)
 
 			if tt.expectError {
 				assert.Error(t, err)

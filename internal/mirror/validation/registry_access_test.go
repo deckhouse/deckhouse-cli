@@ -22,114 +22,39 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/deckhouse/deckhouse-cli/pkg/registry/client"
 	"github.com/google/go-containerregistry/pkg/registry"
-	v1 "github.com/google/go-containerregistry/pkg/v1"
-	"github.com/google/go-containerregistry/pkg/v1/random"
-	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/stretchr/testify/require"
-
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/auth"
 )
 
-func TestInsecureReadAccessValidation(t *testing.T) {
-	blobHandler := registry.NewInMemoryBlobHandler()
-	registryHandler := registry.New(registry.WithBlobHandler(blobHandler))
-	server := httptest.NewServer(registryHandler)
-	imageTag := strings.TrimPrefix(server.URL, "http://") + "/test:latest"
+func TestRegistryAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		tls  bool
+	}{{"HTTP", false}, {"TLS with verification disabled", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewUnstartedServer(registry.New())
+			if tc.tls {
+				server.StartTLS()
+			} else {
+				server.Start()
+			}
+			defer server.Close()
 
-	img, err := random.Image(256, 1)
-	require.NoError(t, err)
-
-	ref, err := name.ParseReference(imageTag, name.Insecure)
-	require.NoError(t, err)
-
-	err = remote.Write(ref, img, remote.WithPlatform(v1.Platform{Architecture: "amd64", OS: "linux"}))
-	require.NoError(t, err)
-
-	err = NewRemoteRegistryAccessValidator().ValidateReadAccessForImage(context.TODO(), imageTag, WithInsecure(true))
-	require.NoError(t, err, "Should validate successfully")
+			_, host, _ := strings.Cut(server.URL, "://")
+			repo := client.Connect(host+"/test", client.Config{Insecure: !tc.tls, SkipTLSVerify: tc.tls, Timeout: -1})
+			ctx := t.Context()
+			require.NoError(t, CheckWrite(ctx, repo))
+			require.NoError(t, repo.CheckImageExists(ctx, "d8WriteCheck"))
+			tags, err := repo.ListTags(ctx)
+			require.NoError(t, err)
+			require.Equal(t, []string{"d8WriteCheck"}, tags)
+		})
+	}
 }
 
-func TestReadAccessValidationWithSkipTLSVerify(t *testing.T) {
-	blobHandler := registry.NewInMemoryBlobHandler()
-	registryHandler := registry.New(registry.WithBlobHandler(blobHandler))
-	server := httptest.NewTLSServer(registryHandler)
-	imageTag := strings.TrimPrefix(server.URL, "https://") + "/test:latest"
-
-	img, err := random.Image(256, 1)
-	require.NoError(t, err)
-
-	nameOpts, remoteOpts := auth.MakeRemoteRegistryRequestOptions(nil, false, true)
-	ref, err := name.ParseReference(imageTag, nameOpts...)
-	require.NoError(t, err)
-	remoteOpts = append(remoteOpts, remote.WithPlatform(v1.Platform{Architecture: "amd64", OS: "linux"}))
-
-	err = remote.Write(ref, img, remoteOpts...)
-	require.NoError(t, err)
-
-	err = NewRemoteRegistryAccessValidator().ValidateReadAccessForImage(context.TODO(), imageTag, WithTLSVerificationSkip(true))
-	require.NoError(t, err, "Should validate successfully")
-}
-
-func TestWriteAccessValidationWithSkipTLSVerify(t *testing.T) {
-	blobHandler := registry.NewInMemoryBlobHandler()
-	registryHandler := registry.New(registry.WithBlobHandler(blobHandler))
-	server := httptest.NewTLSServer(registryHandler)
-	repo := strings.TrimPrefix(server.URL, "https://") + "/test"
-
-	err := NewRemoteRegistryAccessValidator().ValidateWriteAccessForRepo(context.TODO(), repo, WithTLSVerificationSkip(true))
-	require.NoError(t, err, "Should validate successfully")
-}
-
-func TestWriteAccessValidationInsecure(t *testing.T) {
-	blobHandler := registry.NewInMemoryBlobHandler()
-	registryHandler := registry.New(registry.WithBlobHandler(blobHandler))
-	server := httptest.NewServer(registryHandler)
-	repo := strings.TrimPrefix(server.URL, "http://") + "/test"
-
-	err := NewRemoteRegistryAccessValidator().ValidateWriteAccessForRepo(context.TODO(), repo, WithInsecure(true))
-	require.NoError(t, err, "Should validate successfully")
-}
-
-func TestListAccessValidationWithInsecure(t *testing.T) {
-	blobHandler := registry.NewInMemoryBlobHandler()
-	registryHandler := registry.New(registry.WithBlobHandler(blobHandler))
-	server := httptest.NewServer(registryHandler)
-	repo := strings.TrimPrefix(server.URL, "http://") + "/test"
-
-	img, err := random.Image(256, 1)
-	require.NoError(t, err)
-
-	nameOpts, remoteOpts := auth.MakeRemoteRegistryRequestOptions(nil, true, false)
-	ref, err := name.ParseReference(repo+":testTag", nameOpts...)
-	require.NoError(t, err)
-	remoteOpts = append(remoteOpts, remote.WithPlatform(v1.Platform{Architecture: "amd64", OS: "linux"}))
-
-	err = remote.Write(ref, img, remoteOpts...)
-	require.NoError(t, err, "Should be able to parse test tag reference")
-
-	err = NewRemoteRegistryAccessValidator().ValidateListAccessForRepo(context.TODO(), repo, WithInsecure(true))
-	require.NoError(t, err, "Should validate successfully")
-}
-
-func TestListAccessValidationWithSkipTLSVerify(t *testing.T) {
-	blobHandler := registry.NewInMemoryBlobHandler()
-	registryHandler := registry.New(registry.WithBlobHandler(blobHandler))
-	server := httptest.NewTLSServer(registryHandler)
-	repo := strings.TrimPrefix(server.URL, "https://") + "/test"
-
-	img, err := random.Image(256, 1)
-	require.NoError(t, err)
-
-	nameOpts, remoteOpts := auth.MakeRemoteRegistryRequestOptions(nil, false, true)
-	ref, err := name.ParseReference(repo+":testTag", nameOpts...)
-	require.NoError(t, err)
-	remoteOpts = append(remoteOpts, remote.WithPlatform(v1.Platform{Architecture: "amd64", OS: "linux"}))
-
-	err = remote.Write(ref, img, remoteOpts...)
-	require.NoError(t, err, "Should be able to parse test tag reference")
-
-	err = NewRemoteRegistryAccessValidator().ValidateListAccessForRepo(context.TODO(), repo, WithTLSVerificationSkip(true))
-	require.NoError(t, err, "Should validate successfully")
+func TestCancelledWriteProbe(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, CheckWrite(ctx, nil), context.Canceled)
 }

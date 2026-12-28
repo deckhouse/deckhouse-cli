@@ -104,7 +104,7 @@ d8 CLI plugins that the mirrored modules need are selected **automatically** (se
 | `--gost-digest` | | Calculate GOST R 34.11-2012 Streebog-256 digest for each downloaded `.tar` and `.chunk` (writes `.gostsum` files) |
 | `--force` | | Overwrite existing bundle packages if they conflict with current pull operation |
 | `--no-pull-resume` | | Start fresh by discarding only verified temporary data for this source and bundle. Ignored during a dry-run |
-| `--dry-run` | | Print what would be pulled without downloading any images or writing a bundle. See [Dry Run](../../docs/mirror-pull-dry-run.md) |
+| `--dry-run` | | Preview the pull without writing a bundle. Reads registry metadata, including installer layers. See [Dry Run](../../docs/mirror-pull-dry-run.md) |
 | `--verbose-summary` | | List every module and package (with resolved versions and VEX counts) in the end-of-pull summary instead of only totals. Output only; does not change what is pulled |
 
 #### Proxy/Cache Registry Discovery
@@ -822,3 +822,15 @@ For issues, questions, or feature requests:
 - GitHub Issues: https://github.com/deckhouse/deckhouse-cli/issues
 - Community Support: https://deckhouse.io/community/
 - Commercial Support: Available with Deckhouse commercial licenses
+
+## Testing registry flows
+
+[cmd/pull](cmd/pull) and [cmd/push](cmd/push) build the registry clients and render results with [cmd/summaryui](cmd/summaryui). The [pull](pull) and [push](push) packages own independent workflows. They share [bundle](bundle) for layout conventions and index merging, [archive](archive) for tar streams, chunks and checksums, and [oci](oci) for image operations. [selection](selection) contains version rules. [workspace](workspace) manages temporary directories and locks.
+
+Both commands expose `NewCommandWithRegistry`. Supply a [client.Factory](../../pkg/registry/client/factory.go) per command. Pull passes the source root to the factory and scopes the edition through `pkg/registry/service`. Push passes the target host and scopes repositories with `WithSegment`. Its write probe and publication share the same client.
+
+For in-memory tests, wrap a seeded client with `client.Fixed`. Use a separate destination and compare digests at the final repository and tag. [testkit](testkit) provides module and plugin fixtures and reads descriptors from plain or chunked archives. [TestMirrorE2E](../../testing/e2e/mirror/mirror_e2e_test.go) exercises preview, download and publication without a registry server. The [HTTP tests](cmd/pull/pull_push_test.go) cover transport and workspace behavior.
+
+```sh
+go test ./internal/mirror/... ./testing/e2e/mirror ./pkg/registry/...
+```

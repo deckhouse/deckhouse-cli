@@ -30,7 +30,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func parseAndValidateParameters(_ *cobra.Command, args []string) error {
+func (o *options) parseAndValidateParameters(_ *cobra.Command, args []string) error {
 	// The registry is always the last argument. The bundle path is an optional
 	// first argument; when it is omitted, packages must be provided via --file.
 	var (
@@ -49,15 +49,15 @@ func parseAndValidateParameters(_ *cobra.Command, args []string) error {
 	}
 
 	var err error
-	if err = parseAndValidateRegistryURLArg(registryArg); err != nil {
+	if err = o.parseAndValidateRegistryURLArg(registryArg); err != nil {
 		return err
 	}
 
-	if err = validateRegistryCredentials(); err != nil {
+	if err = o.validateRegistryCredentials(); err != nil {
 		return err
 	}
 
-	if err = resolvePackages(bundleArg); err != nil {
+	if err = o.resolvePackages(bundleArg); err != nil {
 		return err
 	}
 
@@ -66,33 +66,34 @@ func parseAndValidateParameters(_ *cobra.Command, args []string) error {
 
 // resolvePackages builds the list of package archives to push from the optional
 // bundle path argument and the --file flag, then sets the default temp dir.
-func resolvePackages(bundleArg []string) error {
-	// Reset package-level state so a reused command (e.g. in tests or a
-	// long-lived process) does not inherit a stale bundle path or package list
-	// from a previous invocation. ImagesBundlePath is still copied into
-	// BaseParams.BundleDir, so leaving it set would leak across --file-only runs.
-	ImagesBundlePath = ""
-	Packages = nil
-	removeEmptyTempDir = false
+func (o *options) resolvePackages(bundleArg []string) error {
+	// Reset resolved paths before processing a new argument list.
+	if o.removeEmptyTempDir {
+		o.TempDir = ""
+	}
+
+	o.ImagesBundlePath = ""
+	o.Packages = nil
+	o.removeEmptyTempDir = false
 
 	if len(bundleArg) == 1 {
-		if err := collectBundlePathPackages(bundleArg[0]); err != nil {
+		if err := o.collectBundlePathPackages(bundleArg[0]); err != nil {
 			return err
 		}
 	}
 
-	if err := collectFilesPackages(); err != nil {
+	if err := o.collectFilesPackages(); err != nil {
 		return err
 	}
 
-	if len(Packages) == 0 {
+	if len(o.Packages) == 0 {
 		return errors.New("no packages to push: specify a bundle directory before registry URL, or use --file to specify tar/chunked package")
 	}
 
-	Packages = uniquePaths(Packages)
+	o.Packages = uniquePaths(o.Packages)
 
-	if TempDir == "" {
-		setDefaultTempDir(filepath.Dir(Packages[0]))
+	if o.TempDir == "" {
+		o.setDefaultTempDir(filepath.Dir(o.Packages[0]))
 	}
 
 	return nil
@@ -100,9 +101,9 @@ func resolvePackages(bundleArg []string) error {
 
 // setDefaultTempDir points TempDir at <base>/.tmp. The user did not choose that
 // directory, so push may remove it once nothing is left in it.
-func setDefaultTempDir(base string) {
-	TempDir = filepath.Join(base, ".tmp")
-	removeEmptyTempDir = true
+func (o *options) setDefaultTempDir(base string) {
+	o.TempDir = filepath.Join(base, ".tmp")
+	o.removeEmptyTempDir = true
 }
 
 // uniquePaths drops repeated paths and keeps the first occurrence of each, so Packages[0] stays put.
@@ -124,16 +125,16 @@ func uniquePaths(paths []string) []string {
 
 // collectBundlePathPackages resolves the bundle path argument, which may be a
 // directory of packages or a single tar/chunked package, into Packages.
-func collectBundlePathPackages(arg string) error {
-	ImagesBundlePath = filepath.Clean(arg)
+func (o *options) collectBundlePathPackages(arg string) error {
+	o.ImagesBundlePath = filepath.Clean(arg)
 
-	s, err := os.Stat(ImagesBundlePath)
+	s, err := os.Stat(o.ImagesBundlePath)
 	if err != nil {
 		return fmt.Errorf("could not read images bundle: %w", err)
 	}
 
 	if s.IsDir() {
-		dirEntries, err := os.ReadDir(ImagesBundlePath)
+		dirEntries, err := os.ReadDir(o.ImagesBundlePath)
 		if err != nil {
 			return fmt.Errorf("could not list files in bundle directory: %w", err)
 		}
@@ -152,19 +153,19 @@ func collectBundlePathPackages(arg string) error {
 		for _, entry := range dirEntries {
 			// Chunk files (<name>.tar.NNNN.chunk) collapse to a single <name>.tar
 			// package; the pusher reassembles the chunks at push time.
-			Packages = append(Packages, canonicalPackagePath(filepath.Join(ImagesBundlePath, entry.Name())))
+			o.Packages = append(o.Packages, canonicalPackagePath(filepath.Join(o.ImagesBundlePath, entry.Name())))
 		}
 
 		// Default temp dir lives inside the bundle directory, as before.
-		if TempDir == "" {
-			setDefaultTempDir(ImagesBundlePath)
+		if o.TempDir == "" {
+			o.setDefaultTempDir(o.ImagesBundlePath)
 		}
 
 		return nil
 	}
 
-	if isPackageFile(ImagesBundlePath) {
-		Packages = append(Packages, canonicalPackagePath(ImagesBundlePath))
+	if isPackageFile(o.ImagesBundlePath) {
+		o.Packages = append(o.Packages, canonicalPackagePath(o.ImagesBundlePath))
 		return nil
 	}
 
@@ -172,8 +173,8 @@ func collectBundlePathPackages(arg string) error {
 }
 
 // collectFilesPackages validates and appends the packages passed via --file.
-func collectFilesPackages() error {
-	for _, f := range Files {
+func (o *options) collectFilesPackages() error {
+	for _, f := range o.Files {
 		path := filepath.Clean(f)
 
 		s, err := os.Stat(path)
@@ -189,7 +190,7 @@ func collectFilesPackages() error {
 			return fmt.Errorf("--file entry %q is not a tar or chunked package", path)
 		}
 
-		Packages = append(Packages, canonicalPackagePath(path))
+		o.Packages = append(o.Packages, canonicalPackagePath(path))
 	}
 
 	return nil
@@ -224,15 +225,15 @@ func canonicalPackagePath(path string) string {
 	return path
 }
 
-func validateRegistryCredentials() error {
-	if RegistryPassword != "" && RegistryUsername == "" {
+func (o *options) validateRegistryCredentials() error {
+	if o.RegistryPassword != "" && o.RegistryUsername == "" {
 		return errors.New("registry username not specified")
 	}
 
 	return nil
 }
 
-func parseAndValidateRegistryURLArg(registryArg string) error {
+func (o *options) parseAndValidateRegistryURLArg(registryArg string) error {
 	registry := strings.NewReplacer("http://", "", "https://", "").Replace(registryArg)
 	if registry == "" {
 		return errors.New("<registry> argument is empty")
@@ -258,14 +259,14 @@ func parseAndValidateRegistryURLArg(registryArg string) error {
 		return fmt.Errorf("Parse <registry> address %q: %w", registry, err)
 	}
 
-	RegistryHost = registryURL.Host
-	RegistryPath = registryURL.Path
+	o.RegistryHost = registryURL.Host
+	o.RegistryPath = registryURL.Path
 
-	if RegistryHost == "" {
+	if o.RegistryHost == "" {
 		return errors.New("<registry> you provided contains no registry host. Please specify registry address correctly")
 	}
 
-	if len(RegistryPath) < 2 || len(RegistryPath) > 255 {
+	if len(o.RegistryPath) < 2 || len(o.RegistryPath) > 255 {
 		return errors.New("repository part must be between 2 and 255 characters in length. Please specify registry repo path correctly")
 	}
 

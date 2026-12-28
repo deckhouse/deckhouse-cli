@@ -52,7 +52,7 @@ The plan is what selection produced, not a rehearsal of the real pull: it omits 
 
 ## 3. Invocation
 
-`d8 mirror pull --dry-run [flags] <dir>` accepts every flag of a real pull (`AddFlags` in [cmd/pull/flags/flags.go](../internal/mirror/cmd/pull/flags/flags.go)).
+`d8 mirror pull --dry-run [flags] <dir>` accepts every flag of a real pull (`addFlags` in [cmd/pull/flags.go](../internal/mirror/cmd/pull/flags.go)).
 
 ### 3.1. Validation
 
@@ -78,27 +78,27 @@ In a dry-run these flags do no more than the table says:
 
 | Flag | In a dry-run |
 |---|---|
-| `--gost-digest` | no effect: `Puller.Execute` returns before `computeGOSTDigests` |
+| `--gost-digest` | no effect: `Puller.Execute` returns before `ComputeGOSTDigests` |
 | `--images-bundle-chunk-size` | validation only (§3.1): no archive is written |
 | `--force` | relaxes the bundle directory check only (§3.1) |
-| `--skip-vex-images` | only the warning `The skip-vex-images flag was detected: Vulnerability scanning may not work correctly when this flag is used.` (`PullService.Pull` in [pull.go](../internal/mirror/pull.go)); the plan lists no VEX attestation anyway (§7.10) |
+| `--skip-vex-images` | only the warning `The skip-vex-images flag was detected: Vulnerability scanning may not work correctly when this flag is used.` (`pull.Service.Pull` in [pull/pull.go](../internal/mirror/pull/pull.go)); the plan lists no VEX attestation anyway (§7.10) |
 
 `--no-pull-resume` has no effect in a dry-run. A dry-run never reads, resets or locks the working directory of an unfinished pull. The dry-run leaves cached blobs and `oci-layout` markers intact and skips [OCI archive selection](mirror-bundle-layout.md#72-working-directory). Local file errors report the affected path. Every other flag acts as in a real pull.
 
 ## 4. Phases
 
-`PullService.Pull` ([pull.go](../internal/mirror/pull.go)) runs the phases of bundle format [§7.3](mirror-bundle-layout.md#73-phases) in the same order and with the same skip flags; `NewPullService` passes `PullServiceOptions.DryRun` to every service. Each phase does the work in the "Runs" column and returns before the work in the "Stops before" column:
+`pull.Service.Pull` ([pull/pull.go](../internal/mirror/pull/pull.go)) runs the phases of bundle format [§7.3](mirror-bundle-layout.md#73-phases) in the same order and with the same skip flags; `pull.NewService` passes `pull.Options.DryRun` to every service. Each phase does the work in the "Runs" column and returns before the work in the "Stops before" column:
 
 | # | Phase | Runs | Stops before |
 |---|---|---|---|
-| 1 | platform: `PullPlatform` in [platform/platform.go](../internal/mirror/platform/platform.go), ending in `pullDeckhousePlatformDryRun` in [platform/platform_dryrun.go](../internal/mirror/platform/platform_dryrun.go) | access check (`validatePlatformAccess`), release selection (`findTagsToMirror`), download list (`FillDeckhouseImages`, `FillForChannels`), component list read from the install images (`extractImageDigestsFromRemote`) | reading the listed images, the VEX lookup, `deckhousereleases.yaml`, channel aliases, sorting, `platform.tar` |
+| 1 | platform: `PullPlatform` in [platform/platform.go](../internal/mirror/platform/platform.go), ending in `pullDeckhousePlatformDryRun` in [platform/platform_dryrun.go](../internal/mirror/platform/platform_dryrun.go) | access check (`validatePlatformAccess`), release selection (`findTagsToMirror`), download list (`FillDeckhouseImages`, `FillForChannels`), component list read from the install images (`extractDeckhouseReleaseExtraImages`) | reading the listed images, the VEX lookup, `deckhousereleases.yaml`, channel aliases, sorting, `platform.tar` |
 | 2 | installer: `PullInstaller` in [installer/installer.go](../internal/mirror/installer/installer.go) | access check (`validateInstallerAccess`) | reading, `installer.tar` |
 | 3 | security: `PullSecurity` in [security/security.go](../internal/mirror/security/security.go) | access check (`securityDatabasesAvailable`) | reading, sorting, `security.tar` |
 | 4 | modules: `PullModules` in [modules/modules.go](../internal/mirror/modules/modules.go), that is `validateModulesAccess`, `pullModules` and `pullSingleModule` | catalog listing, filter, scaffolding; per module the channel list, the `lts` check, the versions named by the channel images, and the tag list for a non-exact constraint | reading channel, version, `release:<version>`, internal, extra and VEX images; sorting; exact-pin aliases; `module-<name>.tar` |
 | 5 | packages: `PullPackages` in [packages/packages.go](../internal/mirror/packages/packages.go), that is `validatePackagesAccess`, `pullPackages` and `pullSinglePackage` | as modules, with `version` in place of `release` | as modules; `package-<name>.tar` |
 | 6 | package versions: `PullPackageVersions` in [packages/packages.go](../internal/mirror/packages/packages.go) | catalog listing | per-package listing and reading, `package-versions.tar` |
 | 7 | d8 CLI: `PullCLI` in [dist/cli.go](../internal/mirror/dist/cli.go) | version selection (`resolveCLITag`) | reading, `deckhouse-cli.tar` |
-| 8 | plugins: `PullPlugins` in [dist/plugins.go](../internal/mirror/dist/plugins.go) | catalog and contract resolution (`Resolve` in [dist/resolver.go](../internal/mirror/dist/resolver.go)) against the versions that phases 1 and 4 selected (`pluginsInput` in [pull.go](../internal/mirror/pull.go)) | reading, `plugin-<name>.tar` |
+| 8 | plugins: `PullPlugins` in [dist/plugins.go](../internal/mirror/dist/plugins.go) | catalog and contract resolution (`Resolve` in [dist/resolver.go](../internal/mirror/dist/resolver.go)) against the versions that phases 1 and 4 selected (`pluginModules` in [pull/pull.go](../internal/mirror/pull/pull.go)) | reading, `plugin-<name>.tar` |
 
 After the phases, `Puller.Execute` prints the summary and returns without collecting bundle statistics or computing GOST checksums.
 
@@ -119,7 +119,7 @@ These are the requests a dry-run sends to the source. Every one is preceded by a
 
 With `--proxy-registry` no tag list is requested ([README "Proxy Registry Mode"](../internal/mirror/README.MD#proxy-registry-mode)). The platform range is resolved by a `HEAD E/release-channel:v<X.Y.Z>` per probed version (`releaseTagExists`); module and package names come from `--include-module` and `--include-package`, and a non-exact constraint is resolved by `HEAD E/M/<name>:v<X.Y.Z>` and `HEAD E/packages/<name>:v<X.Y.Z>` probes (`probeModuleTags`, `probePackageTags`); the package versions phase requests nothing; the d8 CLI is checked only when `--deckhouse-cli-tag` pins it; plugins are read only as the manifests of exact `--include-plugin` pins. Channel requests are unchanged.
 
-`extractImageDigestsFromRemote` reads `E/install:<tag>` with `ExtractFileFromImage` ([internal/mirror/images/extract_file.go](../internal/mirror/images/extract_file.go)): it walks the layers from the top, opens each one as gzip, reads every layer that does not hold the file to its end, matches tar entry names exactly and ignores whiteouts; it never closes a layer response, and the config blob is not read. It walks for `deckhouse/candi/images_tags.json` first, and from the top again for `deckhouse/candi/images_digests.json` when the first walk fails or finds an empty file. The install images of deckhouse/deckhouse (main at cf83913cd9, 2026-10-01) carry `/deckhouse/candi/images_digests.json` and no `images_tags.json`: `.werf/defines/installer.tmpl` imports the former `before: setup`, so the layers of later build stages lie above it, and `.gitlab/scripts/promote-image.sh` reads it; nothing in that repository writes the latter, and its only reader there, the registry-syncer (`modules/038-registry/images/registry-syncer/src/internal/fill/release.go`), looks for it first, as d8 does. A dry-run therefore reads every layer of every selected install image, and the layers from the top down to the one holding `images_digests.json` a second time (§11.2).
+Both modes call [extractDeckhouseReleaseExtraImages](../internal/mirror/platform/components.go) on the flattened install image returned by `pkg/registry`. The reader cleans entry names, prefers non-empty `deckhouse/candi/images_tags.json` and falls back to `deckhouse/candi/images_digests.json`. This can read the entire installer. Dry-run warns on a metadata error and continues. The real pull requires these images.
 
 Apart from the access check of a pinned tag (`HEAD E:<tag>`) and the `--proxy-registry` probes, no request concerns `E:<version>`, a component image, `E/install-standalone:<version>`, `E/release-channel:<version>`, or a module or package version image; and no request concerns a `release:<version>` or `version:<version>` image, an extra image, a VEX attestation, a security database other than `trivy-db:2`, or a layer of the d8 CLI or of a plugin.
 
@@ -131,8 +131,8 @@ Apart from the access check of a pinned tag (`HEAD E:<tag>`) and the `--proxy-re
 |---|---|
 | `<dir>` | created when missing (§3.1); nothing is written into it outside `<tmp>` |
 | `<tmp>` | created (§3.1) |
-| `<work>/installer/installer/` | scaffolding, written at start even with `--no-installer` (`NewImageLayouts` from `NewService` in [installer/installer.go](../internal/mirror/installer/installer.go)); a failure to write it is only a warning |
-| `<work>/security/<db>/` for the four databases | scaffolding, written at start even with `--no-security-db` (`createOCIImageLayoutsForSecurity` from `NewService` in [security/security.go](../internal/mirror/security/security.go)); a failure to write it is only a warning |
+| `<work>/installer/installer/` | scaffolding, created when the installer phase runs (`NewImageLayouts` from `NewService` in [installer/installer.go](../internal/mirror/installer/installer.go)); a failure to write it is only a warning |
+| `<work>/security/<db>/` for the four databases | scaffolding, created when the security phase runs (`createOCIImageLayoutsForSecurity` from `NewService` in [security/security.go](../internal/mirror/security/security.go)); a failure to write it is only a warning |
 | `<work>/modules/<name>/`, `<work>/modules/<name>/release/` | scaffolding for every module that passed the filter (`createOCIImageLayoutsForModules`); a failure to write it fails the dry-run |
 | `<work>/packages/<name>/`, `<work>/packages/<name>/version/` | scaffolding for every package that passed the filter (`createOCIImageLayoutsForPackages`); a failure to write it fails the dry-run |
 | `<work>/platform/`, `<work>/package-versions/`, `<work>/deckhouse-cli/`, `<work>/plugins/` | not written: `NewService` in [platform/platform.go](../internal/mirror/platform/platform.go) skips its layouts in dry-run, and the others are written only right before a read |
@@ -149,9 +149,9 @@ The plan is part of the log that `d8 mirror pull` writes to standard output (`SL
 The order within a block is:
 
 - platform groups: sorted byte-wise (`slices.Sorted` in `pullDeckhousePlatformDryRun`);
-- module and package versions: first the versions the channel images name, in the channel order `alpha`, `beta`, `early-access`, `stable`, `rock-solid`, `lts`, then the versions a constraint adds, in an unspecified order (Go map iteration in `filterOnlyLatestPatches` in [modules/filter.go](../internal/mirror/modules/filter.go)) with restored `>=` and `<=` anchors last; each version once (`mergeAndDedupeVersions`);
-- plugins: by name, and each plugin's versions newest first (`result` in [dist/resolver.go](../internal/mirror/dist/resolver.go));
-- security databases, and module and package channel lines: unspecified (Go map iteration in `pullSecurityDatabases` and in the `printDryRunPlan` functions of the modules and packages services).
+- module and package versions and channels sorted by reference within each group by [PrintPlan](../internal/mirror/oci/download/preview.go), with channels first. The filter merges the versions from channels and constraints via [Resolve](../internal/mirror/selection/filter.go).
+- plugins: by name, and each plugin's versions newest first (`result` in [dist/resolution.go](../internal/mirror/dist/resolution.go));
+- security databases sorted by database name, then by reference.
 
 An unspecified order changes between runs. The plan is a log, not an interface: an operator MUST NOT rely on its format or its order.
 
@@ -204,31 +204,31 @@ The block is printed when `<E>/security/trivy-db:2` exists (`securityDatabasesAv
 
 ### 7.5. Modules
 
-The phase logs `Module found: <name>` for every module that passes the filter and `Repo contains <n> modules to pull`, then, inside a `Pull Modules` progress block (`Pull Extra Images` with `--only-extra-images`), prints one block per module in catalog order (`printDryRunPlan` in [modules/modules.go](../internal/mirror/modules/modules.go)):
+The phase logs `Module found: <name>` for every module that passes the filter and `Repo contains <n> modules to pull`, then, inside a `Pull Modules` progress block (`Pull Extra Images` with `--only-extra-images`), prints one block per module in catalog order (`PrintPlan` in [oci/download/preview.go](../internal/mirror/oci/download/preview.go)):
 
 ```
 [dry-run] Module '<name>' images that would be pulled:
   <E>/<M>/<name>/release:<channel>
   <E>/<M>/<name>:<version>
-  (extra images discovery requires a real pull)
+  (version metadata, internal and extra images are resolved during transfer)
 ```
 
-- Channel lines: `alpha`, `beta`, `early-access`, `stable` and `rock-solid`, whether the module publishes them or not, plus `lts` when its `HEAD` succeeds. There are none when every `--include-module` entry for the module is an exact pin (`ShouldMirrorReleaseChannels` in [modules/filter.go](../internal/mirror/modules/filter.go)), or with `--only-extra-images` (`discoverChannelVersions`); then no channel image is read, and the versions come from the constraint alone.
-- Version lines: every selected version once, in the order of §7.1: the versions the channel images name in `version.json`, then those the constraint adds ([README "Module Filtering"](../internal/mirror/README.MD#module-filtering-1)).
+- Channel lines: `alpha`, `beta`, `early-access`, `stable` and `rock-solid`, whether the module publishes them or not, plus `lts` when its `HEAD` succeeds. There are none when every `--include-module` entry for the module is an exact pin (`ShouldMirrorReleaseChannels` in [selection/filter.go](../internal/mirror/selection/filter.go)), or with `--only-extra-images` (`discoverChannelVersions`); then no channel image is read, and the versions come from the constraint alone.
+- Version lines list each selected version once, sorted by reference, except in extra-only mode.
 - The last line is printed when at least one version is selected.
 - Not listed, although a real pull stores them (bundle format [§6.4](mirror-bundle-layout.md#64-module-nametar)): `release:<version>` for every version, the images each version's `images_digests.json` lists, the extra images its `extra_images.json` names, and, unless `--skip-vex-images` is given, the VEX attestations of version, internal and extra images. A real pull looks up each attestation in the image's repository, including `extra/<name>` for an extra image. It checks `sha256-<hex>.att` and `sha256-<hex>` for the downloaded digest, plus `<tag>.att` for a tagged image (§11.3).
-- With `--only-extra-images` the version lines name images a real pull reads for `extra_images.json` but does not store (§11.4).
+- With `--only-extra-images` version images are metadata inputs. The block omits their references and reports deferred discovery when versions were selected.
 - A module that publishes nothing is listed with its five channel lines and counted in the summary, while a real pull writes no archive for it (§11.5).
 
 ### 7.6. Packages
 
-As §7.5, with `Package found: <name>`, `Repo contains <n> packages to pull`, a `Pull Packages` progress block and this block (`printDryRunPlan` in [packages/packages.go](../internal/mirror/packages/packages.go)):
+As §7.5, with `Package found: <name>`, `Repo contains <n> packages to pull`, a `Pull Packages` progress block and this block (`PrintPlan` in [oci/download/preview.go](../internal/mirror/oci/download/preview.go)):
 
 ```
 [dry-run] Package '<name>' images that would be pulled:
   <E>/packages/<name>/version:<channel>
   <E>/packages/<name>:<version>
-  (extra images discovery requires a real pull)
+  (version metadata, internal and extra images are resolved during transfer)
 ```
 
 Not listed: `version:<version>` and the internal, extra and VEX images (bundle format [§6.5](mirror-bundle-layout.md#65-package-nametar)). With `--only-extra-images` the phase runs even when `--no-packages` is given (bundle format [§7.3](mirror-bundle-layout.md#73-phases)). With `--proxy-registry` it takes the package names from `--include-package`, and fails without that flag (`discoverPackageNames`; §9).
@@ -259,7 +259,7 @@ The resolver's warnings and the `Skipping plugin <name>: <reason>` lines come fi
   <Rs>/deckhouse-cli/plugins/<name>:<version>
 ```
 
-with one line per selected plugin version, the plugins in name order and each plugin's versions newest first (`result` in [dist/resolver.go](../internal/mirror/dist/resolver.go)), or the line `No plugins to mirror`. The resolver takes the platform versions of phase 1 and the module versions the modules phase reports (`pluginsInput` in [pull.go](../internal/mirror/pull.go), `Stats` in [modules/stats.go](../internal/mirror/modules/stats.go)): in a dry-run every module that passed the filter, with its selected versions, and in a real pull only the modules that stored at least one image. The two selections agree when every module with a selected version stores an image in the real pull; otherwise the dry-run can plan plugins that the real pull does not mirror (§11.9). The phase is skipped with `--only-extra-images`.
+with one line per selected plugin version, the plugins in name order and each plugin's versions newest first (`result` in [dist/resolution.go](../internal/mirror/dist/resolution.go)), or the line `No plugins to mirror`. The resolver takes the platform versions of phase 1 and the module versions the modules phase reports (`pluginModules` in [pull/pull.go](../internal/mirror/pull/pull.go), `SelectedVersions` in [modules/modules.go](../internal/mirror/modules/modules.go)): in a dry-run every module that passed the filter, with its selected versions, and in a real pull only the modules that stored at least one image. The two selections agree when every module with a selected version stores an image in the real pull; otherwise the dry-run can plan plugins that the real pull does not mirror (§11.9). The phase is skipped with `--only-extra-images`.
 
 ### 7.10. Plan and bundle
 
@@ -272,12 +272,12 @@ The images a real pull with the same flags stores (bundle format [§6](mirror-bu
 | VEX attestations of Deckhouse, its components and the installers | no | no |
 | `E/release-channel:<channel>` | yes | yes |
 | `E/release-channel:<version>` | yes | `HEAD` of the probed versions with `--proxy-registry`, otherwise no |
-| `E/install:<version>` | yes | yes, every layer, the upper ones twice (§5) |
+| `E/install:<version>` | yes | yes, reading a flattened image can download every layer (§5) |
 | `E/install-standalone:<version>` | yes | no |
 | `Rs/installer:<tag>` | yes | `HEAD` |
 | security databases | all four | `HEAD` of `trivy-db:2` only |
 | module and package channel images | the five default channels, published or not, and `lts` when it exists; none for an all-exact pin or with `--only-extra-images` | yes, and a missing one stays in the plan |
-| module and package version images | yes, also with `--only-extra-images`, where a real pull reads them without storing them | `HEAD` of the probed versions with `--proxy-registry`, otherwise no |
+| module and package version images | yes, except with `--only-extra-images` | `HEAD` of probed versions with `--proxy-registry`, otherwise no |
 | `release:<version>`, `version:<version>` | no | no |
 | images listed by a version's `images_digests.json` | no | no |
 | extra images | no | no |
@@ -366,7 +366,7 @@ INFO  ║   registry.example.com/deckhouse/ee/modules/foo/release:stable
 INFO  ║   registry.example.com/deckhouse/ee/modules/foo/release:rock-solid
 INFO  ║   registry.example.com/deckhouse/ee/modules/foo:v1.3.0
 INFO  ║   registry.example.com/deckhouse/ee/modules/foo:v1.2.0
-INFO  ║   (extra images discovery requires a real pull)
+INFO  ║   (version metadata, internal and extra images are resolved during transfer)
 INFO  ╚ Pull Modules succeeded in 618.294608ms
 INFO   Package found: pkg1
 INFO   Package found: pkg2
@@ -380,7 +380,7 @@ INFO  ║   registry.example.com/deckhouse/ee/packages/pkg1/version:rock-solid
 INFO  ║   registry.example.com/deckhouse/ee/packages/pkg1/version:alpha
 INFO  ║   registry.example.com/deckhouse/ee/packages/pkg1/version:beta
 INFO  ║   registry.example.com/deckhouse/ee/packages/pkg1:v0.3.0
-INFO  ║   (extra images discovery requires a real pull)
+INFO  ║   (version metadata, internal and extra images are resolved during transfer)
 INFO  ║ [2/2] Processing package: pkg2
 INFO  ║ [dry-run] Package 'pkg2' images that would be pulled:
 INFO  ║   registry.example.com/deckhouse/ee/packages/pkg2/version:alpha
@@ -415,7 +415,7 @@ INFO
 ║     warning: plugin package ships with the platform but is not available in this registry; the bundle will not contain it
 ║     warning: plugin system ships with the platform but is not available in this registry; the bundle will not contain it
 ║
-║ No images were downloaded (dry-run).
+║ No bundle was written (dry-run). Registry metadata may have been downloaded.
 ║ Elapsed: 3s
 ╚═══════════════════════════════════════════════════════
 ```
@@ -424,7 +424,7 @@ Other runs print the platform versions in another order, with other digest count
 
 ## 8. The summary
 
-After the phases `Puller.Execute` prints the framed block of `renderPullSummary` ([cmd/pull/summary.go](../internal/mirror/cmd/pull/summary.go)), titled `Pull plan (dry-run)`, or `Pull failed` when a phase returned an error. A failure in validation, working directory creation or `buildPullService` prints no block (§3.1). The block never contains `Bundle artifacts`, and its state line is `No images were downloaded (dry-run).`, `Pull failed; the above reflects what completed before the error.` or `Pull was cancelled; the above reflects what completed.`. Unlike a real pull, a cancelled dry-run does not log `Operation cancelled by user`. The component lines read:
+After the phases `Puller.Execute` prints the framed block of `renderPullSummary` ([cmd/pull/summary.go](../internal/mirror/cmd/pull/summary.go)), titled `Pull plan (dry-run)`, or `Pull failed` when a phase returned an error. A failure in validation, working directory creation or `buildPullService` prints no block (§3.1). The block never contains `Bundle artifacts`, and its state line is `No bundle was written (dry-run). Registry metadata may have been downloaded.`, `Pull failed; the above reflects what completed before the error.` or `Pull was cancelled; the above reflects what completed.`. Unlike a real pull, a cancelled dry-run does not log `Operation cancelled by user`. The component lines read:
 
 | Line | In a dry-run | In a real pull |
 |---|---|---|
@@ -455,9 +455,9 @@ The exit status is 0 when the run completes, and when it is cancelled, that is w
 | `E/security/trivy-db:2` not found | warning, security skipped | the same |
 | `E/install:<tag>` missing | warning, exit 0 | error reporting the missing installer (bundle format [§11.10](mirror-bundle-layout.md#11-implementation-notes-and-known-deviations)) |
 | an install image with neither metadata file | warning, exit 0 | exit 1 (`both files is not found in installer`) |
-| an install image whose metadata entry is `./`-prefixed or whose layers are not all gzip (§11.7) | warning, exit 0, no component planned | the components stored |
+| an install image with a `./`-prefixed metadata path or zstd layers | same metadata reader as a real pull | components stored if present |
 | `E:<version>` of a version the dry-run did not pin, a component image, or, in a discovery pull, `E/release-channel:<version>` missing | exit 0, nothing logged | exit 1 |
-| a lookup of a platform VEX attestation, in either format, failing with anything but not found (`vex.Find` in [vex/vex.go](../internal/mirror/vex/vex.go)) | exit 0, no lookup | exit 1 |
+| a lookup of a platform VEX attestation, in either format, failing with anything but not found (`vex.Find` in [oci/vex/vex.go](../internal/mirror/oci/vex/vex.go)) | exit 0, no lookup | exit 1 |
 | a persistent registry error on a module or package version image, which a real pull reads for `extra_images.json` | exit 0 | exit 1 |
 | a disk failure creating `<dir>`, `<tmp>` or module or package scaffolding | exit 1 | exit 1 |
 | a read, disk or packing failure while storing | not reached | exit 1 |
@@ -481,7 +481,7 @@ The table lists the common failures and every condition known to differ between 
 | `TestPullPackageVersions_DryRun` in [packages/packages_test.go](../internal/mirror/packages/packages_test.go) | the package versions phase writes nothing |
 | `TestStats_DryRun` in [installer/stats_test.go](../internal/mirror/installer/stats_test.go) and [packages/stats_test.go](../internal/mirror/packages/stats_test.go), `TestStats_DryRun_AccessFailure_ReportsNotAttempted` | the planned image count of the installer; the names and versions of the packages; `Attempted` false after a failed installer check, which the summary renders as `not pulled` (§8) |
 | `TestPullCLI_DryRun` in [dist/cli_test.go](../internal/mirror/dist/cli_test.go), `TestPullPlugins_DryRun` in [dist/pull_plugins_test.go](../internal/mirror/dist/pull_plugins_test.go) | the version is recorded, no image is stored, no file is written |
-| `TestPullE2E_DryRun_ResolutionParityNoFiles` in [pull_plugins_e2e_test.go](../internal/mirror/pull_plugins_e2e_test.go) | on the fixture of `TestPullE2E_ModuleVersionsReachPluginResolver`, which runs a real pull, the dry-run selects the same plugin versions; the provenance is only checked to be non-empty |
+| `TestPullE2E_DryRun_ResolutionParityNoFiles` in [pull/pull_plugins_e2e_test.go](../internal/mirror/pull/pull_plugins_e2e_test.go) | on the fixture of `TestPullE2E_ModuleVersionsReachPluginResolver`, which runs a real pull, the dry-run selects the same plugin versions; the provenance is only checked to be non-empty |
 | the subtests `dry-run, security unavailable` and `cancelled during dry-run shows cancellation, not the dry-run footer` of `TestRenderPullSummary` in [cmd/pull/summary_test.go](../internal/mirror/cmd/pull/summary_test.go) | the title, the state lines and the missing `Bundle artifacts` block (§8) |
 
 `TestDryRunRealRegistry` in [cmd/pull/pull_realregistry_test.go](../internal/mirror/cmd/pull/pull_realregistry_test.go) runs a tag-pinned dry-run against a real registry and is skipped unless both variables are set:
@@ -495,14 +495,14 @@ No test compares a plan with the bundle a real pull writes from the same registr
 
 ## 11. Known deviations
 
-Verified on 2026-10-01 and 2026-10-02 by running `PullService` with and without `DryRun` against an in-memory OCI registry served over HTTP (go-containerregistry `pkg/registry`) through the production registry client with every request logged, by running the `d8 mirror pull` command code (`NewCommand`) against the same registry and against the stub registry (`STUB_REGISTRY_CLIENT=true`), and by pushing the resulting bundles with `PushService`. Each item contradicts the `--dry-run` help text ("Print what would be pulled without downloading any images. Useful for fast validation of flags and filters."), README ("Print what would be pulled without downloading any images or writing a bundle"), the summary line `No images were downloaded (dry-run).`, a rule above, or the expectation that a dry-run changes nothing a later pull depends on.
+This section tracks the registry experiments of October 2026. Entries marked fixed describe later changes. The example in §7.11 illustrates the plan and does not guarantee request counts or exact ordering across releases.
 
 1. Fixed. A dry-run used to leave layouts that a later pull could include in `security.tar`. Dry-runs now use disposable directories (§6), and [security packing](mirror-bundle-layout.md#63-securitytar) reads only the security subtree.
-2. A dry-run reads every selected install image (§5). For each selected tag, `extractImageDigestsFromRemote` walks `E/install:<tag>` from the top for `deckhouse/candi/images_tags.json`, reading each layer that lacks it to its end, and, when that walk fails or finds the file empty, walks again from the top for `deckhouse/candi/images_digests.json`. The install images of deckhouse/deckhouse carry no `images_tags.json` and hold `images_digests.json` below the layers of later build stages (§5), so each one is read once in full and its layers from the top down to the file a second time. The second walk never closes its responses, so more than that crosses the wire. Verified: with single-layer install images every layer was requested twice; with three-layer ones holding the file in the bottom, middle or top layer, the layers from the top down to that one were requested twice and those below it once; an `images_tags.json` in the top layer was found with a single partial read; and in one probe the server sent a 1.1 MB layer in full a second time while the client read 98 KB of it. The release-channel images of the platform, the modules and the packages are read too; selection needs them. This makes the summary line `No images were downloaded (dry-run).` untrue as well.
-3. The plan omits images a real pull stores (§7.10): the VEX attestations of the Deckhouse image, its components and the installers; for every module and package version, its `release:<version>` or `version:<version>` image, the images its `images_digests.json` lists and its extra images; the VEX attestations of the version, internal and extra images; and the images of `package-versions.tar` that no package block lists. The only hint, `(extra images discovery requires a real pull)`, names extra images alone. Verified with the registry of §7.11: of the 45 descriptors the real pull stored, 13 are not in the plan. Five are the channel aliases of `install/`, which are descriptors rather than images; the other eight are seven images, namely the platform VEX attestation, the internal image, the VEX attestation, the extra image, `release:v1.2.0` and `release:v1.3.0` of `foo`, and `version:v0.3.0` of `pkg1`, which is stored both in `package-pkg1.tar` and in `package-versions.tar`. The remaining 32 descriptors are 31 planned references, `version:stable` of `pkg1` being stored in the same two archives.
-4. For every module and package with a version constraint, `--only-extra-images` inverts the plan. A real pull in this mode stores only the extra images of the selected versions and their VEX attestations, reading each version image for `extra_images.json` without storing it, while the plan lists these version images `<E>/<M>/<name>:<version>` and no extra image. Without a constraint no version is selected in this mode: the block is empty, and the real pull stores nothing for the module. Verified with `--only-extra-images --include-module foo@~1.2.0 --no-packages --no-platform --no-installer --no-security-db`: the plan named `modules/foo:v1.2.0`, and of the module images the real pull stored only `modules/foo/extra/scanner:v3`, besides which it wrote only `package-versions.tar`. The packages phase ran despite `--no-packages` (§7.6) and listed `pkg1` and `pkg2` with empty blocks, so the dry-run summary read `Packages:   2  ·  extra images only` where the real pull's read `Packages:   0  ·  extra images only`.
+2. Fixed the duplicate metadata walk and the misleading claim of zero downloads. Dry-run still reads install and channel metadata (§5).
+3. The plan omits images a real pull stores (§7.10): the VEX attestations of the Deckhouse image, its components and the installers; for every module and package version, its `release:<version>` or `version:<version>` image, the images its `images_digests.json` lists and its extra images; the VEX attestations of the version, internal and extra images; and the images of `package-versions.tar` that no package block lists. Verified with the registry of §7.11: of the 45 descriptors the real pull stored, 13 are not in the plan. Five are the channel aliases of `install/`, which are descriptors rather than images; the other eight are seven images, namely the platform VEX attestation, the internal image, the VEX attestation, the extra image, `release:v1.2.0` and `release:v1.3.0` of `foo`, and `version:v0.3.0` of `pkg1`, which is stored both in `package-pkg1.tar` and in `package-versions.tar`. The remaining 32 descriptors are 31 planned references, `version:stable` of `pkg1` being stored in the same two archives.
+4. Fixed the extra-only output for version images (§7.5). In this mode module and package phases still run even when their skip flags are set.
 5. The plan and the summary present references whose existence the dry-run does not establish (§5): it requests every default channel image of a module or package but keeps a missing one, checks no version image and only `trivy-db:2` of the four databases, and lists and counts items that publish nothing. Verified with the registry of §7.11: 19 of the 50 planned references did not exist (every reference of `bar` and `pkg2`, three channels of `foo`, four of `pkg1`, `trivy-java-db:1` and `trivy-checks:0`), and the dry-run summary read `Security:   4/4 databases`, `Modules:    2` and `Packages:   2`, where the real pull's read `Security:   2/4 databases`, `Modules:    1  ·  1 VEXes` and `Packages:   1`.
 6. The package versions line (§7.7) names every package of the catalog, including one whose `version` repository is empty. Verified: the line named `pkg1, pkg2`, and the real `package-versions.tar` held only `pkg1`.
-7. The install metadata is read differently from a real pull. `ExtractFileFromImage` compares each tar entry name with the file name as it is and opens every layer as gzip, while a real pull reads the flattened image through `mutate.Extract`, which cleans entry names with `filepath.Clean` and reads uncompressed, gzip and zstd layers. For install images that store `./deckhouse/candi/images_digests.json`, the dry-run logged `Could not extract images from installer` for every version, read every install layer twice and planned no component image, while the real pull stored all three component images. For an install image with a zstd top layer the dry-run logged `unzip layer: gzip: invalid header`, while `mutate.Extract` found the file. `ExtractFileFromImage` also ignores whiteouts: with `images_tags.json` deleted by a whiteout in an upper layer, the dry-run planned the references of the deleted file, while the real pull used `images_digests.json` and stored a different set of images.
-8. Log lines misreport. `Creating OCI Image Layouts` is printed although the platform service writes no layout in dry-run (`NewService` in [platform/platform.go](../internal/mirror/platform/platform.go)), and `Creating OCI Image Layouts for Modules` and `Creating OCI Image Layouts for Packages` are printed even with `--no-modules` or `--no-packages`, when no layout is ever written (`NewService` in [modules/modules.go](../internal/mirror/modules/modules.go) and [packages/packages.go](../internal/mirror/packages/packages.go)). `Deckhouse digests found: <n>` counts only the references not found for an earlier tag, in an order that changes between runs (§7.2): for the three installers of §7.11, listing 2, 3 and 3 images, 20 runs logged 2, 1 and 0 seven times and 3, 0 and 0 thirteen times, where a real pull, which reads each distinct install image once, logs the number of images each one lists, twice, also in an order that changes between runs.
-9. The plugin plan can differ from the plugins a real pull mirrors (§7.9). The dry-run passes every module that passed the filter, with its selected versions, to the plugin resolver, and a real pull passes only the modules that stored an image (`Stats` in [modules/stats.go](../internal/mirror/modules/stats.go)). Verified with `--include-module foo@=v9.9.9`, a tag the source does not publish, and the plugin `foo-tool`, which requires `foo` `>=1.0.0`: the dry-run planned `modules/foo:v9.9.9` and `deckhouse-cli/plugins/foo-tool:v1.0.0`, read the plugin's manifest and summarised `Modules:    1` and `d8 plugins: 1  ·  1 for modules`, while the real pull logged `No plugins to mirror` and summarised `Modules:    0` and `d8 plugins: 0`; both exited 0.
+7. Fixed. Both modes use the same flattened installer metadata and path handling (§5).
+8. The phase constructors now run on demand. The package catalog phase still runs with `--no-packages`. The platform digest count now describes each installer independently of previous tags.
+9. The plugin plan can differ from the plugins a real pull mirrors (§7.9). The dry-run passes every module that passed the filter, with its selected versions, to the plugin resolver, and a real pull passes only the modules that stored an image (`SelectedVersions` in [modules/modules.go](../internal/mirror/modules/modules.go)). Verified with `--include-module foo@=v9.9.9`, a tag the source does not publish, and the plugin `foo-tool`, which requires `foo` `>=1.0.0`: the dry-run planned `modules/foo:v9.9.9` and `deckhouse-cli/plugins/foo-tool:v1.0.0`, read the plugin's manifest and summarised `Modules:    1` and `d8 plugins: 1  ·  1 for modules`, while the real pull logged `No plugins to mirror` and summarised `Modules:    0` and `d8 plugins: 0`; both exited 0.

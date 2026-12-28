@@ -19,7 +19,7 @@ package modules
 import (
 	"sort"
 
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/vex"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/oci/vex"
 	regimage "github.com/deckhouse/deckhouse-cli/pkg/registry/image"
 )
 

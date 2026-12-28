@@ -30,51 +30,50 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/cmd/pull/errdetect"
-	pullflags "github.com/deckhouse/deckhouse-cli/internal/mirror/cmd/pull/flags"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/modules"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/selection"
 )
 
-func parseAndValidateParameters(_ *cobra.Command, args []string) error {
+func (o *options) parseAndValidateParameters(_ *cobra.Command, args []string) error {
 	var err error
-	if err = validateSourceRegistry(); err != nil {
+	if err = o.validateSourceRegistry(); err != nil {
 		return err
 	}
 
-	if err = parseAndValidateVersionFlags(); err != nil {
+	if err = o.parseAndValidateVersionFlags(); err != nil {
 		return err
 	}
 
-	resolveModuleFlags()
+	o.resolveModuleFlags()
 
-	if err = validatePluginFlags(); err != nil {
+	if err = o.validatePluginFlags(); err != nil {
 		return err
 	}
 
-	if err = validateProxyRegistryFlag(); err != nil {
+	if err = o.validateProxyRegistryFlag(); err != nil {
 		return err
 	}
 
-	if err = validateImagesBundlePathArg(args); err != nil {
+	if err = o.validateImagesBundlePathArg(args); err != nil {
 		return err
 	}
 
-	if err = validateTmpPath(args); err != nil {
+	if err = o.validateTmpPath(args); err != nil {
 		return err
 	}
 
-	if err = validateChunkSizeFlag(); err != nil {
+	if err = o.validateChunkSizeFlag(); err != nil {
 		return err
 	}
 
 	return nil
 }
 
-func validateSourceRegistry() error {
-	if pullflags.SourceRegistryRepo == pullflags.EnterpriseEditionRepo {
+func (o *options) validateSourceRegistry() error {
+	if o.SourceRegistryRepo == EnterpriseEditionRepo {
 		return nil // Default is fine
 	}
 
-	source := pullflags.SourceRegistryRepo
+	source := o.SourceRegistryRepo
 
 	// Check the "host:port" format of the user-provided repository URL.
 	// It must have a path after the host and port.
@@ -107,34 +106,34 @@ func validateSourceRegistry() error {
 	return nil
 }
 
-func validateImagesBundlePathArg(args []string) error {
+func (o *options) validateImagesBundlePathArg(args []string) error {
 	if len(args) != 1 {
 		return errors.New("This command requires exactly 1 argument")
 	}
 
-	pullflags.ImagesBundlePath = filepath.Clean(args[0])
+	o.ImagesBundlePath = filepath.Clean(args[0])
 
-	pathInfo, err := os.Stat(pullflags.ImagesBundlePath)
+	pathInfo, err := os.Stat(o.ImagesBundlePath)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		if err = os.MkdirAll(pullflags.ImagesBundlePath, 0755); err != nil {
-			return fmt.Errorf("Create bundle directory at %s: %w", pullflags.ImagesBundlePath, err)
+		if err = os.MkdirAll(o.ImagesBundlePath, 0755); err != nil {
+			return fmt.Errorf("Create bundle directory at %s: %w", o.ImagesBundlePath, err)
 		}
 
-		return validateImagesBundlePathArg(args)
+		return o.validateImagesBundlePathArg(args)
 	case err != nil:
 		return pkgerrors.WithMessage(err, "create bundle directory")
 	}
 
 	if !pathInfo.IsDir() {
-		return fmt.Errorf("%s is not a directory", pullflags.ImagesBundlePath)
+		return fmt.Errorf("%s is not a directory", o.ImagesBundlePath)
 	}
 
-	if pullflags.ForcePull {
+	if o.ForcePull {
 		return nil
 	}
 
-	dirEntries, err := os.ReadDir(pullflags.ImagesBundlePath)
+	dirEntries, err := os.ReadDir(o.ImagesBundlePath)
 	if err != nil {
 		return fmt.Errorf("Read bundle directory: %w", err)
 	}
@@ -143,34 +142,34 @@ func validateImagesBundlePathArg(args []string) error {
 		return nil
 	}
 
-	return fmt.Errorf("%s is not empty, use --force to override", pullflags.ImagesBundlePath)
+	return fmt.Errorf("%s is not empty, use --force to override", o.ImagesBundlePath)
 }
 
-func parseAndValidateVersionFlags() error {
-	if pullflags.SinceVersionString != "" && pullflags.DeckhouseTag != "" {
+func (o *options) parseAndValidateVersionFlags() error {
+	if o.SinceVersionString != "" && o.DeckhouseTag != "" {
 		return errors.New("Using both --deckhouse-tag and --since-version at the same time is ambiguous")
 	}
 
-	if pullflags.PlatformConstraintString != "" && pullflags.DeckhouseTag != "" {
+	if o.PlatformConstraintString != "" && o.DeckhouseTag != "" {
 		return errors.New("Using both --deckhouse-tag and --include-platform at the same time is ambiguous")
 	}
 
-	if pullflags.PlatformConstraintString != "" && pullflags.SinceVersionString != "" {
+	if o.PlatformConstraintString != "" && o.SinceVersionString != "" {
 		return errors.New("Using both --since-version and --include-platform at the same time is ambiguous: --include-platform already expresses a lower bound (e.g. \">=1.64\")")
 	}
 
 	var err error
-	if pullflags.SinceVersionString != "" {
-		pullflags.SinceVersion, err = semver.NewVersion(pullflags.SinceVersionString)
+	if o.SinceVersionString != "" {
+		o.SinceVersion, err = semver.NewVersion(o.SinceVersionString)
 		if err != nil {
 			return fmt.Errorf("Parse minimal deckhouse version: %w", err)
 		}
 	}
 
-	if pullflags.PlatformConstraintString != "" {
-		pullflags.PlatformConstraint, err = modules.ParseVersionConstraint(pullflags.PlatformConstraintString)
+	if o.PlatformConstraintString != "" {
+		o.PlatformConstraint, err = selection.ParseVersionConstraint(o.PlatformConstraintString)
 		if err != nil {
-			if diag := errdetect.DiagnosePlatformConstraintParseError(err, pullflags.PlatformConstraintString); diag != nil {
+			if diag := errdetect.DiagnosePlatformConstraintParseError(err, o.PlatformConstraintString); diag != nil {
 				return diag
 			}
 
@@ -184,9 +183,9 @@ func parseAndValidateVersionFlags() error {
 // resolveModuleFlags settles the contradiction between --no-modules and
 // --include-module. A whitelist means the user wants those modules, so it
 // wins: --no-modules is dropped and only the listed modules are mirrored.
-func resolveModuleFlags() {
-	if pullflags.NoModules && len(pullflags.ModulesWhitelist) > 0 {
-		pullflags.NoModules = false
+func (o *options) resolveModuleFlags() {
+	if o.NoModules && len(o.ModulesWhitelist) > 0 {
+		o.NoModules = false
 
 		fmt.Fprintln(os.Stderr, "Warning: --no-modules is ignored because --include-module is set; mirroring only the whitelisted modules.")
 	}
@@ -195,8 +194,8 @@ func resolveModuleFlags() {
 // validatePluginFlags rejects an explicit --include-plugin that could not be
 // honored: --only-extra-images pulls module extra images only and skips the
 // plugins phase, so the request would be dropped silently.
-func validatePluginFlags() error {
-	if pullflags.OnlyExtraImages && len(pullflags.PluginsWhitelist) > 0 {
+func (o *options) validatePluginFlags() error {
+	if o.OnlyExtraImages && len(o.PluginsWhitelist) > 0 {
 		return errors.New("--only-extra-images cannot be combined with --include-plugin: this mode pulls module extra images only and mirrors no plugins; run a separate pull for the plugins")
 	}
 
@@ -219,22 +218,22 @@ func validatePluginFlags() error {
 //   - --exclude-module is allowed but only meaningful when at least one
 //     --include-module remains, because the probe still needs concrete
 //     module names to walk.
-func validateProxyRegistryFlag() error {
-	if !pullflags.ProxyRegistry {
+func (o *options) validateProxyRegistryFlag() error {
+	if !o.ProxyRegistry {
 		return nil
 	}
 
-	if pullflags.DeckhouseTag != "" {
+	if o.DeckhouseTag != "" {
 		return errors.New("--proxy-registry cannot be combined with --deckhouse-tag: pulling a single tag does not need a list-based discovery and uses the direct check-tag-exists path already")
 	}
 
-	if pullflags.SinceVersionString != "" {
+	if o.SinceVersionString != "" {
 		return errors.New("--proxy-registry cannot be combined with --since-version: use --include-platform with an explicit lower bound instead")
 	}
 
-	needPlatform := !pullflags.NoPlatform
-	needModules := !pullflags.NoModules || pullflags.OnlyExtraImages
-	needPlugins := len(pullflags.PluginsWhitelist) > 0
+	needPlatform := !o.NoPlatform
+	needModules := !o.NoModules || o.OnlyExtraImages
+	needPlugins := len(o.PluginsWhitelist) > 0
 
 	// At least one component must actually be pulled — otherwise the
 	// flag is a no-op against a registry that probably already failed
@@ -243,12 +242,12 @@ func validateProxyRegistryFlag() error {
 		return errors.New("--proxy-registry has nothing to do: --no-platform and --no-modules are set and no --include-plugin is given")
 	}
 
-	if needPlatform && pullflags.PlatformConstraintString == "" {
+	if needPlatform && o.PlatformConstraintString == "" {
 		return errors.New("--proxy-registry requires --include-platform (or --no-platform to skip platform mirroring): the probe needs an explicit lower bound to start incrementing from")
 	}
 
 	if needModules {
-		if len(pullflags.ModulesWhitelist) == 0 {
+		if len(o.ModulesWhitelist) == 0 {
 			return errors.New("--proxy-registry requires --include-module (or --no-modules to skip module mirroring): the probe needs explicit module names and version anchors to start incrementing from")
 		}
 		// Every --include-module entry must come with an explicit
@@ -256,7 +255,7 @@ func validateProxyRegistryFlag() error {
 		// what the release channels point at - the probe has no lower
 		// bound to increment from and would miss every version tag.
 		// Bail out loudly so the user picks a real anchor.
-		for _, entry := range pullflags.ModulesWhitelist {
+		for _, entry := range o.ModulesWhitelist {
 			if !strings.Contains(entry, "@") {
 				return fmt.Errorf("--proxy-registry requires every --include-module entry to specify an explicit version constraint (e.g. %q); without it the probe would start at v0.0.0 and miss everything", strings.TrimSpace(entry)+"@^1.0.0")
 			}
@@ -265,7 +264,7 @@ func validateProxyRegistryFlag() error {
 
 	// A proxy registry serves no plugins catalog, so version ranges cannot be
 	// resolved; only exact pins address manifests directly by tag.
-	for _, entry := range pullflags.PluginsWhitelist {
+	for _, entry := range o.PluginsWhitelist {
 		name, constraint, hasConstraint := strings.Cut(strings.TrimSpace(entry), "@")
 		if !hasConstraint || !strings.HasPrefix(strings.TrimSpace(constraint), "=") {
 			return fmt.Errorf("--proxy-registry requires every --include-plugin entry to pin an exact version (e.g. %q): the registry serves no catalog to resolve version ranges against", strings.TrimSpace(name)+"@=v1.0.0")
@@ -275,21 +274,21 @@ func validateProxyRegistryFlag() error {
 	return nil
 }
 
-func validateChunkSizeFlag() error {
-	if pullflags.ImagesBundleChunkSizeGB < 0 {
+func (o *options) validateChunkSizeFlag() error {
+	if o.ImagesBundleChunkSizeGB < 0 {
 		return errors.New("Chunk size cannot be less than zero GB")
 	}
 
 	return nil
 }
 
-func validateTmpPath(_ []string) error {
-	if pullflags.TempDir == "" {
-		pullflags.TempDir = filepath.Join(pullflags.ImagesBundlePath, ".tmp")
+func (o *options) validateTmpPath(_ []string) error {
+	if o.TempDir == "" {
+		o.TempDir = filepath.Join(o.ImagesBundlePath, ".tmp")
 	}
 
-	if err := os.MkdirAll(pullflags.TempDir, 0755); err != nil {
-		return fmt.Errorf("Error creating temp directory at %s: %w", pullflags.TempDir, err)
+	if err := os.MkdirAll(o.TempDir, 0755); err != nil {
+		return fmt.Errorf("Error creating temp directory at %s: %w", o.TempDir, err)
 	}
 
 	return nil

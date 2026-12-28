@@ -33,42 +33,37 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	pullflags "github.com/deckhouse/deckhouse-cli/internal/mirror/cmd/pull/flags"
 )
 
 // TestPullerExecute_PluginsTarInBundle runs a real (non-dry-run) pull of
 // modules and plugins: the module-driven plugin selection must produce a
 // plugin tar next to the module tar in the bundle dir.
 func TestPullerExecute_PluginsTarInBundle(t *testing.T) {
-	t.Setenv("STUB_REGISTRY_CLIENT", "true")
+	o := newOptions()
+
+	o.useStub = true
 
 	bundleDir := t.TempDir()
 	tmpDir := t.TempDir()
 
-	// NewCommand calls AddFlags which resets all flag vars to defaults; set flags after.
-	cmd := NewCommand()
-	defer saveFlagsAndRestore(t)()
-
-	pullflags.ImagesBundlePath = bundleDir
-	pullflags.TempDir = tmpDir
-	pullflags.SourceRegistryRepo = "registry.deckhouse.ru/deckhouse/ee"
-	pullflags.DeckhouseTag = "v1.69.0"
-	pullflags.NoPlatform = true
-	pullflags.NoSecurityDB = true
-	pullflags.NoInstaller = true
-	pullflags.NoModules = false
-	pullflags.DryRun = false
-	pullflags.DoGOSTDigest = false
-	pullflags.NoPullResume = true
-	pullflags.SkipVexImages = true
-	pullflags.ModulesWhitelist = nil
-	pullflags.ModulesBlacklist = nil
+	o.ImagesBundlePath = bundleDir
+	o.TempDir = tmpDir
+	o.SourceRegistryRepo = "registry.deckhouse.ru/deckhouse/ee"
+	o.DeckhouseTag = "v1.69.0"
+	o.NoPlatform = true
+	o.NoSecurityDB = true
+	o.NoInstaller = true
+	o.NoModules = false
+	o.DryRun = false
+	o.DoGOSTDigest = false
+	o.NoPullResume = true
+	o.SkipVexImages = true
+	o.ModulesWhitelist = nil
+	o.ModulesBlacklist = nil
 
 	ctx := context.Background()
-	cmd.SetContext(ctx)
 
-	puller := NewPuller(cmd)
+	puller := o.newPuller()
 	err := puller.Execute(ctx)
 	require.NoError(t, err)
 
@@ -82,32 +77,30 @@ func TestPullerExecute_PluginsTarInBundle(t *testing.T) {
 // TestPullerExecute_CLITagPinned: --deckhouse-cli-tag reaches the phase from
 // the flag set and mirrors the named version rather than the newest one.
 func TestPullerExecute_CLITagPinned(t *testing.T) {
-	t.Setenv("STUB_REGISTRY_CLIENT", "true")
+	o := newOptions()
+
+	o.useStub = true
 
 	bundleDir := t.TempDir()
 	tmpDir := t.TempDir()
 
-	cmd := NewCommand()
-	defer saveFlagsAndRestore(t)()
-
-	pullflags.ImagesBundlePath = bundleDir
-	pullflags.TempDir = tmpDir
-	pullflags.SourceRegistryRepo = "registry.deckhouse.ru/deckhouse/ee"
-	pullflags.DeckhouseTag = "v1.69.0"
-	pullflags.NoPlatform = true
-	pullflags.NoSecurityDB = true
-	pullflags.NoInstaller = true
-	pullflags.NoModules = true
-	pullflags.DryRun = false
-	pullflags.DoGOSTDigest = false
-	pullflags.NoPullResume = true
-	pullflags.SkipVexImages = true
-	pullflags.DeckhouseCLITag = "v0.13.0"
+	o.ImagesBundlePath = bundleDir
+	o.TempDir = tmpDir
+	o.SourceRegistryRepo = "registry.deckhouse.ru/deckhouse/ee"
+	o.DeckhouseTag = "v1.69.0"
+	o.NoPlatform = true
+	o.NoSecurityDB = true
+	o.NoInstaller = true
+	o.NoModules = true
+	o.DryRun = false
+	o.DoGOSTDigest = false
+	o.NoPullResume = true
+	o.SkipVexImages = true
+	o.DeckhouseCLITag = "v0.13.0"
 
 	ctx := context.Background()
-	cmd.SetContext(ctx)
 
-	require.NoError(t, NewPuller(cmd).Execute(ctx))
+	require.NoError(t, o.newPuller().Execute(ctx))
 
 	tarPath := filepath.Join(bundleDir, "deckhouse-cli.tar")
 	require.FileExists(t, tarPath)
@@ -164,33 +157,31 @@ func bundleTarShortTags(t *testing.T, tarPath string) []string {
 // TestPullerExecute_DryRun_PluginsNoFiles: the same pull in dry-run mode
 // resolves the plugin but writes nothing.
 func TestPullerExecute_DryRun_PluginsNoFiles(t *testing.T) {
-	t.Setenv("STUB_REGISTRY_CLIENT", "true")
+	o := newOptions()
+
+	o.useStub = true
 
 	bundleDir := t.TempDir()
 	tmpDir := t.TempDir()
 
-	cmd := NewCommand()
-	defer saveFlagsAndRestore(t)()
-
-	pullflags.ImagesBundlePath = bundleDir
-	pullflags.TempDir = tmpDir
-	pullflags.SourceRegistryRepo = "registry.deckhouse.ru/deckhouse/ee"
-	pullflags.DeckhouseTag = "v1.69.0"
-	pullflags.NoPlatform = true
-	pullflags.NoSecurityDB = true
-	pullflags.NoInstaller = true
-	pullflags.NoModules = false
-	pullflags.DryRun = true
-	pullflags.DoGOSTDigest = false
-	pullflags.NoPullResume = true
-	pullflags.SkipVexImages = true
-	pullflags.ModulesWhitelist = nil
-	pullflags.ModulesBlacklist = nil
+	o.ImagesBundlePath = bundleDir
+	o.TempDir = tmpDir
+	o.SourceRegistryRepo = "registry.deckhouse.ru/deckhouse/ee"
+	o.DeckhouseTag = "v1.69.0"
+	o.NoPlatform = true
+	o.NoSecurityDB = true
+	o.NoInstaller = true
+	o.NoModules = false
+	o.DryRun = true
+	o.DoGOSTDigest = false
+	o.NoPullResume = true
+	o.SkipVexImages = true
+	o.ModulesWhitelist = nil
+	o.ModulesBlacklist = nil
 
 	ctx := context.Background()
-	cmd.SetContext(ctx)
 
-	puller := NewPuller(cmd)
+	puller := o.newPuller()
 	err := puller.Execute(ctx)
 	require.NoError(t, err)
 

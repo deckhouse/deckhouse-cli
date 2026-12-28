@@ -23,7 +23,8 @@ import (
 	"github.com/fatih/color"
 	"github.com/stretchr/testify/require"
 
-	"github.com/deckhouse/deckhouse-cli/internal/mirror"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/bundle"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/push"
 )
 
 func TestRenderPushSummary(t *testing.T) {
@@ -33,14 +34,14 @@ func TestRenderPushSummary(t *testing.T) {
 
 	tests := []struct {
 		name        string
-		summary     *mirror.PushSummary
+		summary     *push.Summary
 		contains    []string
 		notContains []string
 	}{
 		{
 			name: "default path shows no warning",
-			summary: &mirror.PushSummary{
-				ModulesPath:        mirror.BuildModulesPathReport(root, "/modules"),
+			summary: &push.Summary{
+				ModulesPath:        bundle.BuildModulesPathReport(root, "/modules"),
 				PlatformPushed:     true,
 				InstallerPushed:    true,
 				SecurityDatabases:  4,
@@ -64,8 +65,8 @@ func TestRenderPushSummary(t *testing.T) {
 		},
 		{
 			name: "moved modules path with modules pushed is warned about",
-			summary: &mirror.PushSummary{
-				ModulesPath:    mirror.BuildModulesPathReport(root, "/"),
+			summary: &push.Summary{
+				ModulesPath:    bundle.BuildModulesPathReport(root, "/"),
 				PlatformPushed: true,
 				Modules:        5,
 			},
@@ -79,8 +80,8 @@ func TestRenderPushSummary(t *testing.T) {
 		},
 		{
 			name: "moved modules path with no modules pushed is silent",
-			summary: &mirror.PushSummary{
-				ModulesPath:    mirror.BuildModulesPathReport(root, "/"),
+			summary: &push.Summary{
+				ModulesPath:    bundle.BuildModulesPathReport(root, "/"),
 				PlatformPushed: true,
 				Modules:        0,
 			},
@@ -89,16 +90,16 @@ func TestRenderPushSummary(t *testing.T) {
 		},
 		{
 			name: "failed push renders a FAILED state",
-			summary: &mirror.PushSummary{
-				ModulesPath: mirror.BuildModulesPathReport(root, "/modules"),
+			summary: &push.Summary{
+				ModulesPath: bundle.BuildModulesPathReport(root, "/modules"),
 				Failed:      true,
 			},
 			contains: []string{"Push failed", "Push failed; the above reflects what completed"},
 		},
 		{
 			name: "cancelled push renders a cancellation state",
-			summary: &mirror.PushSummary{
-				ModulesPath: mirror.BuildModulesPathReport(root, "/modules"),
+			summary: &push.Summary{
+				ModulesPath: bundle.BuildModulesPathReport(root, "/modules"),
 				Cancelled:   true,
 			},
 			contains: []string{"Push was cancelled; the above reflects what completed"},

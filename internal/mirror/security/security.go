@@ -21,17 +21,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
+	"slices"
 	"time"
 
 	dkplog "github.com/deckhouse/deckhouse/pkg/log"
 	"github.com/deckhouse/deckhouse/pkg/registry/client"
 
 	"github.com/deckhouse/deckhouse-cli/internal"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/archive"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/bundle"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/layouts"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/pack"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/puller"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/oci"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/oci/download"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/log"
 	registryservice "github.com/deckhouse/deckhouse-cli/pkg/registry/service"
 )
@@ -44,7 +46,7 @@ type Options struct {
 	BundleChunkSize int64
 	// Timeout is the timeout for the security access check
 	Timeout time.Duration
-	// DryRun prints the pull plan without downloading any image blobs
+	// DryRun previews the selection without writing a bundle. Metadata reads are allowed.
 	DryRun bool
 }
 
@@ -56,7 +58,7 @@ type Service struct {
 	// downloadList manages the list of images to be downloaded
 	downloadList *ImageDownloadList
 	// pullerService handles the pulling of images
-	pullerService *puller.PullerService
+	pullerService *download.Service
 
 	// options contains service configuration
 	options *Options
@@ -107,7 +109,7 @@ func NewService(
 		// so the downloadList key prefix must include the edition segment to match the
 		// repository scope served by registryService.Security().
 		downloadList:  NewImageDownloadList(registryService.GetEditionRoot()),
-		pullerService: puller.NewPullerService(logger, userLogger),
+		pullerService: download.NewService(logger, userLogger),
 		options:       options,
 		logger:        logger,
 		userLogger:    userLogger,
@@ -125,6 +127,19 @@ func (svc *Service) PullSecurity(ctx context.Context) error {
 	svc.available = available
 
 	if !available {
+		return nil
+	}
+
+	svc.downloadList.FillSecurityImages()
+
+	if svc.options.DryRun {
+		var sets []map[string]*download.ImageMeta
+		for _, name := range slices.Sorted(maps.Keys(svc.downloadList.Security)) {
+			sets = append(sets, svc.downloadList.Security[name])
+		}
+
+		download.PrintPlan(svc.userLogger, "Security database", sets...)
+
 		return nil
 	}
 
@@ -157,24 +172,9 @@ func (svc *Service) securityDatabasesAvailable(ctx context.Context) (bool, error
 func (svc *Service) pullSecurityDatabases(ctx context.Context) error {
 	logger := svc.userLogger
 
-	// Fill download list with security images
-	svc.downloadList.FillSecurityImages()
-
-	if svc.options.DryRun {
-		svc.userLogger.InfoLn("[dry-run] Security database images that would be pulled:")
-
-		for _, imageSet := range svc.downloadList.Security {
-			for ref := range imageSet {
-				svc.userLogger.InfoLn("  " + ref)
-			}
-		}
-
-		return nil
-	}
-
 	err := logger.Process("Pull Security Databases", func() error {
 		for securityName, imageSet := range svc.downloadList.Security {
-			config := puller.PullConfig{
+			config := download.PullConfig{
 				Name:             "Security Databases " + securityName,
 				ImageSet:         imageSet,
 				Layout:           svc.layout.Security[securityName],
@@ -198,7 +198,7 @@ func (svc *Service) pullSecurityDatabases(ctx context.Context) error {
 
 	err = logger.Process("Processing security image indexes", func() error {
 		for _, l := range svc.layout.AsList() {
-			err = layouts.SortIndexManifests(l)
+			err = oci.SortIndexManifests(l)
 			if err != nil {
 				return fmt.Errorf("sorting index manifests of %s: %w", l, err)
 			}
@@ -216,9 +216,9 @@ func (svc *Service) pullSecurityDatabases(ctx context.Context) error {
 	svc.pulledDatabases = svc.countPulledDatabases()
 
 	if err := logger.Process("Pack security images into security.tar", func() error {
-		return pack.Bundle(ctx, svc.options.BundleDir, "security.tar", svc.options.BundleChunkSize, func(w io.Writer) error {
+		return archive.Bundle(ctx, svc.options.BundleDir, "security.tar", svc.options.BundleChunkSize, func(w io.Writer) error {
 			dir := filepath.Join(svc.layout.workingDir, internal.SecuritySegment)
-			return bundle.PackOCI(ctx, w, bundle.PackSource{Dir: dir, Prefix: internal.SecuritySegment})
+			return bundle.PackOCI(ctx, w, archive.Source{Dir: dir, Prefix: internal.SecuritySegment})
 		})
 	}); err != nil {
 		return err

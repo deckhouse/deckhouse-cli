@@ -25,8 +25,8 @@ import (
 	"github.com/Masterminds/semver/v3"
 
 	"github.com/deckhouse/deckhouse-cli/internal"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/archive"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/bundle"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/pack"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/retry"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/retry/task"
 	pluginlayout "github.com/deckhouse/deckhouse-cli/internal/plugins/layout"
@@ -170,8 +170,8 @@ func (svc *Service) packPlugins(ctx context.Context, resolution *Resolution) err
 			pluginDir := filepath.Join(svc.workingDir, pluginsDirName, plugin.Name)
 			tarPrefix := filepath.Join(internal.D8CLISegment, internal.D8PluginsSegment, plugin.Name)
 
-			return pack.Bundle(ctx, svc.options.BundleDir, pkgName, svc.options.BundleChunkSize, func(w io.Writer) error {
-				return bundle.PackOCI(ctx, w, bundle.PackSource{Dir: pluginDir, Prefix: tarPrefix})
+			return archive.Bundle(ctx, svc.options.BundleDir, pkgName, svc.options.BundleChunkSize, func(w io.Writer) error {
+				return bundle.PackOCI(ctx, w, archive.Source{Dir: pluginDir, Prefix: tarPrefix})
 			})
 		}); err != nil {
 			return err

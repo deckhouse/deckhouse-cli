@@ -21,12 +21,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	pullflags "github.com/deckhouse/deckhouse-cli/internal/mirror/cmd/pull/flags"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestValidationValidateSourceRegistry(t *testing.T) {
+	o := newOptions()
 	tests := []struct {
 		name        string
 		registry    string
@@ -35,7 +35,7 @@ func TestValidationValidateSourceRegistry(t *testing.T) {
 	}{
 		{
 			name:        "default enterprise edition repo",
-			registry:    pullflags.EnterpriseEditionRepo,
+			registry:    EnterpriseEditionRepo,
 			expectError: false,
 		},
 		{
@@ -96,11 +96,9 @@ func TestValidationValidateSourceRegistry(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			original := pullflags.SourceRegistryRepo
-			defer func() { pullflags.SourceRegistryRepo = original }()
 
-			pullflags.SourceRegistryRepo = tt.registry
-			err := validateSourceRegistry()
+			o.SourceRegistryRepo = tt.registry
+			err := o.validateSourceRegistry()
 
 			if tt.expectError {
 				assert.Error(t, err)
@@ -115,6 +113,7 @@ func TestValidationValidateSourceRegistry(t *testing.T) {
 }
 
 func TestValidationParseAndValidateParameters(t *testing.T) {
+	o := newOptions()
 	// Since parseAndValidateParameters calls multiple validation functions,
 	// we test it by setting up valid/invalid states and checking the overall result.
 	// This is more of an integration test.
@@ -133,12 +132,12 @@ func TestValidationParseAndValidateParameters(t *testing.T) {
 			name: "valid parameters",
 			args: []string{validBundlePath},
 			setup: func() {
-				pullflags.SourceRegistryRepo = pullflags.EnterpriseEditionRepo
-				pullflags.SinceVersionString = ""
-				pullflags.DeckhouseTag = ""
-				pullflags.ImagesBundleChunkSizeGB = 0
-				pullflags.TempDir = ""
-				pullflags.ImagesBundlePath = ""
+				o.SourceRegistryRepo = EnterpriseEditionRepo
+				o.SinceVersionString = ""
+				o.DeckhouseTag = ""
+				o.ImagesBundleChunkSizeGB = 0
+				o.TempDir = ""
+				o.ImagesBundlePath = ""
 			},
 			expectError: false,
 		},
@@ -146,12 +145,12 @@ func TestValidationParseAndValidateParameters(t *testing.T) {
 			name: "invalid source registry",
 			args: []string{validBundlePath},
 			setup: func() {
-				pullflags.SourceRegistryRepo = "invalid"
-				pullflags.SinceVersionString = ""
-				pullflags.DeckhouseTag = ""
-				pullflags.ImagesBundleChunkSizeGB = 0
-				pullflags.TempDir = ""
-				pullflags.ImagesBundlePath = ""
+				o.SourceRegistryRepo = "invalid"
+				o.SinceVersionString = ""
+				o.DeckhouseTag = ""
+				o.ImagesBundleChunkSizeGB = 0
+				o.TempDir = ""
+				o.ImagesBundlePath = ""
 			},
 			expectError: true,
 		},
@@ -159,12 +158,12 @@ func TestValidationParseAndValidateParameters(t *testing.T) {
 			name: "invalid version flags",
 			args: []string{validBundlePath},
 			setup: func() {
-				pullflags.SourceRegistryRepo = pullflags.EnterpriseEditionRepo
-				pullflags.SinceVersionString = "1.50.0"
-				pullflags.DeckhouseTag = "v1.57.3"
-				pullflags.ImagesBundleChunkSizeGB = 0
-				pullflags.TempDir = ""
-				pullflags.ImagesBundlePath = ""
+				o.SourceRegistryRepo = EnterpriseEditionRepo
+				o.SinceVersionString = "1.50.0"
+				o.DeckhouseTag = "v1.57.3"
+				o.ImagesBundleChunkSizeGB = 0
+				o.TempDir = ""
+				o.ImagesBundlePath = ""
 			},
 			expectError: true,
 			errorMsg:    "ambiguous",
@@ -173,12 +172,12 @@ func TestValidationParseAndValidateParameters(t *testing.T) {
 			name: "invalid bundle path - no args",
 			args: []string{},
 			setup: func() {
-				pullflags.SourceRegistryRepo = pullflags.EnterpriseEditionRepo
-				pullflags.SinceVersionString = ""
-				pullflags.DeckhouseTag = ""
-				pullflags.ImagesBundleChunkSizeGB = 0
-				pullflags.TempDir = ""
-				pullflags.ImagesBundlePath = ""
+				o.SourceRegistryRepo = EnterpriseEditionRepo
+				o.SinceVersionString = ""
+				o.DeckhouseTag = ""
+				o.ImagesBundleChunkSizeGB = 0
+				o.TempDir = ""
+				o.ImagesBundlePath = ""
 			},
 			expectError: true,
 			errorMsg:    "exactly 1 argument",
@@ -187,12 +186,12 @@ func TestValidationParseAndValidateParameters(t *testing.T) {
 			name: "invalid chunk size",
 			args: []string{validBundlePath},
 			setup: func() {
-				pullflags.SourceRegistryRepo = pullflags.EnterpriseEditionRepo
-				pullflags.SinceVersionString = ""
-				pullflags.DeckhouseTag = ""
-				pullflags.ImagesBundleChunkSizeGB = -1
-				pullflags.TempDir = ""
-				pullflags.ImagesBundlePath = ""
+				o.SourceRegistryRepo = EnterpriseEditionRepo
+				o.SinceVersionString = ""
+				o.DeckhouseTag = ""
+				o.ImagesBundleChunkSizeGB = -1
+				o.TempDir = ""
+				o.ImagesBundlePath = ""
 			},
 			expectError: true,
 			errorMsg:    "less than zero",
@@ -201,25 +200,9 @@ func TestValidationParseAndValidateParameters(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Save originals
-			originalSourceRegistryRepo := pullflags.SourceRegistryRepo
-			originalSinceVersionString := pullflags.SinceVersionString
-			originalDeckhouseTag := pullflags.DeckhouseTag
-			originalImagesBundleChunkSizeGB := pullflags.ImagesBundleChunkSizeGB
-			originalTempDir := pullflags.TempDir
-			originalImagesBundlePath := pullflags.ImagesBundlePath
-
-			defer func() {
-				pullflags.SourceRegistryRepo = originalSourceRegistryRepo
-				pullflags.SinceVersionString = originalSinceVersionString
-				pullflags.DeckhouseTag = originalDeckhouseTag
-				pullflags.ImagesBundleChunkSizeGB = originalImagesBundleChunkSizeGB
-				pullflags.TempDir = originalTempDir
-				pullflags.ImagesBundlePath = originalImagesBundlePath
-			}()
 
 			tt.setup()
-			err := parseAndValidateParameters(nil, tt.args)
+			err := o.parseAndValidateParameters(nil, tt.args)
 
 			if tt.expectError {
 				assert.Error(t, err)
@@ -234,6 +217,7 @@ func TestValidationParseAndValidateParameters(t *testing.T) {
 }
 
 func TestValidationValidateImagesBundlePathArg(t *testing.T) {
+	o := newOptions()
 	tempDir := t.TempDir()
 	existingDir := filepath.Join(tempDir, "existing")
 	existingFile := filepath.Join(tempDir, "file.txt")
@@ -316,18 +300,11 @@ func TestValidationValidateImagesBundlePathArg(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			originalForcePull := pullflags.ForcePull
-			originalImagesBundlePath := pullflags.ImagesBundlePath
 
-			defer func() {
-				pullflags.ForcePull = originalForcePull
-				pullflags.ImagesBundlePath = originalImagesBundlePath
-			}()
+			o.ForcePull = tt.forcePull
+			o.ImagesBundlePath = ""
 
-			pullflags.ForcePull = tt.forcePull
-			pullflags.ImagesBundlePath = ""
-
-			err := validateImagesBundlePathArg(tt.args)
+			err := o.validateImagesBundlePathArg(tt.args)
 
 			if tt.expectError {
 				assert.Error(t, err)
@@ -342,6 +319,7 @@ func TestValidationValidateImagesBundlePathArg(t *testing.T) {
 }
 
 func TestValidationParseAndValidateVersionFlags(t *testing.T) {
+	o := newOptions()
 	tests := []struct {
 		name                     string
 		sinceVersionString       string
@@ -449,27 +427,14 @@ func TestValidationParseAndValidateVersionFlags(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			originalSinceVersionString := pullflags.SinceVersionString
-			originalDeckhouseTag := pullflags.DeckhouseTag
-			originalSinceVersion := pullflags.SinceVersion
-			originalPlatformConstraintString := pullflags.PlatformConstraintString
-			originalPlatformConstraint := pullflags.PlatformConstraint
 
-			defer func() {
-				pullflags.SinceVersionString = originalSinceVersionString
-				pullflags.DeckhouseTag = originalDeckhouseTag
-				pullflags.SinceVersion = originalSinceVersion
-				pullflags.PlatformConstraintString = originalPlatformConstraintString
-				pullflags.PlatformConstraint = originalPlatformConstraint
-			}()
+			o.SinceVersionString = tt.sinceVersionString
+			o.DeckhouseTag = tt.deckhouseTag
+			o.SinceVersion = nil
+			o.PlatformConstraintString = tt.platformConstraintString
+			o.PlatformConstraint = nil
 
-			pullflags.SinceVersionString = tt.sinceVersionString
-			pullflags.DeckhouseTag = tt.deckhouseTag
-			pullflags.SinceVersion = nil
-			pullflags.PlatformConstraintString = tt.platformConstraintString
-			pullflags.PlatformConstraint = nil
-
-			err := parseAndValidateVersionFlags()
+			err := o.parseAndValidateVersionFlags()
 
 			if tt.expectError {
 				assert.Error(t, err)
@@ -479,11 +444,11 @@ func TestValidationParseAndValidateVersionFlags(t *testing.T) {
 			} else {
 				assert.NoError(t, err)
 				if tt.sinceVersionString != "" {
-					assert.NotNil(t, pullflags.SinceVersion)
-					assert.Equal(t, tt.sinceVersionString, pullflags.SinceVersion.String())
+					assert.NotNil(t, o.SinceVersion)
+					assert.Equal(t, tt.sinceVersionString, o.SinceVersion.String())
 				}
 				if tt.platformConstraintString != "" {
-					assert.NotNil(t, pullflags.PlatformConstraint, "constraint must be parsed")
+					assert.NotNil(t, o.PlatformConstraint, "constraint must be parsed")
 				}
 			}
 		})
@@ -623,51 +588,19 @@ func TestValidationValidateProxyRegistryFlag(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Snapshot global state — these flags are package-level.
-			originals := struct {
-				proxyRegistry            bool
-				platformConstraintString string
-				deckhouseTag             string
-				sinceVersionString       string
-				modulesWhitelist         []string
-				pluginsWhitelist         []string
-				noPlatform               bool
-				noModules                bool
-				onlyExtraImages          bool
-			}{
-				proxyRegistry:            pullflags.ProxyRegistry,
-				platformConstraintString: pullflags.PlatformConstraintString,
-				deckhouseTag:             pullflags.DeckhouseTag,
-				sinceVersionString:       pullflags.SinceVersionString,
-				modulesWhitelist:         pullflags.ModulesWhitelist,
-				pluginsWhitelist:         pullflags.PluginsWhitelist,
-				noPlatform:               pullflags.NoPlatform,
-				noModules:                pullflags.NoModules,
-				onlyExtraImages:          pullflags.OnlyExtraImages,
-			}
-			defer func() {
-				pullflags.ProxyRegistry = originals.proxyRegistry
-				pullflags.PlatformConstraintString = originals.platformConstraintString
-				pullflags.DeckhouseTag = originals.deckhouseTag
-				pullflags.SinceVersionString = originals.sinceVersionString
-				pullflags.ModulesWhitelist = originals.modulesWhitelist
-				pullflags.PluginsWhitelist = originals.pluginsWhitelist
-				pullflags.NoPlatform = originals.noPlatform
-				pullflags.NoModules = originals.noModules
-				pullflags.OnlyExtraImages = originals.onlyExtraImages
-			}()
+			o := newOptions()
 
-			pullflags.ProxyRegistry = tt.proxyRegistry
-			pullflags.PlatformConstraintString = tt.platformConstraintString
-			pullflags.DeckhouseTag = tt.deckhouseTag
-			pullflags.SinceVersionString = tt.sinceVersionString
-			pullflags.ModulesWhitelist = tt.modulesWhitelist
-			pullflags.PluginsWhitelist = tt.pluginsWhitelist
-			pullflags.NoPlatform = tt.noPlatform
-			pullflags.NoModules = tt.noModules
-			pullflags.OnlyExtraImages = tt.onlyExtraImages
+			o.ProxyRegistry = tt.proxyRegistry
+			o.PlatformConstraintString = tt.platformConstraintString
+			o.DeckhouseTag = tt.deckhouseTag
+			o.SinceVersionString = tt.sinceVersionString
+			o.ModulesWhitelist = tt.modulesWhitelist
+			o.PluginsWhitelist = tt.pluginsWhitelist
+			o.NoPlatform = tt.noPlatform
+			o.NoModules = tt.noModules
+			o.OnlyExtraImages = tt.onlyExtraImages
 
-			err := validateProxyRegistryFlag()
+			err := o.validateProxyRegistryFlag()
 
 			if tt.expectError {
 				assert.Error(t, err)
@@ -698,31 +631,15 @@ func TestValidateProxyRegistryFlag_PluginPins(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			originals := struct {
-				proxyRegistry            bool
-				platformConstraintString string
-				noModules                bool
-				pluginsWhitelist         []string
-			}{
-				proxyRegistry:            pullflags.ProxyRegistry,
-				platformConstraintString: pullflags.PlatformConstraintString,
-				noModules:                pullflags.NoModules,
-				pluginsWhitelist:         pullflags.PluginsWhitelist,
-			}
-			defer func() {
-				pullflags.ProxyRegistry = originals.proxyRegistry
-				pullflags.PlatformConstraintString = originals.platformConstraintString
-				pullflags.NoModules = originals.noModules
-				pullflags.PluginsWhitelist = originals.pluginsWhitelist
-			}()
+			o := newOptions()
 
 			// A valid proxy-registry context, so only the plugin rule fires.
-			pullflags.ProxyRegistry = true
-			pullflags.PlatformConstraintString = "^1.64.0"
-			pullflags.NoModules = true
-			pullflags.PluginsWhitelist = tt.pluginsWhitelist
+			o.ProxyRegistry = true
+			o.PlatformConstraintString = "^1.64.0"
+			o.NoModules = true
+			o.PluginsWhitelist = tt.pluginsWhitelist
 
-			err := validateProxyRegistryFlag()
+			err := o.validateProxyRegistryFlag()
 
 			if tt.expectError {
 				require.Error(t, err)
@@ -764,25 +681,14 @@ func TestValidationResolveModuleFlags(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Snapshot global state — these flags are package-level.
-			originals := struct {
-				noModules        bool
-				modulesWhitelist []string
-			}{
-				noModules:        pullflags.NoModules,
-				modulesWhitelist: pullflags.ModulesWhitelist,
-			}
-			defer func() {
-				pullflags.NoModules = originals.noModules
-				pullflags.ModulesWhitelist = originals.modulesWhitelist
-			}()
+			o := newOptions()
 
-			pullflags.NoModules = tt.noModules
-			pullflags.ModulesWhitelist = tt.modulesWhitelist
+			o.NoModules = tt.noModules
+			o.ModulesWhitelist = tt.modulesWhitelist
 
-			resolveModuleFlags()
+			o.resolveModuleFlags()
 
-			assert.Equal(t, tt.expectedNoModules, pullflags.NoModules)
+			assert.Equal(t, tt.expectedNoModules, o.NoModules)
 		})
 	}
 }
@@ -804,22 +710,12 @@ func TestValidationValidatePluginFlags(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			originals := struct {
-				onlyExtraImages  bool
-				pluginsWhitelist []string
-			}{
-				onlyExtraImages:  pullflags.OnlyExtraImages,
-				pluginsWhitelist: pullflags.PluginsWhitelist,
-			}
-			defer func() {
-				pullflags.OnlyExtraImages = originals.onlyExtraImages
-				pullflags.PluginsWhitelist = originals.pluginsWhitelist
-			}()
+			o := newOptions()
 
-			pullflags.OnlyExtraImages = tt.onlyExtraImages
-			pullflags.PluginsWhitelist = tt.pluginsWhitelist
+			o.OnlyExtraImages = tt.onlyExtraImages
+			o.PluginsWhitelist = tt.pluginsWhitelist
 
-			err := validatePluginFlags()
+			err := o.validatePluginFlags()
 
 			if tt.expectError {
 				require.Error(t, err)
@@ -832,6 +728,7 @@ func TestValidationValidatePluginFlags(t *testing.T) {
 }
 
 func TestValidationValidateChunkSizeFlag(t *testing.T) {
+	o := newOptions()
 	tests := []struct {
 		name        string
 		chunkSize   int64
@@ -866,11 +763,9 @@ func TestValidationValidateChunkSizeFlag(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			original := pullflags.ImagesBundleChunkSizeGB
-			defer func() { pullflags.ImagesBundleChunkSizeGB = original }()
 
-			pullflags.ImagesBundleChunkSizeGB = tt.chunkSize
-			err := validateChunkSizeFlag()
+			o.ImagesBundleChunkSizeGB = tt.chunkSize
+			err := o.validateChunkSizeFlag()
 
 			if tt.expectError {
 				assert.Error(t, err)
@@ -882,6 +777,7 @@ func TestValidationValidateChunkSizeFlag(t *testing.T) {
 }
 
 func TestValidationValidateTmpPath(t *testing.T) {
+	o := newOptions()
 	tempDir := t.TempDir()
 
 	tests := []struct {
@@ -912,26 +808,19 @@ func TestValidationValidateTmpPath(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			originalTempDir := pullflags.TempDir
-			originalImagesBundlePath := pullflags.ImagesBundlePath
 
-			defer func() {
-				pullflags.TempDir = originalTempDir
-				pullflags.ImagesBundlePath = originalImagesBundlePath
-			}()
+			o.TempDir = tt.tempDir
+			o.ImagesBundlePath = tt.bundlePath
 
-			pullflags.TempDir = tt.tempDir
-			pullflags.ImagesBundlePath = tt.bundlePath
-
-			err := validateTmpPath([]string{tt.tempDir})
+			err := o.validateTmpPath([]string{tt.tempDir})
 
 			if tt.expectError {
 				assert.Error(t, err)
 			} else {
 				assert.NoError(t, err)
-				assert.NotEmpty(t, pullflags.TempDir)
+				assert.NotEmpty(t, o.TempDir)
 				// Check that directory was created
-				_, err := os.Stat(pullflags.TempDir)
+				_, err := os.Stat(o.TempDir)
 				assert.NoError(t, err)
 			}
 		})

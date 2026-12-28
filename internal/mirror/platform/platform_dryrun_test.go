@@ -24,6 +24,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	upfake "github.com/deckhouse/deckhouse/pkg/registry/fake"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -145,4 +147,22 @@ func TestPlatformDownloadList_FilledCorrectly(t *testing.T) {
 	assert.NotContains(t, svc.downloadList.DeckhouseInstall,
 		path.Join(rootURL, internal.InstallSegment)+":stable",
 		"DeckhouseInstall map must not carry channel aliases")
+}
+
+func TestDryRunInstallerUsesFlattenedMetadata(t *testing.T) {
+	const root = "example.invalid/team"
+	const tag = "v1.0.0"
+	reg := upfake.NewRegistry(root)
+	img := upfake.NewImageBuilder().
+		WithFile("./"+imagesTagsFile, `{"group":{"image":"component-tag"}}`).
+		WithFile(imagesDigestsFile, `{"group":{"image":"obsolete"}}`).MustBuild()
+	reg.MustAddImage("install", tag, img)
+	svc := &Service{
+		deckhouseService: registryservice.NewDeckhouseService(upfake.NewClient(reg), dkplog.NewNop()),
+		userLogger:       log.NewSLogger(slog.LevelWarn),
+		downloadList:     NewImageDownloadList(root),
+	}
+	require.NoError(t, svc.pullDeckhousePlatformDryRun(t.Context(), []string{tag}))
+	require.Contains(t, svc.downloadList.Deckhouse, root+":component-tag")
+	require.NotContains(t, svc.downloadList.Deckhouse, root+"@obsolete")
 }

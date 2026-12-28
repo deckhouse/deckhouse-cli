@@ -29,7 +29,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/api/v1alpha1"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/images"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/oci/images"
 	"github.com/deckhouse/deckhouse-cli/pkg/registry/image"
 )
 

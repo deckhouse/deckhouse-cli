@@ -20,9 +20,12 @@ import (
 	"context"
 	"fmt"
 	"time"
-
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/operations/params"
 )
+
+type Logger interface {
+	Infof(format string, args ...any)
+	InfoLn(args ...any)
+}
 
 type Task interface {
 	Do(ctx context.Context, retryCount uint) error
@@ -32,17 +35,17 @@ type Task interface {
 
 // RunTask runs task until it succeeds or runs out of retries.
 // It logs name before every attempt.
-func RunTask(ctx context.Context, logger params.Logger, name string, task Task) error {
+func RunTask(ctx context.Context, logger Logger, name string, task Task) error {
 	return runTaskWithContext(ctx, logger, name, task, true)
 }
 
 // RunQuietTask is RunTask that logs only the retries.
 // Use it for many small tasks when the caller reports the progress itself.
-func RunQuietTask(ctx context.Context, logger params.Logger, name string, task Task) error {
+func RunQuietTask(ctx context.Context, logger Logger, name string, task Task) error {
 	return runTaskWithContext(ctx, logger, name, task, false)
 }
 
-func runTaskWithContext(ctx context.Context, logger params.Logger, name string, task Task, logAttempts bool) error {
+func runTaskWithContext(ctx context.Context, logger Logger, name string, task Task, logAttempts bool) error {
 	restarts := uint(0)
 
 	var lastErr error

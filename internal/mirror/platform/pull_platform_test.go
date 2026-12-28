@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/selection"
+
 	"github.com/Masterminds/semver/v3"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/stretchr/testify/assert"
@@ -20,8 +22,7 @@ import (
 
 	"github.com/deckhouse/deckhouse-cli/internal"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/bundle"
-	mlayouts "github.com/deckhouse/deckhouse-cli/internal/mirror/layouts"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/modules"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/oci"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/log"
 	"github.com/deckhouse/deckhouse-cli/pkg"
 	localfake "github.com/deckhouse/deckhouse-cli/pkg/fake"
@@ -37,10 +38,10 @@ const stubRootURL = "registry.deckhouse.ru/deckhouse/fe"
 // newDryRunService builds a Service in DryRun mode backed by stubClient.
 // layout and pullerService are intentionally nil — DryRun never uses them.
 func newDryRunService(
-stubClient localreg.Client,
-options *Options,
-logger *dkplog.Logger,
-userLogger *log.SLogger,
+	stubClient localreg.Client,
+	options *Options,
+	logger *dkplog.Logger,
+	userLogger *log.SLogger,
 ) *Service {
 	if options == nil {
 		options = &Options{}
@@ -358,21 +359,21 @@ func TestPullPlatform_DryRun_SemverTag_PopulatesDownloadList(t *testing.T) {
 	rootURL := stubRootURL
 	// Version tag must appear in every image set.
 	assert.Contains(t, svc.downloadList.Deckhouse, rootURL+":v1.69.0",
-"expected Deckhouse entry for requested version")
+		"expected Deckhouse entry for requested version")
 	assert.Contains(t, svc.downloadList.DeckhouseInstall, rootURL+"/install:v1.69.0",
-"expected installer entry for requested version")
+		"expected installer entry for requested version")
 	assert.Contains(t, svc.downloadList.DeckhouseInstallStandalone, rootURL+"/install-standalone:v1.69.0",
-"expected standalone installer entry for requested version")
+		"expected standalone installer entry for requested version")
 	// Only release-channel:<channel> is DOWNLOADED. The main Deckhouse and
 	// install repos get their channel tags later, by re-tagging the version
 	// image they already hold (propagateChannelAliases), so nothing extra may
 	// appear in the download list here.
 	assert.Contains(t, svc.downloadList.DeckhouseReleaseChannel, rootURL+"/release-channel:stable",
-"expected release-channel alias for matched channel")
+		"expected release-channel alias for matched channel")
 	assert.NotContains(t, svc.downloadList.Deckhouse, rootURL+":stable",
-"channel aliases must not be downloaded from the main Deckhouse repo")
+		"channel aliases must not be downloaded from the main Deckhouse repo")
 	assert.NotContains(t, svc.downloadList.DeckhouseInstall, rootURL+"/install:stable",
-"channel aliases must not be downloaded from the install repo")
+		"channel aliases must not be downloaded from the install repo")
 	// Other versions must NOT appear.
 	assert.NotContains(t, svc.downloadList.Deckhouse, rootURL+":v1.72.10")
 	assert.NotContains(t, svc.downloadList.Deckhouse, rootURL+":v1.68.0")
@@ -391,9 +392,9 @@ func TestPullPlatform_DryRun_AlphaVersionTag_MatchesAlphaChannel(t *testing.T) {
 	// alpha is an alias of v1.72.10: only release-channel:alpha is downloaded,
 	// <root>:alpha is produced later by re-tagging.
 	assert.Contains(t, svc.downloadList.DeckhouseReleaseChannel, rootURL+"/release-channel:alpha",
-"alpha alias expected in release-channel because v1.72.10 is the alpha version")
+		"alpha alias expected in release-channel because v1.72.10 is the alpha version")
 	assert.NotContains(t, svc.downloadList.Deckhouse, rootURL+":alpha",
-"channel aliases must not be downloaded from the main Deckhouse repo")
+		"channel aliases must not be downloaded from the main Deckhouse repo")
 	// Stable and rock-solid must NOT appear anywhere for this target.
 	assert.NotContains(t, svc.downloadList.Deckhouse, rootURL+":stable")
 	assert.NotContains(t, svc.downloadList.Deckhouse, rootURL+":rock-solid")
@@ -417,28 +418,28 @@ func TestPullPlatform_DryRun_ChannelTag_PopulatesVersionAndAlias(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run("channel="+tt.channel, func(t *testing.T) {
-logger := dkplog.NewLogger(dkplog.WithLevel(slog.LevelWarn))
-userLogger := log.NewSLogger(slog.LevelWarn)
+			logger := dkplog.NewLogger(dkplog.WithLevel(slog.LevelWarn))
+			userLogger := log.NewSLogger(slog.LevelWarn)
 
-svc := newDryRunService(localfake.NewRegistryClientStub(), &Options{TargetTag: tt.channel}, logger, userLogger)
+			svc := newDryRunService(localfake.NewRegistryClientStub(), &Options{TargetTag: tt.channel}, logger, userLogger)
 			err := svc.PullPlatform(context.Background())
 			require.NoError(t, err)
 
 			rootURL := stubRootURL
 			assert.Contains(t, svc.downloadList.Deckhouse, rootURL+":"+tt.expectedSemver,
-"semver entry expected for channel %s", tt.channel)
+				"semver entry expected for channel %s", tt.channel)
 			// The channel alias must live only in release-channel, not in <root>.
 			assert.Contains(t, svc.downloadList.DeckhouseReleaseChannel,
 				rootURL+"/release-channel:"+tt.channel,
-"release-channel alias entry expected for channel %s", tt.channel)
+				"release-channel alias entry expected for channel %s", tt.channel)
 			assert.NotContains(t, svc.downloadList.Deckhouse, rootURL+":"+tt.channel,
-"channel aliases must not be downloaded from the main Deckhouse repo")
+				"channel aliases must not be downloaded from the main Deckhouse repo")
 			assert.NotContains(t, svc.downloadList.DeckhouseInstall,
 				rootURL+"/install:"+tt.channel,
-"channel aliases must not be downloaded from the install repo")
+				"channel aliases must not be downloaded from the install repo")
 			// Exactly the single semver tag should be in Deckhouse.
 			assert.Len(t, svc.downloadList.Deckhouse, 1,
-"only the matched version should be in Deckhouse")
+				"only the matched version should be in Deckhouse")
 		})
 	}
 }
@@ -459,7 +460,7 @@ func TestPullPlatform_DryRun_CustomTag_OnlyThatTagInDownloadList(t *testing.T) {
 	assert.Contains(t, svc.downloadList.DeckhouseInstallStandalone, rootURL+"/install-standalone:pr12345")
 	// No channels or semver versions should appear.
 	assert.Len(t, svc.downloadList.Deckhouse, 1,
-"only the custom tag should appear in Deckhouse list")
+		"only the custom tag should appear in Deckhouse list")
 	assert.Len(t, svc.downloadList.DeckhouseInstall, 1)
 	assert.Len(t, svc.downloadList.DeckhouseInstallStandalone, 1)
 }
@@ -594,22 +595,22 @@ func TestPullPlatform_DryRun_FullDiscovery_AllVersionsAndChannels(t *testing.T) 
 	// Every version between Rock Solid and Alpha must appear.
 	for _, ver := range []string{"v1.72.10", "v1.71.0", "v1.70.0", "v1.69.0", "v1.68.0"} {
 		assert.Contains(t, svc.downloadList.Deckhouse, rootURL+":"+ver,
-"expected version %s in Deckhouse list", ver)
+			"expected version %s in Deckhouse list", ver)
 		assert.Contains(t, svc.downloadList.DeckhouseInstall, rootURL+"/install:"+ver,
-"expected installer entry for %s", ver)
+			"expected installer entry for %s", ver)
 		assert.Contains(t, svc.downloadList.DeckhouseInstallStandalone, rootURL+"/install-standalone:"+ver,
-"expected standalone installer entry for %s", ver)
+			"expected standalone installer entry for %s", ver)
 	}
 	// Channel aliases must be confined to the release-channel layout.
 	for _, ch := range []string{"alpha", "beta", "early-access", "stable", "rock-solid"} {
 		assert.Contains(t, svc.downloadList.DeckhouseReleaseChannel,
 			rootURL+"/release-channel:"+ch,
-"expected release-channel alias for %s", ch)
+			"expected release-channel alias for %s", ch)
 		assert.NotContains(t, svc.downloadList.Deckhouse, rootURL+":"+ch,
-"Deckhouse repo must not carry channel alias %s", ch)
+			"Deckhouse repo must not carry channel alias %s", ch)
 		assert.NotContains(t, svc.downloadList.DeckhouseInstall,
 			rootURL+"/install:"+ch,
-"Deckhouse installer must not carry channel alias %s", ch)
+			"Deckhouse installer must not carry channel alias %s", ch)
 	}
 	// All image sets in <root>/<install>/<install-standalone> are semver-only.
 	assert.Len(t, svc.downloadList.Deckhouse, 5)
@@ -720,9 +721,9 @@ func TestPullPlatform_DryRun_SinceVersion_LTSOnly(t *testing.T) {
 
 // includePlatformConstraint is a tiny test helper that constructs the same
 // VersionConstraint the CLI would build out of --include-platform.
-func includePlatformConstraint(t *testing.T, expr string) modules.VersionConstraint {
+func includePlatformConstraint(t *testing.T, expr string) selection.VersionConstraint {
 	t.Helper()
-	c, err := modules.ParseVersionConstraint(expr)
+	c, err := selection.ParseVersionConstraint(expr)
 	require.NoError(t, err, "constraint %q must parse", expr)
 	return c
 }
@@ -857,92 +858,92 @@ func TestPullPlatform_DryRun_LTSRegistry_WithSemverTargetTag(t *testing.T) {
 	// ltsOnlyStub has only an LTS channel; a semver TargetTag should still work
 	// because access validation checks the tag directly (not via channels).
 	// However the stub's root repo has no tags so the check will fail.
-// Use a custom stub that has the LTS channel AND a semver tag in the root repo.
-reg := upfake.NewRegistry(stubRootURL)
+	// Use a custom stub that has the LTS channel AND a semver tag in the root repo.
+	reg := upfake.NewRegistry(stubRootURL)
 
-img := upfake.NewImageBuilder().
-WithFile("version.json", `{"version":"v1.68.0"}`).
-WithFile("deckhouse/candi/images_digests.json", `{}`).
-MustBuild()
-reg.MustAddImage("release-channel", "lts", img)
-reg.MustAddImage("", "v1.68.0", img)
-reg.MustAddImage("install", "v1.68.0", img)
-reg.MustAddImage("install-standalone", "v1.68.0", img)
+	img := upfake.NewImageBuilder().
+		WithFile("version.json", `{"version":"v1.68.0"}`).
+		WithFile("deckhouse/candi/images_digests.json", `{}`).
+		MustBuild()
+	reg.MustAddImage("release-channel", "lts", img)
+	reg.MustAddImage("", "v1.68.0", img)
+	reg.MustAddImage("install", "v1.68.0", img)
+	reg.MustAddImage("install-standalone", "v1.68.0", img)
 
-client := pkgclient.Adapt(upfake.NewClient(reg))
-logger := dkplog.NewLogger(dkplog.WithLevel(slog.LevelWarn))
-userLogger := log.NewSLogger(slog.LevelWarn)
+	client := pkgclient.Adapt(upfake.NewClient(reg))
+	logger := dkplog.NewLogger(dkplog.WithLevel(slog.LevelWarn))
+	userLogger := log.NewSLogger(slog.LevelWarn)
 
-svc := newDryRunService(client, &Options{TargetTag: "v1.68.0"}, logger, userLogger)
-err := svc.PullPlatform(context.Background())
-require.NoError(t, err)
+	svc := newDryRunService(client, &Options{TargetTag: "v1.68.0"}, logger, userLogger)
+	err := svc.PullPlatform(context.Background())
+	require.NoError(t, err)
 
-assert.Contains(t, svc.downloadList.Deckhouse, stubRootURL+":v1.68.0")
+	assert.Contains(t, svc.downloadList.Deckhouse, stubRootURL+":v1.68.0")
 }
 
 // ---- ReleaseChannel download list ----
 
 func TestPullPlatform_DryRun_FullDiscovery_ReleaseChannelListPopulated(t *testing.T) {
-logger := dkplog.NewLogger(dkplog.WithLevel(slog.LevelWarn))
-userLogger := log.NewSLogger(slog.LevelWarn)
+	logger := dkplog.NewLogger(dkplog.WithLevel(slog.LevelWarn))
+	userLogger := log.NewSLogger(slog.LevelWarn)
 
-svc := newDryRunService(localfake.NewRegistryClientStub(), nil, logger, userLogger)
-err := svc.PullPlatform(context.Background())
-require.NoError(t, err)
+	svc := newDryRunService(localfake.NewRegistryClientStub(), nil, logger, userLogger)
+	err := svc.PullPlatform(context.Background())
+	require.NoError(t, err)
 
-rootURL := stubRootURL
-// Version-tagged release-channel entries from FillDeckhouseImages.
-for _, ver := range []string{"v1.72.10", "v1.71.0", "v1.70.0", "v1.69.0", "v1.68.0"} {
-assert.Contains(t, svc.downloadList.DeckhouseReleaseChannel,
-rootURL+"/release-channel:"+ver,
-"expected release-channel entry for version %s", ver)
-}
-// Channel-tagged entries from FillForChannels.
-for _, ch := range []string{"alpha", "beta", "early-access", "stable", "rock-solid"} {
-assert.Contains(t, svc.downloadList.DeckhouseReleaseChannel,
-rootURL+"/release-channel:"+ch,
-"expected release-channel entry for channel %s", ch)
-}
+	rootURL := stubRootURL
+	// Version-tagged release-channel entries from FillDeckhouseImages.
+	for _, ver := range []string{"v1.72.10", "v1.71.0", "v1.70.0", "v1.69.0", "v1.68.0"} {
+		assert.Contains(t, svc.downloadList.DeckhouseReleaseChannel,
+			rootURL+"/release-channel:"+ver,
+			"expected release-channel entry for version %s", ver)
+	}
+	// Channel-tagged entries from FillForChannels.
+	for _, ch := range []string{"alpha", "beta", "early-access", "stable", "rock-solid"} {
+		assert.Contains(t, svc.downloadList.DeckhouseReleaseChannel,
+			rootURL+"/release-channel:"+ch,
+			"expected release-channel entry for channel %s", ch)
+	}
 }
 
 func TestPullPlatform_DryRun_SemverTag_ReleaseChannelListContainsVersionAndChannel(t *testing.T) {
-logger := dkplog.NewLogger(dkplog.WithLevel(slog.LevelWarn))
-userLogger := log.NewSLogger(slog.LevelWarn)
+	logger := dkplog.NewLogger(dkplog.WithLevel(slog.LevelWarn))
+	userLogger := log.NewSLogger(slog.LevelWarn)
 
-svc := newDryRunService(localfake.NewRegistryClientStub(), &Options{TargetTag: "v1.69.0"}, logger, userLogger)
-err := svc.PullPlatform(context.Background())
-require.NoError(t, err)
+	svc := newDryRunService(localfake.NewRegistryClientStub(), &Options{TargetTag: "v1.69.0"}, logger, userLogger)
+	err := svc.PullPlatform(context.Background())
+	require.NoError(t, err)
 
-rootURL := stubRootURL
-assert.Contains(t, svc.downloadList.DeckhouseReleaseChannel, rootURL+"/release-channel:v1.69.0")
-assert.Contains(t, svc.downloadList.DeckhouseReleaseChannel, rootURL+"/release-channel:stable")
+	rootURL := stubRootURL
+	assert.Contains(t, svc.downloadList.DeckhouseReleaseChannel, rootURL+"/release-channel:v1.69.0")
+	assert.Contains(t, svc.downloadList.DeckhouseReleaseChannel, rootURL+"/release-channel:stable")
 }
 
 // ---- Multiple TargetTag: custom + semver combined ----
 
 func TestPullPlatform_DryRun_AllSemverTags_HaveInstallerEntries(t *testing.T) {
-// Confirm that every version pulled also appears in both installer lists.
-logger := dkplog.NewLogger(dkplog.WithLevel(slog.LevelWarn))
-userLogger := log.NewSLogger(slog.LevelWarn)
+	// Confirm that every version pulled also appears in both installer lists.
+	logger := dkplog.NewLogger(dkplog.WithLevel(slog.LevelWarn))
+	userLogger := log.NewSLogger(slog.LevelWarn)
 
-svc := newDryRunService(localfake.NewRegistryClientStub(), nil, logger, userLogger)
-err := svc.PullPlatform(context.Background())
-require.NoError(t, err)
+	svc := newDryRunService(localfake.NewRegistryClientStub(), nil, logger, userLogger)
+	err := svc.PullPlatform(context.Background())
+	require.NoError(t, err)
 
-rootURL := stubRootURL
-for deckhouseKey := range svc.downloadList.Deckhouse {
-// Extract the tag part after the last ":"
-tag := deckhouseKey[len(rootURL)+1:]
-v, parseErr := semver.NewVersion(tag)
-if parseErr != nil {
-// Not a semver tag (e.g. channel alias) — skip installer-standalone check.
-continue
-}
-vTag := "v" + v.String()
-assert.Contains(t, svc.downloadList.DeckhouseInstallStandalone,
-rootURL+"/install-standalone:"+vTag,
-"standalone installer must have entry for semver version %s", vTag)
-}
+	rootURL := stubRootURL
+	for deckhouseKey := range svc.downloadList.Deckhouse {
+		// Extract the tag part after the last ":"
+		tag := deckhouseKey[len(rootURL)+1:]
+		v, parseErr := semver.NewVersion(tag)
+		if parseErr != nil {
+			// Not a semver tag (e.g. channel alias) — skip installer-standalone check.
+			continue
+		}
+		vTag := "v" + v.String()
+		assert.Contains(t, svc.downloadList.DeckhouseInstallStandalone,
+			rootURL+"/install-standalone:"+vTag,
+			"standalone installer must have entry for semver version %s", vTag)
+	}
 }
 
 // ---- Channel alias propagation (regression for d8 mirror pull → push → pull) ----
@@ -1189,7 +1190,7 @@ func TestPullPlatform_LTSPull_ChannelAliasesLandInInstallRepo(t *testing.T) {
 	// 1. release-channel MUST carry every default channel alias.
 	releaseChannelPath := layout.Path(filepath.Join(unpackDir, internal.ReleaseChannelSegment))
 	for _, ch := range internal.GetAllDefaultReleaseChannels() {
-		_, err := mlayouts.FindImageDescriptorByTag(releaseChannelPath, ch)
+		_, err := oci.FindImageDescriptorByTag(releaseChannelPath, ch)
 		assert.NoErrorf(t, err,
 			"DeckhouseReleaseChannel layout must contain alias for channel %q after pull with --deckhouse-tag=lts",
 			ch)
@@ -1199,11 +1200,11 @@ func TestPullPlatform_LTSPull_ChannelAliasesLandInInstallRepo(t *testing.T) {
 	//    pointing at the same manifest as the version tag it aliases.
 	installPath := layout.Path(filepath.Join(unpackDir, internal.InstallSegment))
 
-	versionDescriptor, err := mlayouts.FindImageDescriptorByTag(installPath, ver)
+	versionDescriptor, err := oci.FindImageDescriptorByTag(installPath, ver)
 	require.NoErrorf(t, err, "DeckhouseInstall layout must contain the version tag %q", ver)
 
 	for _, ch := range internal.GetAllDefaultReleaseChannels() {
-		channelDescriptor, err := mlayouts.FindImageDescriptorByTag(installPath, ch)
+		channelDescriptor, err := oci.FindImageDescriptorByTag(installPath, ch)
 		if !assert.NoErrorf(t, err,
 			"DeckhouseInstall layout must contain channel alias %q so that <repo>/install:%s resolves after push",
 			ch, ch) {
@@ -1228,7 +1229,7 @@ func TestPullPlatform_LTSPull_ChannelAliasesLandInInstallRepo(t *testing.T) {
 	}
 	for _, target := range unaliasedLayouts {
 		for _, ch := range internal.GetAllDefaultReleaseChannels() {
-			_, err := mlayouts.FindImageDescriptorByTag(target.layoutPath, ch)
+			_, err := oci.FindImageDescriptorByTag(target.layoutPath, ch)
 			assert.Errorf(t, err,
 				"%s layout must NOT contain channel alias %q (only install is aliased)",
 				target.name, ch)
@@ -1312,9 +1313,9 @@ func buildRegistryFromUnpackedBundle(t *testing.T, root string) localreg.Client 
 
 	// Map of relative-path (segment) → set of tags. Empty segment means root.
 	segments := map[string]layout.Path{
-		"":                             layout.Path(root),
-		internal.ReleaseChannelSegment: layout.Path(filepath.Join(root, internal.ReleaseChannelSegment)),
-		internal.InstallSegment:        layout.Path(filepath.Join(root, internal.InstallSegment)),
+		"":                                layout.Path(root),
+		internal.ReleaseChannelSegment:    layout.Path(filepath.Join(root, internal.ReleaseChannelSegment)),
+		internal.InstallSegment:           layout.Path(filepath.Join(root, internal.InstallSegment)),
 		internal.InstallStandaloneSegment: layout.Path(filepath.Join(root, internal.InstallStandaloneSegment)),
 	}
 
@@ -1419,10 +1420,10 @@ func TestPullPlatform_FullDiscovery_ChannelAliasesLandInInstallRepo(t *testing.T
 	installPath := layout.Path(filepath.Join(unpackDir, internal.InstallSegment))
 
 	for channel, ver := range channelVersions {
-		versionDescriptor, err := mlayouts.FindImageDescriptorByTag(installPath, ver)
+		versionDescriptor, err := oci.FindImageDescriptorByTag(installPath, ver)
 		require.NoErrorf(t, err, "DeckhouseInstall layout must contain version tag %q", ver)
 
-		channelDescriptor, err := mlayouts.FindImageDescriptorByTag(installPath, channel)
+		channelDescriptor, err := oci.FindImageDescriptorByTag(installPath, channel)
 		if !assert.NoErrorf(t, err,
 			"DeckhouseInstall layout must contain channel alias %q so that <repo>/install:%s resolves after push",
 			channel, channel) {
@@ -1448,7 +1449,7 @@ func TestPullPlatform_FullDiscovery_ChannelAliasesLandInInstallRepo(t *testing.T
 	}
 	for _, target := range unaliasedLayouts {
 		for channel := range channelVersions {
-			_, err := mlayouts.FindImageDescriptorByTag(target.layoutPath, channel)
+			_, err := oci.FindImageDescriptorByTag(target.layoutPath, channel)
 			assert.Errorf(t, err,
 				"%s layout must NOT contain channel alias %q (only install is aliased)",
 				target.name, channel)

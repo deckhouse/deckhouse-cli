@@ -19,7 +19,7 @@ package dist
 import (
 	dkplog "github.com/deckhouse/deckhouse/pkg/log"
 
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/modules"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/selection"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/log"
 	regimage "github.com/deckhouse/deckhouse-cli/pkg/registry/image"
 	registryservice "github.com/deckhouse/deckhouse-cli/pkg/registry/service"
@@ -32,7 +32,7 @@ type Options struct {
 	CLITag string
 	// Filter carries --include-plugin expressions (whitelist, additive to the
 	// module-driven auto-selection). May be nil.
-	Filter *modules.Filter
+	Filter *selection.Filter
 	// Builtins are d8 built-in command names that satisfy a same-named plugin
 	// dependency by presence (never pulled).
 	Builtins map[string]struct{}
@@ -40,7 +40,7 @@ type Options struct {
 	BundleDir string
 	// BundleChunkSize is the max size of bundle chunks in bytes (0 = no chunking).
 	BundleChunkSize int64
-	// DryRun prints the pull plan without downloading any image blobs.
+	// DryRun previews the selection without writing a bundle. Metadata reads are allowed.
 	DryRun bool
 	// ProxyRegistry means the registry serves no catalog: auto-selection is
 	// impossible, only explicit exact pins are resolved.

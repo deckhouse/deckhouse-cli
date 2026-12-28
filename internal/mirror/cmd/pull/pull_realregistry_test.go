@@ -24,8 +24,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	pullflags "github.com/deckhouse/deckhouse-cli/internal/mirror/cmd/pull/flags"
 )
 
 // TestDryRunRealRegistry is an integration smoke-test that hits a real Deckhouse
@@ -38,6 +36,7 @@ import (
 //	D8_TEST_LICENSE_TOKEN=<token> \
 //	go test ./internal/mirror/cmd/pull/ -run TestDryRunRealRegistry -v -timeout 300s
 func TestDryRunRealRegistry(t *testing.T) {
+	o := newOptions()
 	registry := os.Getenv("D8_TEST_REGISTRY")
 	licenseToken := os.Getenv("D8_TEST_LICENSE_TOKEN")
 	if registry == "" || licenseToken == "" {
@@ -47,28 +46,24 @@ func TestDryRunRealRegistry(t *testing.T) {
 	bundleDir := t.TempDir()
 	tmpDir := t.TempDir()
 
-	cmd := NewCommand()
-	defer saveFlagsAndRestore(t)()
-
-	pullflags.ImagesBundlePath = bundleDir
-	pullflags.TempDir = tmpDir
-	pullflags.SourceRegistryRepo = registry
-	pullflags.DeckhouseLicenseToken = licenseToken
-	pullflags.DeckhouseTag = "v1.69.0"
-	pullflags.InstallerTag = "v1.69.0"
-	pullflags.NoPlatform = false
-	pullflags.NoSecurityDB = true
-	pullflags.NoModules = true
-	pullflags.NoInstaller = false
-	pullflags.DryRun = true
-	pullflags.DoGOSTDigest = false
-	pullflags.NoPullResume = true
-	pullflags.SkipVexImages = true
+	o.ImagesBundlePath = bundleDir
+	o.TempDir = tmpDir
+	o.SourceRegistryRepo = registry
+	o.DeckhouseLicenseToken = licenseToken
+	o.DeckhouseTag = "v1.69.0"
+	o.InstallerTag = "v1.69.0"
+	o.NoPlatform = false
+	o.NoSecurityDB = true
+	o.NoModules = true
+	o.NoInstaller = false
+	o.DryRun = true
+	o.DoGOSTDigest = false
+	o.NoPullResume = true
+	o.SkipVexImages = true
 
 	ctx := context.Background()
-	cmd.SetContext(ctx)
 
-	puller := NewPuller(cmd)
+	puller := o.newPuller()
 	err := puller.Execute(ctx)
 	require.NoError(t, err, "dry-run against real registry must succeed")
 

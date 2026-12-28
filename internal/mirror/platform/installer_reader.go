@@ -48,7 +48,7 @@ func (rr *deckhouseInstallerReader) untarMetadata(rc io.Reader) error {
 			return fmt.Errorf("read metadata archive entry: %w", err)
 		}
 
-		switch filepath.ToSlash(hdr.Name) {
+		switch filepath.ToSlash(filepath.Clean(hdr.Name)) {
 		case imagesDigestsFile:
 			_, err = io.Copy(rr.imageDigestsReader, tr)
 			if err != nil {

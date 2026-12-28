@@ -26,31 +26,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/archive"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/stretchr/testify/require"
 )
-
-func TestTarEntryNameWindows(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("Windows path semantics")
-	}
-
-	for _, root := range []string{"E:\\tmp", "E:\\\\tmp", "E:/tmp\\", "E:\\", "\\\\server\\share\\", "\\\\server\\share\\tmp"} {
-		t.Run(root, func(t *testing.T) {
-			path := filepath.Join(root, "trivy-bdu", "index.json")
-			name, err := tarEntryName(root, path, "security")
-			require.NoError(t, err)
-			require.Equal(t, "security/trivy-bdu/index.json", name)
-		})
-	}
-
-	_, err := tarEntryName("E:\\tmp", "D:\\tmp\\index.json", "")
-	require.Error(t, err)
-}
 
 func TestPackRelativeNames(t *testing.T) {
 	for _, root := range []string{"work/security", "work//security", "work/security/", "./work/security", "."} {
@@ -62,7 +45,7 @@ func TestPackRelativeNames(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "index.json"), []byte(`{"schemaVersion":2,"manifests":[]}`), 0o600))
 
 			var buf bytes.Buffer
-			require.NoError(t, PackOCI(t.Context(), &buf, PackSource{Dir: root, Prefix: "security"}))
+			require.NoError(t, PackOCI(t.Context(), &buf, archive.Source{Dir: root, Prefix: "security"}))
 			reader := tar.NewReader(&buf)
 			var names []string
 			for {
@@ -76,18 +59,6 @@ func TestPackRelativeNames(t *testing.T) {
 			require.ElementsMatch(t, []string{"security/trivy-bdu/index.json", "security/trivy-bdu/oci-layout"}, names)
 		})
 	}
-}
-
-func TestPackRejectsOutsideSource(t *testing.T) {
-	dir := t.TempDir()
-	outside := filepath.Join(dir, "outside")
-	require.NoError(t, os.WriteFile(outside, nil, 0o600))
-	info, err := os.Stat(outside)
-	require.NoError(t, err)
-
-	write := packFuncWithPrefix(t.Context(), filepath.Join(dir, "source"), "", nil, tar.NewWriter(io.Discard))
-	require.ErrorContains(t, write(outside, info, nil), "outside source directory")
-	require.FileExists(t, outside)
 }
 
 func TestBundlePackingAndUnpacking(t *testing.T) {
@@ -110,7 +81,7 @@ func TestBundlePackingAndUnpacking(t *testing.T) {
 
 	tarFile, err := os.Create(tarBundlePath)
 	require.NoError(t, err)
-	err = Pack(context.TODO(), packFromDir, tarFile)
+	err = archive.Pack(context.TODO(), packFromDir, tarFile)
 	require.NoError(t, tarFile.Sync())
 	require.NoError(t, tarFile.Close())
 
@@ -224,37 +195,6 @@ func TestUnpackRejectsCorruptArchive(t *testing.T) {
 
 	err := Unpack(context.TODO(), bytes.NewReader(garbage), t.TempDir(), "module-broken")
 	require.Error(t, err)
-}
-
-func TestSafeJoin(t *testing.T) {
-	root := filepath.Join("base", "root")
-
-	tests := []struct {
-		give    string
-		want    string
-		wantErr bool
-	}{
-		{give: "a/b", want: filepath.Join(root, "a", "b")},
-		{give: "dir/foo..bar", want: filepath.Join(root, "dir", "foo..bar")},
-		{give: "a/../b", want: filepath.Join(root, "b")},
-		{give: "/abs/x", want: filepath.Join(root, "abs", "x")},
-		{give: "..", wantErr: true},
-		{give: "../x", wantErr: true},
-		{give: "a/../../x", wantErr: true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.give, func(t *testing.T) {
-			got, err := safeJoin(root, tt.give)
-			if tt.wantErr {
-				require.Error(t, err)
-				return
-			}
-
-			require.NoError(t, err)
-			require.Equal(t, tt.want, got)
-		})
-	}
 }
 
 func TestMergeIndexJSON(t *testing.T) {

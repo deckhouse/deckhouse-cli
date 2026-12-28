@@ -35,7 +35,7 @@ import (
 
 	"github.com/deckhouse/deckhouse-cli/internal"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/errmatch"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/modules"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/selection"
 	"github.com/deckhouse/deckhouse-cli/pkg/diagnostic"
 )
 
@@ -396,7 +396,7 @@ func Diagnose(err error) *diagnostic.HelpfulError {
 // ending with '@' is the entry the parser rejected and is quoted back to the
 // user; without it the caller falls through to its own error.
 func DiagnoseConstraintParseError(err error, flagName string, rawValues ...string) *diagnostic.HelpfulError {
-	if !errors.Is(err, modules.ErrEmptyConstraint) {
+	if !errors.Is(err, selection.ErrEmptyConstraint) {
 		return nil
 	}
 

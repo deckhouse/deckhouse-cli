@@ -22,7 +22,7 @@ import (
 	"github.com/Masterminds/semver/v3"
 
 	"github.com/deckhouse/deckhouse-cli/internal"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/modules"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/selection"
 )
 
 // Key vocabulary of the package's maps. Aliases (not defined types) keep
@@ -58,7 +58,7 @@ type ResolveInput struct {
 	PlatformVersions []*semver.Version
 	// Filter carries --include-plugin expressions. Explicit picks are
 	// additive: they are pulled on top of the module-driven selection.
-	Filter *modules.Filter
+	Filter *selection.Filter
 	// Builtins are d8 built-in command names (e.g. delivery-kit, package)
 	// that satisfy a same-named plugin dependency by presence, so such a
 	// dependency never blocks the bundle. The plugin is still mirrored when

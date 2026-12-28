@@ -24,21 +24,22 @@ import (
 	"github.com/fatih/color"
 	"github.com/stretchr/testify/require"
 
-	"github.com/deckhouse/deckhouse-cli/internal/mirror"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/bundle"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/pull"
 )
 
 func TestRenderPullSummary(t *testing.T) {
 	// Make the bold header deterministic across TTY/non-TTY test runs.
 	color.NoColor = true
 
-	manyModules := make([]mirror.ModuleStat, 0, 20)
+	manyModules := make([]pull.ModuleStat, 0, 20)
 	for i := range 20 {
-		manyModules = append(manyModules, mirror.ModuleStat{Name: "mod" + string(rune('a'+i)), Images: i + 1})
+		manyModules = append(manyModules, pull.ModuleStat{Name: "mod" + string(rune('a'+i)), Images: i + 1})
 	}
 
 	tests := []struct {
 		name         string
-		summary      *mirror.PullSummary
+		summary      *pull.Summary
 		verbose      bool
 		contains     []string
 		notContains  []string
@@ -46,29 +47,29 @@ func TestRenderPullSummary(t *testing.T) {
 	}{
 		{
 			name: "real pull verbose lists modules and packages",
-			summary: &mirror.PullSummary{
+			summary: &pull.Summary{
 				Elapsed:   14*time.Minute + 32*time.Second,
-				Platform:  mirror.ComponentStats{Attempted: true, Images: 412},
-				Installer: mirror.ComponentStats{Attempted: true, Images: 3},
-				Security:  mirror.SecurityStats{Attempted: true, Available: true, Databases: 4, AvailableDatabases: 4},
-				Modules: mirror.ModulesStats{
+				Platform:  pull.ComponentStats{Attempted: true, Images: 412},
+				Installer: pull.ComponentStats{Attempted: true, Images: 3},
+				Security:  pull.SecurityStats{Attempted: true, Available: true, Databases: 4, AvailableDatabases: 4},
+				Modules: pull.ModulesStats{
 					Attempted:   true,
 					TotalImages: 100,
-					Modules: []mirror.ModuleStat{
+					Modules: []pull.ModuleStat{
 						{Name: "commander", Images: 57},
 						{Name: "console", Images: 43},
 					},
 				},
-				Packages: mirror.PackagesStats{
+				Packages: pull.PackagesStats{
 					Attempted:   true,
 					TotalImages: 30,
-					Packages: []mirror.PackageStat{
+					Packages: []pull.PackageStat{
 						{Name: "scanner", Images: 30, Versions: []string{"v1.45.2"}},
 					},
 				},
-				Bundle: mirror.BundleStats{
+				Bundle: bundle.Stats{
 					TotalBytes: 9_800_000_000,
-					Files: []mirror.BundleFile{
+					Files: []bundle.File{
 						{Name: "module-commander.tar", Bytes: 801_500_000, Chunks: 2},
 						{Name: "platform.tar", Bytes: 3_100_000_000},
 					},
@@ -94,8 +95,8 @@ func TestRenderPullSummary(t *testing.T) {
 		},
 		{
 			name: "platform releases shown on the platform line",
-			summary: &mirror.PullSummary{
-				Platform: mirror.ComponentStats{
+			summary: &pull.Summary{
+				Platform: pull.ComponentStats{
 					Attempted: true, Images: 327,
 					Versions: []string{"v1.69.0"},
 					Channels: []string{"alpha", "beta", "early-access", "stable", "rock-solid"},
@@ -111,9 +112,9 @@ func TestRenderPullSummary(t *testing.T) {
 		},
 		{
 			name: "edition shown above platform when known",
-			summary: &mirror.PullSummary{
+			summary: &pull.Summary{
 				Edition:  "ce",
-				Platform: mirror.ComponentStats{Attempted: true, Versions: []string{"v1.75.9"}, Channels: []string{"a", "b", "c", "d", "e"}},
+				Platform: pull.ComponentStats{Attempted: true, Versions: []string{"v1.75.9"}, Channels: []string{"a", "b", "c", "d", "e"}},
 			},
 			verbose: false,
 			contains: []string{
@@ -124,12 +125,12 @@ func TestRenderPullSummary(t *testing.T) {
 		},
 		{
 			name: "module versions listed per module in verbose",
-			summary: &mirror.PullSummary{
-				Modules: mirror.ModulesStats{
+			summary: &pull.Summary{
+				Modules: pull.ModulesStats{
 					Attempted:   true,
 					TotalImages: 84,
 					TotalVEX:    17,
-					Modules: []mirror.ModuleStat{
+					Modules: []pull.ModuleStat{
 						{Name: "code", Images: 84, VEX: 17, Versions: []string{"v1.10.3", "v1.9.16"}},
 					},
 				},
@@ -143,11 +144,11 @@ func TestRenderPullSummary(t *testing.T) {
 		},
 		{
 			name: "module versions are sorted newest-first by semver",
-			summary: &mirror.PullSummary{
-				Modules: mirror.ModulesStats{
+			summary: &pull.Summary{
+				Modules: pull.ModulesStats{
 					Attempted:   true,
 					TotalImages: 14,
-					Modules: []mirror.ModuleStat{
+					Modules: []pull.ModuleStat{
 						// Resolved in arbitrary order; must render sorted, newest first.
 						{Name: "code", Images: 14, Versions: []string{"v1.5.4", "v10.0.1", "v1.10.3", "v1.9.16"}},
 					},
@@ -159,11 +160,11 @@ func TestRenderPullSummary(t *testing.T) {
 		},
 		{
 			name: "default hides per-module breakdown",
-			summary: &mirror.PullSummary{
-				Modules: mirror.ModulesStats{
+			summary: &pull.Summary{
+				Modules: pull.ModulesStats{
 					Attempted:   true,
 					TotalImages: 100,
-					Modules: []mirror.ModuleStat{
+					Modules: []pull.ModuleStat{
 						{Name: "commander", Images: 57},
 						{Name: "console", Images: 43},
 					},
@@ -179,8 +180,8 @@ func TestRenderPullSummary(t *testing.T) {
 		},
 		{
 			name: "verbose lists every module without truncation",
-			summary: &mirror.PullSummary{
-				Modules: mirror.ModulesStats{
+			summary: &pull.Summary{
+				Modules: pull.ModulesStats{
 					Attempted:   true,
 					TotalImages: 210,
 					Modules:     manyModules,
@@ -196,34 +197,34 @@ func TestRenderPullSummary(t *testing.T) {
 		},
 		{
 			name: "dry-run, security unavailable",
-			summary: &mirror.PullSummary{
+			summary: &pull.Summary{
 				DryRun:    true,
 				Elapsed:   22 * time.Second,
-				Platform:  mirror.ComponentStats{Attempted: true, Images: 412},
-				Installer: mirror.ComponentStats{Attempted: true, Images: 1},
-				Security:  mirror.SecurityStats{Attempted: true, Available: false, AvailableDatabases: 4},
-				Modules: mirror.ModulesStats{
+				Platform:  pull.ComponentStats{Attempted: true, Images: 412},
+				Installer: pull.ComponentStats{Attempted: true, Images: 1},
+				Security:  pull.SecurityStats{Attempted: true, Available: false, AvailableDatabases: 4},
+				Modules: pull.ModulesStats{
 					Attempted:   true,
 					TotalImages: 356,
-					Modules:     []mirror.ModuleStat{{Name: "commander", Images: 18}},
+					Modules:     []pull.ModuleStat{{Name: "commander", Images: 18}},
 				},
 			},
 			contains: []string{
 				"Pull plan (dry-run)",
 				"not available in this edition",
-				"No images were downloaded (dry-run).",
+				"No bundle was written (dry-run). Registry metadata may have been downloaded.",
 			},
 			notContains:  []string{"Bundle artifacts", "databases", "4/4"},
 			skippedCount: -1,
 		},
 		{
 			name: "skipped categories",
-			summary: &mirror.PullSummary{
-				Platform:  mirror.ComponentStats{Skipped: true},
-				Installer: mirror.ComponentStats{Attempted: true, Images: 2},
-				Security:  mirror.SecurityStats{Skipped: true},
-				Modules:   mirror.ModulesStats{Skipped: true},
-				Packages:  mirror.PackagesStats{Skipped: true},
+			summary: &pull.Summary{
+				Platform:  pull.ComponentStats{Skipped: true},
+				Installer: pull.ComponentStats{Attempted: true, Images: 2},
+				Security:  pull.SecurityStats{Skipped: true},
+				Modules:   pull.ModulesStats{Skipped: true},
+				Packages:  pull.PackagesStats{Skipped: true},
 			},
 			contains: []string{
 				"Platform:", "Security:", "Modules:", "Packages:",
@@ -233,16 +234,16 @@ func TestRenderPullSummary(t *testing.T) {
 		},
 		{
 			name: "zero modules and packages attempted",
-			summary: &mirror.PullSummary{
-				Modules: mirror.ModulesStats{
+			summary: &pull.Summary{
+				Modules: pull.ModulesStats{
 					Attempted:   true,
 					TotalImages: 0,
-					Modules:     []mirror.ModuleStat{},
+					Modules:     []pull.ModuleStat{},
 				},
-				Packages: mirror.PackagesStats{
+				Packages: pull.PackagesStats{
 					Attempted:   true,
 					TotalImages: 0,
-					Packages:    []mirror.PackageStat{},
+					Packages:    []pull.PackageStat{},
 				},
 			},
 			contains:     []string{"Modules:    0", "Packages:   0"},
@@ -251,12 +252,12 @@ func TestRenderPullSummary(t *testing.T) {
 		},
 		{
 			name: "vex present, verbose shows per-module VEX",
-			summary: &mirror.PullSummary{
-				Modules: mirror.ModulesStats{
+			summary: &pull.Summary{
+				Modules: pull.ModulesStats{
 					Attempted:   true,
 					TotalImages: 100,
 					TotalVEX:    12,
-					Modules: []mirror.ModuleStat{
+					Modules: []pull.ModuleStat{
 						{Name: "commander", Images: 57, VEX: 12},
 						{Name: "console", Images: 43, VEX: 0},
 					},
@@ -273,12 +274,12 @@ func TestRenderPullSummary(t *testing.T) {
 		},
 		{
 			name: "vex absent omits the parenthetical",
-			summary: &mirror.PullSummary{
-				Modules: mirror.ModulesStats{
+			summary: &pull.Summary{
+				Modules: pull.ModulesStats{
 					Attempted:   true,
 					TotalImages: 100,
 					TotalVEX:    0,
-					Modules:     []mirror.ModuleStat{{Name: "commander", Images: 57}},
+					Modules:     []pull.ModuleStat{{Name: "commander", Images: 57}},
 				},
 			},
 			verbose:      true,
@@ -288,12 +289,12 @@ func TestRenderPullSummary(t *testing.T) {
 		},
 		{
 			name: "only extra images",
-			summary: &mirror.PullSummary{
-				Modules: mirror.ModulesStats{
+			summary: &pull.Summary{
+				Modules: pull.ModulesStats{
 					Attempted:       true,
 					OnlyExtraImages: true,
 					TotalImages:     12,
-					Modules:         []mirror.ModuleStat{{Name: "commander", Images: 12}},
+					Modules:         []pull.ModuleStat{{Name: "commander", Images: 12}},
 				},
 			},
 			contains:     []string{"Modules:    1", "extra images only"},
@@ -301,12 +302,12 @@ func TestRenderPullSummary(t *testing.T) {
 		},
 		{
 			name: "package versions and VEX listed per package in verbose",
-			summary: &mirror.PullSummary{
-				Packages: mirror.PackagesStats{
+			summary: &pull.Summary{
+				Packages: pull.PackagesStats{
 					Attempted:   true,
 					TotalImages: 84,
 					TotalVEX:    9,
-					Packages: []mirror.PackageStat{
+					Packages: []pull.PackageStat{
 						{Name: "scanner", Images: 60, VEX: 9, Versions: []string{"v2.1.0", "v2.0.3"}},
 						{Name: "console", Images: 24, VEX: 0, Versions: []string{"v1.45.2"}},
 					},
@@ -324,11 +325,11 @@ func TestRenderPullSummary(t *testing.T) {
 		},
 		{
 			name: "package versions are sorted newest-first by semver",
-			summary: &mirror.PullSummary{
-				Packages: mirror.PackagesStats{
+			summary: &pull.Summary{
+				Packages: pull.PackagesStats{
 					Attempted:   true,
 					TotalImages: 5,
-					Packages: []mirror.PackageStat{
+					Packages: []pull.PackageStat{
 						// Resolved in arbitrary order; must render sorted, newest first.
 						{Name: "scanner", Images: 5, Versions: []string{"v1.5.4", "v10.0.1", "v1.10.3", "v1.9.16"}},
 					},
@@ -340,12 +341,12 @@ func TestRenderPullSummary(t *testing.T) {
 		},
 		{
 			name: "only extra packages",
-			summary: &mirror.PullSummary{
-				Packages: mirror.PackagesStats{
+			summary: &pull.Summary{
+				Packages: pull.PackagesStats{
 					Attempted:       true,
 					OnlyExtraImages: true,
 					TotalImages:     8,
-					Packages:        []mirror.PackageStat{{Name: "scanner", Images: 8}},
+					Packages:        []pull.PackageStat{{Name: "scanner", Images: 8}},
 				},
 			},
 			contains:     []string{"Packages:   1", "extra images only"},
@@ -353,8 +354,8 @@ func TestRenderPullSummary(t *testing.T) {
 		},
 		{
 			name: "packages skipped while other phases never ran",
-			summary: &mirror.PullSummary{
-				Packages: mirror.PackagesStats{Skipped: true},
+			summary: &pull.Summary{
+				Packages: pull.PackagesStats{Skipped: true},
 			},
 			// Packages: skipped; the other phases are zero-valued -> "not pulled".
 			contains:     []string{"Packages:", "skipped"},
@@ -363,10 +364,10 @@ func TestRenderPullSummary(t *testing.T) {
 		},
 		{
 			name: "cancelled partial",
-			summary: &mirror.PullSummary{
+			summary: &pull.Summary{
 				Cancelled: true,
 				Elapsed:   3 * time.Minute,
-				Platform:  mirror.ComponentStats{Attempted: true, Images: 10, Versions: []string{"v1.69.0"}},
+				Platform:  pull.ComponentStats{Attempted: true, Images: 10, Versions: []string{"v1.69.0"}},
 				// Installer / Security / Modules never ran -> "not pulled".
 			},
 			contains: []string{
@@ -379,10 +380,10 @@ func TestRenderPullSummary(t *testing.T) {
 		},
 		{
 			name: "hard failure renders partial summary in failed state",
-			summary: &mirror.PullSummary{
+			summary: &pull.Summary{
 				Failed:   true,
 				Elapsed:  5 * time.Minute,
-				Platform: mirror.ComponentStats{Attempted: true, Versions: []string{"v1.69.0"}, Channels: []string{"stable"}},
+				Platform: pull.ComponentStats{Attempted: true, Versions: []string{"v1.69.0"}, Channels: []string{"stable"}},
 				// Installer / Security / Modules never ran -> "not pulled".
 			},
 			contains: []string{
@@ -396,27 +397,27 @@ func TestRenderPullSummary(t *testing.T) {
 		},
 		{
 			name: "cancelled during dry-run shows cancellation, not the dry-run footer",
-			summary: &mirror.PullSummary{
+			summary: &pull.Summary{
 				DryRun:    true,
 				Cancelled: true,
 				Elapsed:   2 * time.Second,
-				Platform:  mirror.ComponentStats{Attempted: true, Versions: []string{"v1.69.0"}},
+				Platform:  pull.ComponentStats{Attempted: true, Versions: []string{"v1.69.0"}},
 			},
 			// Ctrl+C during a dry-run sets both flags; cancellation must win the footer.
 			contains:     []string{"Pull was cancelled; the above reflects what completed."},
-			notContains:  []string{"No images were downloaded (dry-run)."},
+			notContains:  []string{"No bundle was written (dry-run). Registry metadata may have been downloaded."},
 			skippedCount: -1,
 		},
 		{
 			name: "everything skipped renders seven skipped lines and no body",
-			summary: &mirror.PullSummary{
-				Platform:     mirror.ComponentStats{Skipped: true},
-				Installer:    mirror.ComponentStats{Skipped: true},
-				Security:     mirror.SecurityStats{Skipped: true},
-				Modules:      mirror.ModulesStats{Skipped: true},
-				Packages:     mirror.PackagesStats{Skipped: true},
-				DeckhouseCLI: mirror.DeckhouseCLIStats{Skipped: true},
-				Plugins:      mirror.PluginsStats{Skipped: true},
+			summary: &pull.Summary{
+				Platform:     pull.ComponentStats{Skipped: true},
+				Installer:    pull.ComponentStats{Skipped: true},
+				Security:     pull.SecurityStats{Skipped: true},
+				Modules:      pull.ModulesStats{Skipped: true},
+				Packages:     pull.PackagesStats{Skipped: true},
+				DeckhouseCLI: pull.DeckhouseCLIStats{Skipped: true},
+				Plugins:      pull.PluginsStats{Skipped: true},
 			},
 			contains:     []string{"Platform:", "Installer:", "Security:", "Modules:", "Packages:", "d8 dist:", "d8 plugins:"},
 			notContains:  []string{"Bundle artifacts", "VEX", "not pulled"},
@@ -424,13 +425,13 @@ func TestRenderPullSummary(t *testing.T) {
 		},
 		{
 			name: "moved modules path with modules pulled is warned about",
-			summary: &mirror.PullSummary{
-				Platform: mirror.ComponentStats{Attempted: true, Versions: []string{"v1.69.0"}},
-				Modules: mirror.ModulesStats{
+			summary: &pull.Summary{
+				Platform: pull.ComponentStats{Attempted: true, Versions: []string{"v1.69.0"}},
+				Modules: pull.ModulesStats{
 					Attempted: true,
-					Modules:   []mirror.ModuleStat{{Name: "console", Images: 1}},
+					Modules:   []pull.ModuleStat{{Name: "console", Images: 1}},
 				},
-				ModulesPath: mirror.BuildModulesPathReport("registry.deckhouse.io/deckhouse/ee", "/"),
+				ModulesPath: bundle.BuildModulesPathReport("registry.deckhouse.io/deckhouse/ee", "/"),
 			},
 			verbose: false,
 			contains: []string{
@@ -444,10 +445,10 @@ func TestRenderPullSummary(t *testing.T) {
 		},
 		{
 			name: "moved modules path but no modules pulled is silent even in verbose",
-			summary: &mirror.PullSummary{
-				Platform:    mirror.ComponentStats{Attempted: true, Versions: []string{"v1.69.0"}},
-				Modules:     mirror.ModulesStats{Attempted: true, Modules: []mirror.ModuleStat{}},
-				ModulesPath: mirror.BuildModulesPathReport("registry.deckhouse.io/deckhouse/ee", "/"),
+			summary: &pull.Summary{
+				Platform:    pull.ComponentStats{Attempted: true, Versions: []string{"v1.69.0"}},
+				Modules:     pull.ModulesStats{Attempted: true, Modules: []pull.ModuleStat{}},
+				ModulesPath: bundle.BuildModulesPathReport("registry.deckhouse.io/deckhouse/ee", "/"),
 			},
 			verbose:      true,
 			notContains:  []string{"Warning", "default:", "Registry:"},
@@ -455,13 +456,13 @@ func TestRenderPullSummary(t *testing.T) {
 		},
 		{
 			name: "default modules path is silent even with modules pulled",
-			summary: &mirror.PullSummary{
-				Platform: mirror.ComponentStats{Attempted: true, Versions: []string{"v1.69.0"}},
-				Modules: mirror.ModulesStats{
+			summary: &pull.Summary{
+				Platform: pull.ComponentStats{Attempted: true, Versions: []string{"v1.69.0"}},
+				Modules: pull.ModulesStats{
 					Attempted: true,
-					Modules:   []mirror.ModuleStat{{Name: "console", Images: 1}},
+					Modules:   []pull.ModuleStat{{Name: "console", Images: 1}},
 				},
-				ModulesPath: mirror.BuildModulesPathReport("registry.deckhouse.io/deckhouse/ee", "/modules"),
+				ModulesPath: bundle.BuildModulesPathReport("registry.deckhouse.io/deckhouse/ee", "/modules"),
 			},
 			verbose:      true,
 			notContains:  []string{"Warning", "default:", "Registry:"},
@@ -503,43 +504,43 @@ func TestRenderPullSummary(t *testing.T) {
 func TestRenderPullSummary_Plugins(t *testing.T) {
 	color.NoColor = true
 
-	pluginsStats := mirror.PluginsStats{
+	pluginsStats := pull.PluginsStats{
 		Attempted: true,
-		Plugins: []mirror.PluginStat{
+		Plugins: []pull.PluginStat{
 			{
 				Name:   "package",
 				Images: 1,
-				Versions: []mirror.PluginVersionStat{{
+				Versions: []pull.PluginVersionStat{{
 					Version: "v0.0.34",
-					Reasons: []mirror.PluginReason{{Kind: "platform", Subject: "platform"}},
+					Reasons: []pull.PluginReason{{Kind: "platform", Subject: "platform"}},
 				}},
 			},
 			{
 				Name:   "db-connector",
 				Images: 1,
-				Versions: []mirror.PluginVersionStat{{
+				Versions: []pull.PluginVersionStat{{
 					Version: "v0.9.1",
-					Reasons: []mirror.PluginReason{{Kind: "dependency", Subject: "postgresql-mgr@v1.2.0", Constraint: ">=0.9.0"}},
+					Reasons: []pull.PluginReason{{Kind: "dependency", Subject: "postgresql-mgr@v1.2.0", Constraint: ">=0.9.0"}},
 				}},
 			},
 			{
 				Name:   "postgresql-mgr",
 				Images: 2,
-				Versions: []mirror.PluginVersionStat{
-					{Version: "v1.2.0", Reasons: []mirror.PluginReason{{Kind: "module", Subject: "postgresql", Constraint: ">=1.5.0"}}},
-					{Version: "v1.1.0", Reasons: []mirror.PluginReason{{Kind: "module", Subject: "postgresql", Constraint: ">=1.0.0 <1.5.0"}}},
+				Versions: []pull.PluginVersionStat{
+					{Version: "v1.2.0", Reasons: []pull.PluginReason{{Kind: "module", Subject: "postgresql", Constraint: ">=1.5.0"}}},
+					{Version: "v1.1.0", Reasons: []pull.PluginReason{{Kind: "module", Subject: "postgresql", Constraint: ">=1.0.0 <1.5.0"}}},
 				},
 			},
 			{
 				Name:   "velero-helper",
 				Images: 1,
-				Versions: []mirror.PluginVersionStat{{
+				Versions: []pull.PluginVersionStat{{
 					Version: "v0.3.0",
-					Reasons: []mirror.PluginReason{{Kind: "explicit", Subject: "--include-plugin velero-helper"}},
+					Reasons: []pull.PluginReason{{Kind: "explicit", Subject: "--include-plugin velero-helper"}},
 				}},
 			},
 		},
-		SkippedPlugins: []mirror.SkippedPluginStat{
+		SkippedPlugins: []pull.SkippedPluginStat{
 			{Name: "backup-tool", Reason: `for module postgresql v1.0.0: requires module "postgresql" >=3.0.0`},
 		},
 		Warnings: []string{
@@ -548,13 +549,13 @@ func TestRenderPullSummary_Plugins(t *testing.T) {
 		TotalImages: 5,
 	}
 
-	base := func() *mirror.PullSummary {
-		return &mirror.PullSummary{
+	base := func() *pull.Summary {
+		return &pull.Summary{
 			Elapsed:  time.Minute,
-			Platform: mirror.ComponentStats{Attempted: true},
-			Security: mirror.SecurityStats{Attempted: true, Available: true},
-			Modules:  mirror.ModulesStats{Attempted: true},
-			Packages: mirror.PackagesStats{Attempted: true},
+			Platform: pull.ComponentStats{Attempted: true},
+			Security: pull.SecurityStats{Attempted: true, Available: true},
+			Modules:  pull.ModulesStats{Attempted: true},
+			Packages: pull.PackagesStats{Attempted: true},
 			Plugins:  pluginsStats,
 		}
 	}
@@ -598,7 +599,7 @@ func TestRenderPullSummary_Plugins(t *testing.T) {
 
 	t.Run("phase skipped renders skipped", func(t *testing.T) {
 		s := base()
-		s.Plugins = mirror.PluginsStats{Skipped: true}
+		s.Plugins = pull.PluginsStats{Skipped: true}
 
 		out := renderPullSummary(s, false)
 		require.Regexp(t, `d8 plugins:\s+skipped`, out)
@@ -606,7 +607,7 @@ func TestRenderPullSummary_Plugins(t *testing.T) {
 
 	t.Run("phase never ran renders not pulled", func(t *testing.T) {
 		s := base()
-		s.Plugins = mirror.PluginsStats{}
+		s.Plugins = pull.PluginsStats{}
 
 		out := renderPullSummary(s, false)
 		require.Regexp(t, `d8 plugins:\s+not pulled`, out)
@@ -614,7 +615,7 @@ func TestRenderPullSummary_Plugins(t *testing.T) {
 
 	t.Run("zero plugins render a bare count", func(t *testing.T) {
 		s := base()
-		s.Plugins = mirror.PluginsStats{Attempted: true}
+		s.Plugins = pull.PluginsStats{Attempted: true}
 
 		out := renderPullSummary(s, false)
 		require.Regexp(t, `d8 plugins:\s+0`, out)
@@ -625,13 +626,13 @@ func TestRenderPullSummary_ColorGating(t *testing.T) {
 	orig := color.NoColor
 	defer func() { color.NoColor = orig }()
 
-	s := &mirror.PullSummary{
-		Security: mirror.SecurityStats{Attempted: true, Available: true, Databases: 4, AvailableDatabases: 4},
-		Modules: mirror.ModulesStats{
+	s := &pull.Summary{
+		Security: pull.SecurityStats{Attempted: true, Available: true, Databases: 4, AvailableDatabases: 4},
+		Modules: pull.ModulesStats{
 			Attempted:   true,
 			TotalImages: 1,
 			TotalVEX:    1,
-			Modules:     []mirror.ModuleStat{{Name: "code", Images: 1, VEX: 1, Versions: []string{"v1.0.0"}}},
+			Modules:     []pull.ModuleStat{{Name: "code", Images: 1, VEX: 1, Versions: []string{"v1.0.0"}}},
 		},
 	}
 
@@ -736,15 +737,15 @@ func TestConfigureSummaryColor(t *testing.T) {
 func TestPhysicalFileCount(t *testing.T) {
 	cases := []struct {
 		name  string
-		files []mirror.BundleFile
+		files []bundle.File
 		want  int
 	}{
 		{"no files", nil, 0},
-		{"single tar counts as one", []mirror.BundleFile{{Name: "platform.tar"}}, 1},
-		{"chunks=1 counts as one chunk", []mirror.BundleFile{{Name: "a.tar", Chunks: 1}}, 1},
+		{"single tar counts as one", []bundle.File{{Name: "platform.tar"}}, 1},
+		{"chunks=1 counts as one chunk", []bundle.File{{Name: "a.tar", Chunks: 1}}, 1},
 		{
 			name: "mix of single and chunked",
-			files: []mirror.BundleFile{
+			files: []bundle.File{
 				{Name: "platform.tar"},            // single -> 1
 				{Name: "module-a.tar", Chunks: 3}, // chunked -> 3
 				{Name: "installer.tar"},           // single -> 1
@@ -755,7 +756,7 @@ func TestPhysicalFileCount(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, physicalFileCount(mirror.BundleStats{Files: tc.files}))
+			require.Equal(t, tc.want, physicalFileCount(bundle.Stats{Files: tc.files}))
 		})
 	}
 }
@@ -766,29 +767,29 @@ func TestPhysicalFileCount(t *testing.T) {
 func TestRenderPullSummary_PlatformPluginGroup(t *testing.T) {
 	color.NoColor = true
 
-	summary := &mirror.PullSummary{
+	summary := &pull.Summary{
 		Elapsed:  time.Minute,
-		Platform: mirror.ComponentStats{Attempted: true},
-		Security: mirror.SecurityStats{Attempted: true, Available: true},
-		Modules:  mirror.ModulesStats{Attempted: true},
-		Packages: mirror.PackagesStats{Attempted: true},
-		Plugins: mirror.PluginsStats{
+		Platform: pull.ComponentStats{Attempted: true},
+		Security: pull.SecurityStats{Attempted: true, Available: true},
+		Modules:  pull.ModulesStats{Attempted: true},
+		Packages: pull.PackagesStats{Attempted: true},
+		Plugins: pull.PluginsStats{
 			Attempted: true,
-			Plugins: []mirror.PluginStat{
+			Plugins: []pull.PluginStat{
 				{
 					Name:   "system",
 					Images: 1,
-					Versions: []mirror.PluginVersionStat{{
+					Versions: []pull.PluginVersionStat{{
 						Version: "v1.2.0",
-						Reasons: []mirror.PluginReason{{Kind: "platform", Subject: "platform"}},
+						Reasons: []pull.PluginReason{{Kind: "platform", Subject: "platform"}},
 					}},
 				},
 				{
 					Name:   "postgresql-mgr",
 					Images: 1,
-					Versions: []mirror.PluginVersionStat{{
+					Versions: []pull.PluginVersionStat{{
 						Version: "v1.2.0",
-						Reasons: []mirror.PluginReason{{Kind: "module", Subject: "postgresql", Constraint: ">=1.5.0"}},
+						Reasons: []pull.PluginReason{{Kind: "module", Subject: "postgresql", Constraint: ">=1.5.0"}},
 					}},
 				},
 			},

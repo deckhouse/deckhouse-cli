@@ -24,8 +24,9 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 
-	"github.com/deckhouse/deckhouse-cli/internal/mirror"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/summaryui"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/bundle"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/cmd/summaryui"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/pull"
 )
 
 // Framed-summary primitives live in summaryui so the pull and push summaries
@@ -59,7 +60,7 @@ var (
 	humanSize             = summaryui.HumanSize
 )
 
-// renderPullSummary formats a PullSummary as a single multi-line, framed block.
+// renderPullSummary formats a Summary as a single multi-line, framed block.
 // It is emitted through a single logger call so the structured-logging handler
 // stamps a timestamp only once, at the top of the block.
 //
@@ -103,8 +104,8 @@ var (
 // The Warning block appears only when --modules-path-suffix moved modules off
 // the default and modules were actually pulled. The Elapsed line is preceded by
 // a state line on a non-success outcome: "Pull failed; ...", "Pull was
-// cancelled; ...", or "No images were downloaded (dry-run).".
-func renderPullSummary(s *mirror.PullSummary, verbose bool) string {
+// cancelled; ...", or "No bundle was written (dry-run). Registry metadata may have been downloaded.".
+func renderPullSummary(s *pull.Summary, verbose bool) string {
 	var b strings.Builder
 
 	b.WriteByte('\n')
@@ -142,7 +143,7 @@ func renderPullSummary(s *mirror.PullSummary, verbose bool) string {
 	case s.Cancelled:
 		fmt.Fprintf(&b, "%s %s\n", bar(), cBad("Pull was cancelled; the above reflects what completed."))
 	case s.DryRun:
-		fmt.Fprintf(&b, "%s %s\n", bar(), cWarn("No images were downloaded (dry-run)."))
+		fmt.Fprintf(&b, "%s %s\n", bar(), cWarn("No bundle was written (dry-run). Registry metadata may have been downloaded."))
 	}
 
 	fmt.Fprintf(&b, "%s %s\n", bar(), cDim("Elapsed: "+formatDuration(s.Elapsed)))
@@ -152,7 +153,7 @@ func renderPullSummary(s *mirror.PullSummary, verbose bool) string {
 }
 
 // summaryTitle is the framed-block title for the pull's terminal state.
-func summaryTitle(s *mirror.PullSummary) string {
+func summaryTitle(s *pull.Summary) string {
 	switch {
 	case s.Failed:
 		return "Pull failed"
@@ -166,7 +167,7 @@ func summaryTitle(s *mirror.PullSummary) string {
 // writeComponent renders one platform-like category (Platform, Installer).
 // e.g. `║ Platform:   v1.69.1 (5 channels)`; "included" when no version is
 // known; "skipped" / "not pulled" when the phase did not run.
-func writeComponent(b *strings.Builder, name string, c mirror.ComponentStats) {
+func writeComponent(b *strings.Builder, name string, c pull.ComponentStats) {
 	label := cLabel(padLabel(name))
 
 	switch {
@@ -184,7 +185,7 @@ func writeComponent(b *strings.Builder, name string, c mirror.ComponentStats) {
 // count for the platform (e.g. "v1.69.0 (5 channels)", or "latest" for the
 // installer). Falls back to "included" when no version/ref is known. No image
 // count by design.
-func componentContent(c mirror.ComponentStats) string {
+func componentContent(c pull.ComponentStats) string {
 	if len(c.Versions) == 0 {
 		return cDim("included")
 	}
@@ -231,7 +232,7 @@ func compareSemverDesc(a, b string) bool {
 // writeSecurity renders the trivy databases line.
 // e.g. `║ Security:   4/4 databases` (green; yellow on a partial "3/4
 // databases"); also "not available in this edition" / "skipped" / "not pulled".
-func writeSecurity(b *strings.Builder, s mirror.SecurityStats) {
+func writeSecurity(b *strings.Builder, s pull.SecurityStats) {
 	label := cLabel(padLabel("Security"))
 
 	switch {
@@ -257,14 +258,14 @@ func writeSecurity(b *strings.Builder, s mirror.SecurityStats) {
 // modulesPulled reports whether at least one module was pulled (or planned, in
 // dry-run). A moved modules path is only worth warning about when modules
 // actually went through it.
-func modulesPulled(m mirror.ModulesStats) bool {
+func modulesPulled(m pull.ModulesStats) bool {
 	return len(m.Modules) > 0
 }
 
 // writeModules renders the modules line, and per-module detail when verbose.
 // e.g. `║ Modules:    2  ·  3 VEXes`, then per module (verbose)
 // `║     csi-nfs                         (3 VEX)  [v0.6.2, v0.6.1]`.
-func writeModules(b *strings.Builder, m mirror.ModulesStats, verbose bool) {
+func writeModules(b *strings.Builder, m pull.ModulesStats, verbose bool) {
 	label := cLabel(padLabel("Modules"))
 
 	if m.Skipped {
@@ -320,7 +321,7 @@ func writeModules(b *strings.Builder, m mirror.ModulesStats, verbose bool) {
 // writePackages mirrors writeModules for packages.
 // e.g. `║ Packages:   1`, then per package (verbose)
 // `║     deckhouse                       [v1.69.1]`.
-func writePackages(b *strings.Builder, p mirror.PackagesStats, verbose bool) {
+func writePackages(b *strings.Builder, p pull.PackagesStats, verbose bool) {
 	label := cLabel(padLabel("Packages"))
 
 	if p.Skipped {
@@ -381,7 +382,7 @@ func writePackages(b *strings.Builder, p mirror.PackagesStats, verbose bool) {
 //
 //	║ d8 dist:    v0.13.1
 //	║ d8 dist:    not mirrored - not available in this registry
-func writeDeckhouseCLI(b *strings.Builder, c mirror.DeckhouseCLIStats) {
+func writeDeckhouseCLI(b *strings.Builder, c pull.DeckhouseCLIStats) {
 	label := cLabel(padLabel("d8 dist"))
 
 	switch {
@@ -412,7 +413,7 @@ func writeDeckhouseCLI(b *strings.Builder, c mirror.DeckhouseCLIStats) {
 //	║       └ db-connector              [v0.9.1]  (dependency)
 //	║     skipped: backup-tool - requires module "postgresql" >=3.0.0
 //	║     warning: plugin velero-helper@v0.3.0 (explicitly included): requires module "velero" which is not in the bundle; the target cluster must provide it
-func writePlugins(b *strings.Builder, p mirror.PluginsStats, verbose bool) {
+func writePlugins(b *strings.Builder, p pull.PluginsStats, verbose bool) {
 	label := cLabel(padLabel("d8 plugins"))
 
 	if p.Skipped {
@@ -476,7 +477,7 @@ type pluginProvenanceCounts struct {
 // countPluginProvenance counts each plugin once by its strongest provenance:
 // shipping with the platform beats serving a mirrored module, which beats an
 // explicit include, which beats being someone's dependency.
-func countPluginProvenance(plugins []mirror.PluginStat) pluginProvenanceCounts {
+func countPluginProvenance(plugins []pull.PluginStat) pluginProvenanceCounts {
 	var counts pluginProvenanceCounts
 
 	for _, plugin := range plugins {
@@ -509,7 +510,7 @@ type pluginProvenanceInfo struct {
 	platform bool
 }
 
-func pluginProvenance(plugin mirror.PluginStat) pluginProvenanceInfo {
+func pluginProvenance(plugin pull.PluginStat) pluginProvenanceInfo {
 	var info pluginProvenanceInfo
 
 	seenModules := make(map[string]struct{})
@@ -546,7 +547,7 @@ func pluginProvenance(plugin mirror.PluginStat) pluginProvenanceInfo {
 
 // pluginTreeNode is one rendered plugin with its dependency children.
 type pluginTreeNode struct {
-	stat     mirror.PluginStat
+	stat     pull.PluginStat
 	note     string
 	children []*pluginTreeNode
 }
@@ -563,7 +564,7 @@ type pluginTreeNode struct {
 //	║       └ db-connector              [v0.9.1]  (dependency)
 //	║     explicit
 //	║       velero-helper               [v0.3.0]
-func writePluginsTree(b *strings.Builder, plugins []mirror.PluginStat) {
+func writePluginsTree(b *strings.Builder, plugins []pull.PluginStat) {
 	nodes := make(map[string]*pluginTreeNode, len(plugins))
 	for _, plugin := range plugins {
 		nodes[plugin.Name] = &pluginTreeNode{stat: plugin}
@@ -679,7 +680,7 @@ func writePluginNode(b *strings.Builder, node *pluginTreeNode, depth int) {
 //	║   platform.tar                      2.9 GiB
 //	║   modules.tar                       1.1 GiB  (2 chunks)
 //	║   TOTAL                             4.0 GiB
-func writeBundle(b *strings.Builder, bundle mirror.BundleStats) {
+func writeBundle(b *strings.Builder, bundle bundle.Stats) {
 	fmt.Fprintf(b, "%s %s\n", bar(), cLabel(fmt.Sprintf("Bundle artifacts (%d files)", physicalFileCount(bundle))))
 
 	for _, f := range bundle.Files {
@@ -696,7 +697,7 @@ func writeBundle(b *strings.Builder, bundle mirror.BundleStats) {
 
 // physicalFileCount returns the number of files on disk: each chunked artifact
 // contributes its chunk count, each single-file artifact contributes one.
-func physicalFileCount(bundle mirror.BundleStats) int {
+func physicalFileCount(bundle bundle.Stats) int {
 	count := 0
 
 	for _, f := range bundle.Files {

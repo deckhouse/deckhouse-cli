@@ -17,8 +17,6 @@ limitations under the License.
 package bundle
 
 import (
-	"archive/tar"
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,10 +27,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/types"
+
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/archive"
 )
 
 const (
@@ -45,65 +44,18 @@ const (
 	refNameAnnotation = "org.opencontainers.image.ref.name"
 )
 
+// Unpack normalizes legacy module paths before merging layouts from multiple archives.
 func Unpack(ctx context.Context, source io.Reader, targetPath string, pkgName string) error {
-	var err error
-
-	tarReader := tar.NewReader(source)
-
-	// support old behavior when inside "module-<name>.tar" isn't have modules/<name> folder
-	// if unpack this archive without check, it will be pushed to registry root, not to modules/<name>
-	// isLegacyModule is true by default if we unpacking module-<name>.tar
-	isLegacyModule := strings.HasPrefix(pkgName, "module-")
-	moduleName := strings.TrimPrefix(pkgName, "module-")
+	moduleName, isLegacyModule := strings.CutPrefix(pkgName, "module-")
 	tmpDir := filepath.Join(targetPath, "tmp")
 
-	for {
-		if err = ctx.Err(); err != nil {
-			return err
-		}
-
-		tarHdr, err := tarReader.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-
-		if err != nil {
-			return fmt.Errorf("read tar: %w", err)
-		}
-
-		if tarHdr.Typeflag != tar.TypeReg {
-			continue
-		}
-
-		if isLegacyModule && strings.HasPrefix(tarHdr.Name, "modules/"+moduleName) {
+	err := archive.Extract(ctx, source, tmpDir, func(name string) {
+		if strings.HasPrefix(name, "modules/"+moduleName) {
 			isLegacyModule = false
 		}
-
-		writePath, err := safeJoin(tmpDir, tarHdr.Name)
-		if err != nil {
-			return err
-		}
-
-		if err = os.MkdirAll(filepath.Dir(writePath), 0o755); err != nil {
-			return fmt.Errorf("setup dir tree: %w", err)
-		}
-
-		bundleFile, err := os.OpenFile(writePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-		if err != nil {
-			return fmt.Errorf("create file: %w", err)
-		}
-
-		if _, err = io.Copy(bundleFile, tarReader); err != nil {
-			return fmt.Errorf("write %q: %w", writePath, err)
-		}
-
-		if err = bundleFile.Sync(); err != nil {
-			return fmt.Errorf("write %q: %w", writePath, err)
-		}
-
-		if err = bundleFile.Close(); err != nil {
-			return fmt.Errorf("write %q: %w", writePath, err)
-		}
+	})
+	if err != nil {
+		return fmt.Errorf("extract archive: %w", err)
 	}
 
 	to := targetPath
@@ -134,135 +86,6 @@ func Unpack(ctx context.Context, source io.Reader, targetPath string, pkgName st
 	_ = os.RemoveAll(tmpDir)
 
 	return nil
-}
-
-func Pack(ctx context.Context, sourcePath string, sink io.Writer) error {
-	return PackWithPrefix(ctx, sourcePath, "", sink)
-}
-
-// PackWithPrefix packs directory contents into tar with an optional prefix for all paths.
-// For example, PackWithPrefix(ctx, "/tmp/module", "modules/stronghold", sink) will create
-// tar entries like "modules/stronghold/index.json" instead of just "index.json".
-func PackWithPrefix(ctx context.Context, sourcePath string, prefix string, sink io.Writer) error {
-	return PackSourcesWithPrefix(ctx, sink, PackSource{Dir: sourcePath, Prefix: prefix})
-}
-
-// PackSource describes one directory to be packed into a tar stream.
-type PackSource struct {
-	// Dir is the source directory on disk whose contents are packed.
-	Dir string
-	// Prefix is prepended to every entry's path inside the tar.
-	Prefix string
-	// ExcludeDirs lists directories (by path) to skip together with their
-	// descendants. It is used to keep a nested OCI layout (e.g. a package's
-	// version/ sub-layout) out of an archive that is produced separately.
-	ExcludeDirs []string
-}
-
-// PackSourcesWithPrefix packs several (dir, prefix) sources into a single tar
-// stream written to sink. It is the multi-source counterpart of
-// PackWithPrefix and is used to aggregate layouts from many packages into one
-// archive (e.g. package-versions.tar).
-func PackSourcesWithPrefix(ctx context.Context, sink io.Writer, sources ...PackSource) error {
-	tarWriter := tar.NewWriter(sink)
-
-	for _, src := range sources {
-		walkFn := packFuncWithPrefix(ctx, src.Dir, src.Prefix, src.ExcludeDirs, tarWriter)
-		if err := filepath.Walk(src.Dir, walkFn); err != nil {
-			return fmt.Errorf("pack mirrored images into tar: %w", err)
-		}
-	}
-
-	if err := tarWriter.Close(); err != nil {
-		return fmt.Errorf("write tar trailer: %w", err)
-	}
-
-	return nil
-}
-
-func tarEntryName(root, path, prefix string) (string, error) {
-	rel, err := filepath.Rel(root, path)
-	if err != nil {
-		return "", fmt.Errorf("compute tar entry for %q relative to %q: %w", path, root, err)
-	}
-
-	if !filepath.IsLocal(rel) {
-		return "", fmt.Errorf("file %q is outside source directory %q", path, root)
-	}
-
-	if prefix != "" {
-		rel = prefix + "/" + rel
-	}
-
-	return filepath.ToSlash(rel), nil
-}
-
-func packFuncWithPrefix(ctx context.Context, pathPrefix string, tarPrefix string, excludeDirs []string, writer *tar.Writer) filepath.WalkFunc {
-	unixEpochStart := time.Unix(0, 0)
-
-	excluded := make(map[string]struct{}, len(excludeDirs))
-	for _, d := range excludeDirs {
-		excluded[filepath.Clean(d)] = struct{}{}
-	}
-
-	return func(path string, info fs.FileInfo, err error) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-
-		if err != nil {
-			return err
-		}
-
-		if info.IsDir() {
-			if _, skip := excluded[filepath.Clean(path)]; skip {
-				return filepath.SkipDir
-			}
-		}
-
-		if path == pathPrefix || info.IsDir() {
-			return nil
-		}
-
-		pathInTar, err := tarEntryName(pathPrefix, path, tarPrefix)
-		if err != nil {
-			return err
-		}
-
-		blobFile, err := os.Open(path)
-		if err != nil {
-			return fmt.Errorf("read file: %w", err)
-		}
-
-		err = writer.WriteHeader(&tar.Header{
-			Typeflag: tar.TypeReg,
-			Format:   tar.FormatGNU,
-			Name:     pathInTar,
-			Size:     info.Size(),
-			Mode:     0777,
-			ModTime:  unixEpochStart,
-		})
-		if err != nil {
-			return fmt.Errorf("write tar header: %w", err)
-		}
-
-		if _, err = bufio.NewReaderSize(blobFile, 512*1024).WriteTo(writer); err != nil {
-			return fmt.Errorf("write file to tar: %w", err)
-		}
-
-		if err = blobFile.Close(); err != nil {
-			return fmt.Errorf("close file descriptor: %w", err)
-		}
-
-		// We don't care about error here.
-		// Whole folder with unpacked images will be deleted after bundle is packed.
-		//
-		// We attempt to delete packed parts of layout here only to save some storage space,
-		// avoiding duplication of data that was already written to tar bundle.
-		_ = os.Remove(path)
-
-		return nil
-	}
 }
 
 func moveFiles(from, to string) error {
@@ -315,19 +138,6 @@ func moveFiles(from, to string) error {
 	}
 
 	return nil
-}
-
-// safeJoin joins name under root and rejects a result that escapes root (CWE-22).
-// The check is lexical: it holds because Unpack materializes regular files only, never symlinks.
-func safeJoin(root, name string) (string, error) {
-	target := filepath.Join(root, name)
-
-	rel, err := filepath.Rel(root, target)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("path %q escapes the target directory", name)
-	}
-
-	return target, nil
 }
 
 // ociIndex is a minimal representation of an OCI image index (index.json)

@@ -21,11 +21,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
+
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/selection"
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/google/go-containerregistry/pkg/authn"
@@ -33,27 +33,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/deckhouse/deckhouse-cli/internal/mirror"
-	pullflags "github.com/deckhouse/deckhouse-cli/internal/mirror/cmd/pull/flags"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/modules"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/operations/params"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/log"
-	"github.com/deckhouse/deckhouse-cli/internal/mirror/validation"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/pull"
 	"github.com/deckhouse/deckhouse-cli/pkg/diagnostic"
 )
-
-// closedLocalAddr returns a host:port pair on 127.0.0.1 that is guaranteed not
-// to be listening. We bind to an OS-assigned port and immediately release it
-// so subsequent TCP connections are refused almost instantly. This is much
-// faster than relying on DNS+TCP timeouts to a non-existent public host.
-func closedLocalAddr(t *testing.T) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := l.Addr().String()
-	require.NoError(t, l.Close())
-	return addr
-}
 
 func TestNewCommand(t *testing.T) {
 	cmd := NewCommand()
@@ -129,85 +111,25 @@ func TestSetupLogger(t *testing.T) {
 	}
 }
 
-func TestBuildPullParams(t *testing.T) {
-	// Setup test environment variables
-	originalTempDir := pullflags.TempDir
-	originalImagesBundlePath := pullflags.ImagesBundlePath
-	originalSourceRegistryRepo := pullflags.SourceRegistryRepo
-	originalModulesPathSuffix := pullflags.ModulesPathSuffix
-	originalInsecure := pullflags.Insecure
-	originalTLSSkipVerify := pullflags.TLSSkipVerify
-	originalDoGOSTDigest := pullflags.DoGOSTDigest
-	originalNoPlatform := pullflags.NoPlatform
-	originalNoSecurityDB := pullflags.NoSecurityDB
-	originalNoModules := pullflags.NoModules
-	originalOnlyExtraImages := pullflags.OnlyExtraImages
-	originalDeckhouseTag := pullflags.DeckhouseTag
-	originalSinceVersion := pullflags.SinceVersion
-
-	defer func() {
-		pullflags.TempDir = originalTempDir
-		pullflags.ImagesBundlePath = originalImagesBundlePath
-		pullflags.SourceRegistryRepo = originalSourceRegistryRepo
-		pullflags.ModulesPathSuffix = originalModulesPathSuffix
-		pullflags.Insecure = originalInsecure
-		pullflags.TLSSkipVerify = originalTLSSkipVerify
-		pullflags.DoGOSTDigest = originalDoGOSTDigest
-		pullflags.NoPlatform = originalNoPlatform
-		pullflags.NoSecurityDB = originalNoSecurityDB
-		pullflags.NoModules = originalNoModules
-		pullflags.OnlyExtraImages = originalOnlyExtraImages
-		pullflags.DeckhouseTag = originalDeckhouseTag
-		pullflags.SinceVersion = originalSinceVersion
-	}()
-
-	// Set test values
-	pullflags.TempDir = "/tmp/test"
-	pullflags.ImagesBundlePath = "/tmp/bundle"
-	pullflags.SourceRegistryRepo = "registry.example.com"
-	pullflags.ModulesPathSuffix = "modules"
-	pullflags.Insecure = true
-	pullflags.TLSSkipVerify = true
-	pullflags.DoGOSTDigest = true
-	pullflags.NoPlatform = true
-	pullflags.NoSecurityDB = true
-	pullflags.NoModules = true
-	pullflags.OnlyExtraImages = true
-	pullflags.DeckhouseTag = "v1.57.3"
-	pullflags.SinceVersion = semver.MustParse("1.56.0")
-
-	logger := log.NewSLogger(slog.LevelInfo)
-	params := buildPullParams(logger)
-
-	assert.NotNil(t, params)
-	assert.Equal(t, logger, params.Logger)
-	assert.Equal(t, pullflags.Insecure, params.Insecure)
-	assert.Equal(t, pullflags.TLSSkipVerify, params.SkipTLSVerification)
-	assert.Equal(t, pullflags.SourceRegistryRepo, params.DeckhouseRegistryRepo)
-	assert.Equal(t, pullflags.ModulesPathSuffix, params.ModulesPathSuffix)
-	assert.Equal(t, pullflags.ImagesBundlePath, params.BundleDir)
-	assert.Equal(t, pullflags.DoGOSTDigest, params.DoGOSTDigests)
-	assert.Equal(t, pullflags.NoPlatform, params.SkipPlatform)
-	assert.Equal(t, pullflags.NoSecurityDB, params.SkipSecurityDatabases)
-	assert.Equal(t, pullflags.NoModules, params.SkipModules)
-	assert.Equal(t, pullflags.OnlyExtraImages, params.OnlyExtraImages)
-	assert.Equal(t, pullflags.DeckhouseTag, params.DeckhouseTag)
-	assert.Equal(t, pullflags.SinceVersion, params.SinceVersion)
-
-	assert.Empty(t, params.WorkingDir) // Claimed only at execution time.
+func TestPullRequest(t *testing.T) {
+	o := newOptions()
+	o.ImagesBundlePath = t.TempDir()
+	o.ImagesBundleChunkSizeGB = 2
+	o.NoPlatform = true
+	o.SinceVersion = semver.MustParse("1.56.0")
+	o.ModulesWhitelist = []string{"console@=v1.2.3"}
+	request, err := o.newPuller().request()
+	require.NoError(t, err)
+	require.Equal(t, int64(2000000000), request.BundleChunkSize)
+	require.Equal(t, o.ImagesBundlePath, request.BundleDir)
+	require.True(t, request.SkipPlatform)
+	require.Equal(t, o.SinceVersion, request.SinceVersion)
+	require.True(t, request.ModuleFilter.IsWhitelist())
+	require.Nil(t, request.PluginFilter)
 }
 
 func TestGetSourceRegistryAuthProvider(t *testing.T) {
-	// Save original values
-	originalLogin := pullflags.SourceRegistryLogin
-	originalPassword := pullflags.SourceRegistryPassword
-	originalToken := pullflags.DeckhouseLicenseToken
-
-	defer func() {
-		pullflags.SourceRegistryLogin = originalLogin
-		pullflags.SourceRegistryPassword = originalPassword
-		pullflags.DeckhouseLicenseToken = originalToken
-	}()
+	o := newOptions()
 
 	tests := []struct {
 		name     string
@@ -247,11 +169,11 @@ func TestGetSourceRegistryAuthProvider(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			pullflags.SourceRegistryLogin = tt.login
-			pullflags.SourceRegistryPassword = tt.password
-			pullflags.DeckhouseLicenseToken = tt.token
+			o.SourceRegistryLogin = tt.login
+			o.SourceRegistryPassword = tt.password
+			o.DeckhouseLicenseToken = tt.token
 
-			auth := getSourceRegistryAuthProvider()
+			auth := o.getSourceRegistryAuthProvider()
 
 			// For anonymous, we can check directly
 			if tt.login == "" && tt.password == "" && tt.token == "" {
@@ -266,37 +188,21 @@ func TestGetSourceRegistryAuthProvider(t *testing.T) {
 }
 
 func TestPullCommandIntegration(t *testing.T) {
+	o := newOptions()
 	// This is a basic integration test that verifies the command structure
 	// More comprehensive integration tests would require mocking the registry operations
 
 	tempDir := t.TempDir()
 
 	// Set up minimal required environment
-	originalTempDir := pullflags.TempDir
-	originalImagesBundlePath := pullflags.ImagesBundlePath
-	originalSourceRegistryRepo := pullflags.SourceRegistryRepo
-	originalNoPlatform := pullflags.NoPlatform
-	originalNoSecurityDB := pullflags.NoSecurityDB
-	originalNoModules := pullflags.NoModules
-	originalDoGOSTDigest := pullflags.DoGOSTDigest
 
-	defer func() {
-		pullflags.TempDir = originalTempDir
-		pullflags.ImagesBundlePath = originalImagesBundlePath
-		pullflags.SourceRegistryRepo = originalSourceRegistryRepo
-		pullflags.NoPlatform = originalNoPlatform
-		pullflags.NoSecurityDB = originalNoSecurityDB
-		pullflags.NoModules = originalNoModules
-		pullflags.DoGOSTDigest = originalDoGOSTDigest
-	}()
-
-	pullflags.TempDir = tempDir
-	pullflags.ImagesBundlePath = tempDir
-	pullflags.SourceRegistryRepo = "registry.example.com"
-	pullflags.NoPlatform = true
-	pullflags.NoSecurityDB = true
-	pullflags.NoModules = true
-	pullflags.DoGOSTDigest = false
+	o.TempDir = tempDir
+	o.ImagesBundlePath = tempDir
+	o.SourceRegistryRepo = "registry.example.com"
+	o.NoPlatform = true
+	o.NoSecurityDB = true
+	o.NoModules = true
+	o.DoGOSTDigest = false
 
 	cmd := NewCommand()
 
@@ -312,135 +218,78 @@ func TestPullCommandIntegration(t *testing.T) {
 	// but we can verify the command structure is correct
 }
 
-func TestPullParamsValidation(t *testing.T) {
-	// Test that buildPullParams handles edge cases properly
-	logger := log.NewSLogger(slog.LevelInfo)
-
-	// Test with empty values
-	originalTempDir := pullflags.TempDir
-	originalImagesBundlePath := pullflags.ImagesBundlePath
-	originalSourceRegistryRepo := pullflags.SourceRegistryRepo
-
-	defer func() {
-		pullflags.TempDir = originalTempDir
-		pullflags.ImagesBundlePath = originalImagesBundlePath
-		pullflags.SourceRegistryRepo = originalSourceRegistryRepo
-	}()
-
-	pullflags.TempDir = ""
-	pullflags.ImagesBundlePath = ""
-	pullflags.SourceRegistryRepo = ""
-
-	params := buildPullParams(logger)
-
-	// Should still create valid params, even with empty strings
-	assert.NotNil(t, params)
-	assert.Empty(t, params.WorkingDir)
-	assert.Empty(t, params.BundleDir)
-	assert.Empty(t, params.DeckhouseRegistryRepo)
-}
-
 func TestAuthProviderPriority(t *testing.T) {
+	o := newOptions()
 	// Test that auth provider prioritizes username/password over license token
-	originalLogin := pullflags.SourceRegistryLogin
-	originalPassword := pullflags.SourceRegistryPassword
-	originalToken := pullflags.DeckhouseLicenseToken
-
-	defer func() {
-		pullflags.SourceRegistryLogin = originalLogin
-		pullflags.SourceRegistryPassword = originalPassword
-		pullflags.DeckhouseLicenseToken = originalToken
-	}()
 
 	// Set both login and token - login should take priority
-	pullflags.SourceRegistryLogin = "testuser"
-	pullflags.SourceRegistryPassword = "testpass"
-	pullflags.DeckhouseLicenseToken = "testtoken"
+	o.SourceRegistryLogin = "testuser"
+	o.SourceRegistryPassword = "testpass"
+	o.DeckhouseLicenseToken = "testtoken"
 
-	auth := getSourceRegistryAuthProvider()
+	auth := o.getSourceRegistryAuthProvider()
 
 	// Should not be anonymous since we have credentials
 	assert.NotEqual(t, authn.Anonymous, auth)
 
 	// Reset and test token only
-	pullflags.SourceRegistryLogin = ""
-	pullflags.SourceRegistryPassword = ""
-	pullflags.DeckhouseLicenseToken = "testtoken"
+	o.SourceRegistryLogin = ""
+	o.SourceRegistryPassword = ""
+	o.DeckhouseLicenseToken = "testtoken"
 
-	auth = getSourceRegistryAuthProvider()
+	auth = o.getSourceRegistryAuthProvider()
 	assert.NotEqual(t, authn.Anonymous, auth)
 }
 
 func TestParseAndValidateParametersMissingArgs(t *testing.T) {
+	o := newOptions()
 	// Test parseAndValidateParameters with missing arguments
-	originalImagesBundlePath := pullflags.ImagesBundlePath
-	originalTempDir := pullflags.TempDir
 
-	defer func() {
-		pullflags.ImagesBundlePath = originalImagesBundlePath
-		pullflags.TempDir = originalTempDir
-	}()
+	o.ImagesBundlePath = ""
+	o.TempDir = ""
 
-	pullflags.ImagesBundlePath = ""
-	pullflags.TempDir = ""
-
-	err := parseAndValidateParameters(&cobra.Command{}, []string{})
+	err := o.parseAndValidateParameters(&cobra.Command{}, []string{})
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "exactly 1 argument")
 }
 
 func TestValidateSourceRegistryDefault(t *testing.T) {
+	o := newOptions()
 	// Test validateSourceRegistry with default enterprise edition repo
-	original := pullflags.SourceRegistryRepo
-	defer func() { pullflags.SourceRegistryRepo = original }()
 
-	pullflags.SourceRegistryRepo = pullflags.EnterpriseEditionRepo
-	err := validateSourceRegistry()
+	o.SourceRegistryRepo = EnterpriseEditionRepo
+	err := o.validateSourceRegistry()
 	assert.NoError(t, err)
 }
 
 func TestValidateImagesBundlePathArgEmptyDir(t *testing.T) {
+	o := newOptions()
 	// Test validateImagesBundlePathArg with empty directory
 	tempDir := t.TempDir()
 	emptyDir := filepath.Join(tempDir, "empty")
 	require.NoError(t, os.MkdirAll(emptyDir, 0755))
 
-	originalImagesBundlePath := pullflags.ImagesBundlePath
-	originalForcePull := pullflags.ForcePull
+	o.ImagesBundlePath = ""
+	o.ForcePull = false
 
-	defer func() {
-		pullflags.ImagesBundlePath = originalImagesBundlePath
-		pullflags.ForcePull = originalForcePull
-	}()
-
-	pullflags.ImagesBundlePath = ""
-	pullflags.ForcePull = false
-
-	err := validateImagesBundlePathArg([]string{emptyDir})
+	err := o.validateImagesBundlePathArg([]string{emptyDir})
 	assert.NoError(t, err)
 }
 
 func TestValidateTmpPathEmpty(t *testing.T) {
+	o := newOptions()
 	// Test validateTmpPath when TempDir is empty
 	tempDir := t.TempDir()
 
-	originalTempDir := pullflags.TempDir
-	originalImagesBundlePath := pullflags.ImagesBundlePath
+	o.TempDir = ""
+	o.ImagesBundlePath = tempDir
 
-	defer func() {
-		pullflags.TempDir = originalTempDir
-		pullflags.ImagesBundlePath = originalImagesBundlePath
-	}()
-
-	pullflags.TempDir = ""
-	pullflags.ImagesBundlePath = tempDir
-
-	err := validateTmpPath([]string{})
+	err := o.validateTmpPath([]string{})
 	assert.NoError(t, err)
 
 	// Check that TempDir was set to default
 	expectedTempDir := filepath.Join(tempDir, ".tmp")
-	assert.Equal(t, expectedTempDir, pullflags.TempDir)
+	assert.Equal(t, expectedTempDir, o.TempDir)
 
 	// Check that directory was created
 	_, err = os.Stat(expectedTempDir)
@@ -448,6 +297,7 @@ func TestValidateTmpPathEmpty(t *testing.T) {
 }
 
 func TestValidateSourceRegistry(t *testing.T) {
+	o := newOptions()
 	tests := []struct {
 		name        string
 		registry    string
@@ -455,7 +305,7 @@ func TestValidateSourceRegistry(t *testing.T) {
 	}{
 		{
 			name:        "default enterprise edition repo",
-			registry:    pullflags.EnterpriseEditionRepo,
+			registry:    EnterpriseEditionRepo,
 			expectError: false,
 		},
 		{
@@ -482,11 +332,9 @@ func TestValidateSourceRegistry(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			original := pullflags.SourceRegistryRepo
-			defer func() { pullflags.SourceRegistryRepo = original }()
 
-			pullflags.SourceRegistryRepo = tt.registry
-			err := validateSourceRegistry()
+			o.SourceRegistryRepo = tt.registry
+			err := o.validateSourceRegistry()
 
 			if tt.expectError {
 				assert.Error(t, err)
@@ -498,6 +346,7 @@ func TestValidateSourceRegistry(t *testing.T) {
 }
 
 func TestValidateImagesBundlePathArg(t *testing.T) {
+	o := newOptions()
 	tempDir := t.TempDir()
 	existingDir := filepath.Join(tempDir, "existing")
 	existingFile := filepath.Join(tempDir, "file.txt")
@@ -551,18 +400,11 @@ func TestValidateImagesBundlePathArg(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			originalForcePull := pullflags.ForcePull
-			originalImagesBundlePath := pullflags.ImagesBundlePath
 
-			defer func() {
-				pullflags.ForcePull = originalForcePull
-				pullflags.ImagesBundlePath = originalImagesBundlePath
-			}()
+			o.ForcePull = tt.forcePull
+			o.ImagesBundlePath = ""
 
-			pullflags.ForcePull = tt.forcePull
-			pullflags.ImagesBundlePath = ""
-
-			err := validateImagesBundlePathArg(tt.args)
+			err := o.validateImagesBundlePathArg(tt.args)
 
 			if tt.expectError {
 				assert.Error(t, err)
@@ -577,6 +419,7 @@ func TestValidateImagesBundlePathArg(t *testing.T) {
 }
 
 func TestParseAndValidateVersionFlags(t *testing.T) {
+	o := newOptions()
 	tests := []struct {
 		name               string
 		sinceVersionString string
@@ -619,21 +462,12 @@ func TestParseAndValidateVersionFlags(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			originalSinceVersionString := pullflags.SinceVersionString
-			originalDeckhouseTag := pullflags.DeckhouseTag
-			originalSinceVersion := pullflags.SinceVersion
 
-			defer func() {
-				pullflags.SinceVersionString = originalSinceVersionString
-				pullflags.DeckhouseTag = originalDeckhouseTag
-				pullflags.SinceVersion = originalSinceVersion
-			}()
+			o.SinceVersionString = tt.sinceVersionString
+			o.DeckhouseTag = tt.deckhouseTag
+			o.SinceVersion = nil
 
-			pullflags.SinceVersionString = tt.sinceVersionString
-			pullflags.DeckhouseTag = tt.deckhouseTag
-			pullflags.SinceVersion = nil
-
-			err := parseAndValidateVersionFlags()
+			err := o.parseAndValidateVersionFlags()
 
 			if tt.expectError {
 				assert.Error(t, err)
@@ -643,8 +477,8 @@ func TestParseAndValidateVersionFlags(t *testing.T) {
 			} else {
 				assert.NoError(t, err)
 				if tt.sinceVersionString != "" {
-					assert.NotNil(t, pullflags.SinceVersion)
-					assert.Equal(t, tt.sinceVersionString, pullflags.SinceVersion.String())
+					assert.NotNil(t, o.SinceVersion)
+					assert.Equal(t, tt.sinceVersionString, o.SinceVersion.String())
 				}
 			}
 		})
@@ -652,6 +486,7 @@ func TestParseAndValidateVersionFlags(t *testing.T) {
 }
 
 func TestValidateChunkSizeFlag(t *testing.T) {
+	o := newOptions()
 	tests := []struct {
 		name        string
 		chunkSize   int64
@@ -676,11 +511,9 @@ func TestValidateChunkSizeFlag(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			original := pullflags.ImagesBundleChunkSizeGB
-			defer func() { pullflags.ImagesBundleChunkSizeGB = original }()
 
-			pullflags.ImagesBundleChunkSizeGB = tt.chunkSize
-			err := validateChunkSizeFlag()
+			o.ImagesBundleChunkSizeGB = tt.chunkSize
+			err := o.validateChunkSizeFlag()
 
 			if tt.expectError {
 				assert.Error(t, err)
@@ -692,6 +525,7 @@ func TestValidateChunkSizeFlag(t *testing.T) {
 }
 
 func TestValidateTmpPath(t *testing.T) {
+	o := newOptions()
 	tempDir := t.TempDir()
 
 	tests := []struct {
@@ -713,26 +547,19 @@ func TestValidateTmpPath(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			originalTempDir := pullflags.TempDir
-			originalImagesBundlePath := pullflags.ImagesBundlePath
 
-			defer func() {
-				pullflags.TempDir = originalTempDir
-				pullflags.ImagesBundlePath = originalImagesBundlePath
-			}()
+			o.TempDir = tt.tempDir
+			o.ImagesBundlePath = tempDir
 
-			pullflags.TempDir = tt.tempDir
-			pullflags.ImagesBundlePath = tempDir
-
-			err := validateTmpPath([]string{})
+			err := o.validateTmpPath([]string{})
 
 			if tt.expectError {
 				assert.Error(t, err)
 			} else {
 				assert.NoError(t, err)
-				assert.NotEmpty(t, pullflags.TempDir)
+				assert.NotEmpty(t, o.TempDir)
 				// Check that directory was created
-				_, err := os.Stat(pullflags.TempDir)
+				_, err := os.Stat(o.TempDir)
 				assert.NoError(t, err)
 			}
 		})
@@ -740,11 +567,12 @@ func TestValidateTmpPath(t *testing.T) {
 }
 
 func TestAddFlags(t *testing.T) {
+	o := newOptions()
 	cmd := &cobra.Command{}
 	flags := cmd.Flags()
 
 	// Add flags
-	pullflags.AddFlags(flags)
+	o.addFlags(flags)
 
 	// Check that expected flags are present
 	flagNames := []string{
@@ -777,35 +605,37 @@ func TestAddFlags(t *testing.T) {
 }
 
 func TestEnterpriseEditionRepo(t *testing.T) {
+	o := newOptions()
 	// Test that the enterprise edition repo constant is properly defined
-	assert.Equal(t, "registry.deckhouse.ru/deckhouse/ee", pullflags.EnterpriseEditionRepo)
-	assert.Equal(t, pullflags.EnterpriseEditionRepo, pullflags.SourceRegistryRepo) // Default value
+	assert.Equal(t, "registry.deckhouse.ru/deckhouse/ee", EnterpriseEditionRepo)
+	assert.Equal(t, EnterpriseEditionRepo, o.SourceRegistryRepo) // Default value
 }
 
-func TestGlobalVariableDefaults(t *testing.T) {
-	// Test that global variables have expected defaults
-	assert.Equal(t, pullflags.EnterpriseEditionRepo, pullflags.SourceRegistryRepo)
-	assert.Empty(t, pullflags.SourceRegistryLogin)
-	assert.Empty(t, pullflags.SourceRegistryPassword)
-	assert.Empty(t, pullflags.DeckhouseLicenseToken)
-	assert.Empty(t, pullflags.SinceVersionString)
-	assert.Nil(t, pullflags.SinceVersion)
-	assert.Empty(t, pullflags.DeckhouseTag)
-	assert.Equal(t, "/modules", pullflags.ModulesPathSuffix)
-	assert.Equal(t, int64(0), pullflags.ImagesBundleChunkSizeGB)
-	assert.False(t, pullflags.DoGOSTDigest)
-	assert.False(t, pullflags.ForcePull)
-	assert.False(t, pullflags.NoPullResume)
-	assert.False(t, pullflags.NoPlatform)
-	assert.False(t, pullflags.NoSecurityDB)
-	assert.False(t, pullflags.NoModules)
-	assert.False(t, pullflags.OnlyExtraImages)
-	assert.False(t, pullflags.TLSSkipVerify)
-	assert.False(t, pullflags.Insecure)
-	assert.Empty(t, pullflags.TempDir)
-	assert.Empty(t, pullflags.ImagesBundlePath)
-	assert.Nil(t, pullflags.ModulesWhitelist)
-	assert.Nil(t, pullflags.ModulesBlacklist)
+func TestOptionDefaults(t *testing.T) {
+	o := newOptions()
+
+	assert.Equal(t, EnterpriseEditionRepo, o.SourceRegistryRepo)
+	assert.Empty(t, o.SourceRegistryLogin)
+	assert.Empty(t, o.SourceRegistryPassword)
+	assert.Empty(t, o.DeckhouseLicenseToken)
+	assert.Empty(t, o.SinceVersionString)
+	assert.Nil(t, o.SinceVersion)
+	assert.Empty(t, o.DeckhouseTag)
+	assert.Equal(t, "/modules", o.ModulesPathSuffix)
+	assert.Equal(t, int64(0), o.ImagesBundleChunkSizeGB)
+	assert.False(t, o.DoGOSTDigest)
+	assert.False(t, o.ForcePull)
+	assert.False(t, o.NoPullResume)
+	assert.False(t, o.NoPlatform)
+	assert.False(t, o.NoSecurityDB)
+	assert.False(t, o.NoModules)
+	assert.False(t, o.OnlyExtraImages)
+	assert.False(t, o.TLSSkipVerify)
+	assert.False(t, o.Insecure)
+	assert.Empty(t, o.TempDir)
+	assert.Empty(t, o.ImagesBundlePath)
+	assert.Nil(t, o.ModulesWhitelist)
+	assert.Nil(t, o.ModulesBlacklist)
 }
 
 func TestErrorMessages(t *testing.T) {
@@ -814,125 +644,32 @@ func TestErrorMessages(t *testing.T) {
 	assert.Equal(t, "pull failed, see the log for details", err.Error())
 }
 
-func TestNewPuller(t *testing.T) {
-	// Save original global variables
-	originalTempDir := pullflags.TempDir
-	originalImagesBundlePath := pullflags.ImagesBundlePath
-	originalSourceRegistryRepo := pullflags.SourceRegistryRepo
-	originalInsecure := pullflags.Insecure
-	originalTLSSkipVerify := pullflags.TLSSkipVerify
-	originalDoGOSTDigest := pullflags.DoGOSTDigest
-	originalNoPlatform := pullflags.NoPlatform
-	originalNoSecurityDB := pullflags.NoSecurityDB
-	originalNoModules := pullflags.NoModules
-	originalOnlyExtraImages := pullflags.OnlyExtraImages
-	originalDeckhouseTag := pullflags.DeckhouseTag
-	originalSinceVersion := pullflags.SinceVersion
-
-	defer func() {
-		pullflags.TempDir = originalTempDir
-		pullflags.ImagesBundlePath = originalImagesBundlePath
-		pullflags.SourceRegistryRepo = originalSourceRegistryRepo
-		pullflags.Insecure = originalInsecure
-		pullflags.TLSSkipVerify = originalTLSSkipVerify
-		pullflags.DoGOSTDigest = originalDoGOSTDigest
-		pullflags.NoPlatform = originalNoPlatform
-		pullflags.NoSecurityDB = originalNoSecurityDB
-		pullflags.NoModules = originalNoModules
-		pullflags.OnlyExtraImages = originalOnlyExtraImages
-		pullflags.DeckhouseTag = originalDeckhouseTag
-		pullflags.SinceVersion = originalSinceVersion
-	}()
-
-	// Set test values
-	pullflags.TempDir = "/tmp/test"
-	pullflags.ImagesBundlePath = "/tmp/bundle"
-	pullflags.SourceRegistryRepo = "test-registry.com"
-	pullflags.Insecure = true
-	pullflags.TLSSkipVerify = true
-	pullflags.DoGOSTDigest = true
-	pullflags.NoPlatform = true
-	pullflags.NoSecurityDB = true
-	pullflags.NoModules = true
-	pullflags.OnlyExtraImages = true
-	pullflags.DeckhouseTag = "v1.57.3"
-	pullflags.SinceVersion = semver.MustParse("1.56.0")
-
-	cmd := &cobra.Command{}
-	puller := NewPuller(cmd)
-
-	assert.NotNil(t, puller)
-	assert.Equal(t, cmd, puller.cmd)
-	assert.NotNil(t, puller.logger)
-	assert.NotNil(t, puller.params)
-	assert.NotNil(t, puller.accessValidator)
-	assert.NotEmpty(t, puller.validationOpts)
-
-	// Verify params are built correctly
-	assert.Equal(t, pullflags.ImagesBundlePath, puller.params.BundleDir)
-	assert.Equal(t, pullflags.SourceRegistryRepo, puller.params.DeckhouseRegistryRepo)
-	assert.Equal(t, pullflags.Insecure, puller.params.Insecure)
-	assert.Equal(t, pullflags.TLSSkipVerify, puller.params.SkipTLSVerification)
-	assert.Equal(t, pullflags.DoGOSTDigest, puller.params.DoGOSTDigests)
-	assert.Equal(t, pullflags.NoPlatform, puller.params.SkipPlatform)
-	assert.Equal(t, pullflags.NoSecurityDB, puller.params.SkipSecurityDatabases)
-	assert.Equal(t, pullflags.NoModules, puller.params.SkipModules)
-	assert.Equal(t, pullflags.OnlyExtraImages, puller.params.OnlyExtraImages)
-	assert.Equal(t, pullflags.DeckhouseTag, puller.params.DeckhouseTag)
-	assert.Equal(t, pullflags.SinceVersion, puller.params.SinceVersion)
-}
-
-func TestPullerValidatePlatformAccess(t *testing.T) {
-	// Point at a closed local TCP port so each access attempt fails with
-	// "connection refused" almost instantly. Previously this test pointed at
-	// "test-registry.com" and waited on real DNS + TCP timeouts (~3s).
-	closedAddr := closedLocalAddr(t)
-
-	accessValidator := validation.NewRemoteRegistryAccessValidator()
-
-	cmd := &cobra.Command{}
-	cmd.SetContext(context.Background())
-
-	puller := &Puller{
-		cmd: cmd,
-		params: &params.PullParams{
-			BaseParams: params.BaseParams{
-				DeckhouseRegistryRepo: closedAddr + "/deckhouse/ee",
-			},
-			DeckhouseTag: "v1.57.3",
-		},
-		accessValidator: accessValidator,
-		validationOpts:  []validation.Option{validation.WithInsecure(true)},
-	}
-
-	err := puller.validatePlatformAccess()
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "Source registry is not accessible")
+func TestCommandsHaveIndependentOptions(t *testing.T) {
+	first := NewCommand()
+	require.NoError(t, first.ParseFlags([]string{"--dry-run", "--include-module", "console"}))
+	second := NewCommand()
+	require.Equal(t, "true", first.Flags().Lookup("dry-run").Value.String())
+	require.Equal(t, "false", second.Flags().Lookup("dry-run").Value.String())
+	require.Contains(t, first.Flags().Lookup("include-module").Value.String(), "console")
+	require.NotContains(t, second.Flags().Lookup("include-module").Value.String(), "console")
 }
 
 func TestPullerCreateModuleFilter(t *testing.T) {
-	// Save original global variables
-	originalWhitelist := pullflags.ModulesWhitelist
-	originalBlacklist := pullflags.ModulesBlacklist
+	o := newOptions()
 
-	defer func() {
-		pullflags.ModulesWhitelist = originalWhitelist
-		pullflags.ModulesBlacklist = originalBlacklist
-	}()
-
-	puller := &Puller{}
+	puller := &Puller{opts: o}
 
 	// Test with blacklist (default)
-	pullflags.ModulesWhitelist = nil
-	pullflags.ModulesBlacklist = []string{"module1", "module2"}
+	o.ModulesWhitelist = nil
+	o.ModulesBlacklist = []string{"module1", "module2"}
 
 	filter, err := puller.createModuleFilter()
 	assert.NoError(t, err)
 	assert.NotNil(t, filter)
 
 	// Test with whitelist
-	pullflags.ModulesWhitelist = []string{"module3", "module4"}
-	pullflags.ModulesBlacklist = nil
+	o.ModulesWhitelist = []string{"module3", "module4"}
+	o.ModulesBlacklist = nil
 
 	filter, err = puller.createModuleFilter()
 	assert.NoError(t, err)
@@ -945,54 +682,44 @@ func TestPullerCreateModuleFilter(t *testing.T) {
 // "Prepare module filter" error. Everything above wraps with %w, so root.go
 // finds it with errors.As.
 func TestPullerFilterQuotingDiagnostic(t *testing.T) {
-	originalModulesWhitelist := pullflags.ModulesWhitelist
-	originalModulesBlacklist := pullflags.ModulesBlacklist
-	originalPackagesWhitelist := pullflags.PackagesWhitelist
-	originalPackagesBlacklist := pullflags.PackagesBlacklist
+	o := newOptions()
 
-	defer func() {
-		pullflags.ModulesWhitelist = originalModulesWhitelist
-		pullflags.ModulesBlacklist = originalModulesBlacklist
-		pullflags.PackagesWhitelist = originalPackagesWhitelist
-		pullflags.PackagesBlacklist = originalPackagesBlacklist
-	}()
-
-	puller := &Puller{}
+	puller := &Puller{opts: o}
 
 	for _, tt := range []struct {
 		name     string
 		setup    func()
-		call     func() (*modules.Filter, error)
+		call     func() (*selection.Filter, error)
 		wantFlag string
 	}{
 		{
 			name:     "include-module",
-			setup:    func() { pullflags.ModulesWhitelist = []string{"console@"} },
+			setup:    func() { o.ModulesWhitelist = []string{"console@"} },
 			call:     puller.createModuleFilter,
 			wantFlag: "--include-module",
 		},
 		{
 			name:     "exclude-module",
-			setup:    func() { pullflags.ModulesBlacklist = []string{"console@"} },
+			setup:    func() { o.ModulesBlacklist = []string{"console@"} },
 			call:     puller.createModuleFilter,
 			wantFlag: "--exclude-module",
 		},
 		{
 			name:     "include-package",
-			setup:    func() { pullflags.PackagesWhitelist = []string{"console@"} },
+			setup:    func() { o.PackagesWhitelist = []string{"console@"} },
 			call:     puller.createPackageFilter,
 			wantFlag: "--include-package",
 		},
 		{
 			name:     "exclude-package",
-			setup:    func() { pullflags.PackagesBlacklist = []string{"console@"} },
+			setup:    func() { o.PackagesBlacklist = []string{"console@"} },
 			call:     puller.createPackageFilter,
 			wantFlag: "--exclude-package",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			pullflags.ModulesWhitelist, pullflags.ModulesBlacklist = nil, nil
-			pullflags.PackagesWhitelist, pullflags.PackagesBlacklist = nil, nil
+			o.ModulesWhitelist, o.ModulesBlacklist = nil, nil
+			o.PackagesWhitelist, o.PackagesBlacklist = nil, nil
 
 			tt.setup()
 
@@ -1010,12 +737,11 @@ func TestPullerFilterQuotingDiagnostic(t *testing.T) {
 // TestPullerFilterKeepsPlainParseErrors guards the other direction: a constraint
 // the user mistyped is not a quoting problem and keeps the parser's own message.
 func TestPullerFilterKeepsPlainParseErrors(t *testing.T) {
-	original := pullflags.ModulesWhitelist
-	defer func() { pullflags.ModulesWhitelist = original }()
+	o := newOptions()
 
-	pullflags.ModulesWhitelist = []string{"console@^^1.0"}
+	o.ModulesWhitelist = []string{"console@^^1.0"}
 
-	puller := &Puller{}
+	puller := &Puller{opts: o}
 
 	_, err := puller.createModuleFilter()
 	require.Error(t, err)
@@ -1029,12 +755,11 @@ func TestPullerFilterKeepsPlainParseErrors(t *testing.T) {
 // shape of the same mistake: the shell eats the constraint and the flag is left
 // holding the bundle path that followed it.
 func TestParseAndValidateVersionFlagsPlatformQuoting(t *testing.T) {
-	original := pullflags.PlatformConstraintString
-	defer func() { pullflags.PlatformConstraintString = original }()
+	o := newOptions()
 
-	pullflags.PlatformConstraintString = "./bundle"
+	o.PlatformConstraintString = "./bundle"
 
-	err := parseAndValidateVersionFlags()
+	err := o.parseAndValidateVersionFlags()
 	require.Error(t, err)
 
 	var helpErr *diagnostic.HelpfulError
@@ -1043,144 +768,59 @@ func TestParseAndValidateVersionFlagsPlatformQuoting(t *testing.T) {
 	assert.Contains(t, helpErr.Format(), "./bundle")
 
 	// A mistyped constraint stays a plain parse error.
-	pullflags.PlatformConstraintString = "1.64."
+	o.PlatformConstraintString = "1.64."
 
-	err = parseAndValidateVersionFlags()
+	err = o.parseAndValidateVersionFlags()
 	require.Error(t, err)
 	assert.False(t, errors.As(err, &helpErr), "a malformed constraint is not a quoting hint")
 }
 
-func TestPullerComputeGOSTDigests(t *testing.T) {
-	tempDir := t.TempDir()
-	bundleDir := filepath.Join(tempDir, "bundle")
-	err := os.MkdirAll(bundleDir, 0755)
-	require.NoError(t, err)
-
-	// Create test bundle files
-	tarFile := filepath.Join(bundleDir, "bundle.tar")
-	err = os.WriteFile(tarFile, []byte("test tar content"), 0644)
-	require.NoError(t, err)
-
-	chunkFile := filepath.Join(bundleDir, "bundle.chunk")
-	err = os.WriteFile(chunkFile, []byte("test chunk content"), 0644)
-	require.NoError(t, err)
-
-	// Create a file that should not be processed
-	txtFile := filepath.Join(bundleDir, "readme.txt")
-	err = os.WriteFile(txtFile, []byte("readme"), 0644)
-	require.NoError(t, err)
-
-	// Test with GOST digest disabled
-	originalDoGOSTDigest := pullflags.DoGOSTDigest
-	defer func() { pullflags.DoGOSTDigest = originalDoGOSTDigest }()
-
-	pullflags.DoGOSTDigest = false
-
-	puller := &Puller{
-		params: &params.PullParams{
-			BaseParams: params.BaseParams{
-				BundleDir: bundleDir,
-			},
-		},
-		logger: log.NewSLogger(slog.LevelInfo),
-	}
-
-	err = puller.computeGOSTDigests()
-	assert.NoError(t, err)
-
-	// Verify no .gostsum files were created
-	files, err := os.ReadDir(bundleDir)
-	require.NoError(t, err)
-
-	gostsumFiles := 0
-	for _, file := range files {
-		if strings.HasSuffix(file.Name(), ".gostsum") {
-			gostsumFiles++
-		}
-	}
-	assert.Equal(t, 0, gostsumFiles)
-
-	// Test with GOST digest enabled (would require mocking gostsums.CalculateBlobGostDigest)
-	// This is complex to test without extensive mocking, so we'll skip the full integration test
-}
-
 func TestPullFunction(t *testing.T) {
-	// Save original global variables
-	originalTempDir := pullflags.TempDir
-	originalImagesBundlePath := pullflags.ImagesBundlePath
-	originalSourceRegistryRepo := pullflags.SourceRegistryRepo
-	originalNoPlatform := pullflags.NoPlatform
-	originalNoSecurityDB := pullflags.NoSecurityDB
-	originalNoModules := pullflags.NoModules
-	originalNoPackages := pullflags.NoPackages
-	originalNoInstaller := pullflags.NoInstaller
-
-	defer func() {
-		pullflags.TempDir = originalTempDir
-		pullflags.ImagesBundlePath = originalImagesBundlePath
-		pullflags.SourceRegistryRepo = originalSourceRegistryRepo
-		pullflags.NoPlatform = originalNoPlatform
-		pullflags.NoSecurityDB = originalNoSecurityDB
-		pullflags.NoModules = originalNoModules
-		pullflags.NoPackages = originalNoPackages
-		pullflags.NoInstaller = originalNoInstaller
-	}()
+	o := newOptions()
 
 	// Set test values to skip actual operations
-	pullflags.TempDir = t.TempDir()
-	pullflags.ImagesBundlePath = pullflags.TempDir
-	pullflags.SourceRegistryRepo = "test-registry.com"
-	pullflags.NoPlatform = true
-	pullflags.NoSecurityDB = true
-	pullflags.NoModules = true
-	pullflags.NoPackages = true
-	pullflags.NoInstaller = true
+	o.TempDir = t.TempDir()
+	o.ImagesBundlePath = o.TempDir
+	o.SourceRegistryRepo = "test-registry.com"
+	o.useStub = true
+	o.NoPlatform = true
+	o.NoSecurityDB = true
+	o.NoModules = true
+	o.NoPackages = true
+	o.NoInstaller = true
 
 	cmd := &cobra.Command{}
-	err := pull(cmd, []string{})
+	err := o.pull(cmd, []string{})
 
 	// The pull function should succeed when all operations are skipped
 	// (NoPlatform=true, NoSecurityDB=true, NoModules=true)
 	assert.NoError(t, err)
 }
 
-// Mock implementations for testing
-type mockLogger struct{}
-
-func (m *mockLogger) Debugf(format string, a ...interface{}) {}
-func (m *mockLogger) DebugLn(a ...interface{})               {}
-func (m *mockLogger) Infof(format string, a ...interface{})  {}
-func (m *mockLogger) InfoLn(a ...interface{})                {}
-func (m *mockLogger) Warnf(format string, a ...interface{})  {}
-func (m *mockLogger) WarnLn(a ...interface{})                {}
-func (m *mockLogger) Process(name string, fn func() error) error {
-	return fn()
-}
-
 func TestPullerExecute(t *testing.T) {
+	o := newOptions()
 	// Use the in-memory upfake-backed stub registry instead of the real
 	// registry.deckhouse.ru so the test never makes outbound network calls.
 	// Without this (and without NoInstaller=true) the puller pulls
 	// `registry.deckhouse.ru/deckhouse:latest`, which historically made this
 	// single test take ~2 minutes.
 	t.Setenv("STUB_REGISTRY_CLIENT", "true")
+	o.useStub = true
 
 	tempDir := t.TempDir()
 
-	defer saveFlagsAndRestore(t)()
-
-	pullflags.TempDir = tempDir
-	pullflags.ImagesBundlePath = tempDir
-	pullflags.NoPlatform = true
-	pullflags.NoSecurityDB = true
-	pullflags.NoModules = true
-	pullflags.NoInstaller = true
-	pullflags.DoGOSTDigest = false
+	o.TempDir = tempDir
+	o.ImagesBundlePath = tempDir
+	o.NoPlatform = true
+	o.NoSecurityDB = true
+	o.NoModules = true
+	o.NoInstaller = true
+	o.DoGOSTDigest = false
 
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
 
-	puller := NewPuller(cmd)
+	puller := o.newPuller()
 	err := puller.Execute(cmd.Context())
 
 	// Should succeed when all operations are skipped
@@ -1188,27 +828,27 @@ func TestPullerExecute(t *testing.T) {
 }
 
 // TestClassifyPullOutcome covers the terminal-state decision Execute makes from
-// PullService.Pull's error: it sets Cancelled/Failed on the summary and decides
+// Service.Pull's error: it sets Cancelled/Failed on the summary and decides
 // which error (if any) propagates to the process exit code.
 func TestClassifyPullOutcome(t *testing.T) {
 	t.Run("success sets no terminal flag and returns nil", func(t *testing.T) {
-		s := &mirror.PullSummary{}
-		require.NoError(t, classifyPullOutcome(s, nil))
+		s := &pull.Summary{}
+		require.NoError(t, pull.ClassifyOutcome(s, nil))
 		assert.False(t, s.Cancelled)
 		assert.False(t, s.Failed)
 	})
 
 	t.Run("context.Canceled marks Cancelled and is a clean exit", func(t *testing.T) {
-		s := &mirror.PullSummary{}
+		s := &pull.Summary{}
 		// Wrapped, as the phases return it (e.g. "pull modules: context canceled").
-		require.NoError(t, classifyPullOutcome(s, fmt.Errorf("pull modules: %w", context.Canceled)))
+		require.NoError(t, pull.ClassifyOutcome(s, fmt.Errorf("pull modules: %w", context.Canceled)))
 		assert.True(t, s.Cancelled)
 		assert.False(t, s.Failed)
 	})
 
 	t.Run("hard error marks Failed and propagates wrapped", func(t *testing.T) {
-		s := &mirror.PullSummary{}
-		err := classifyPullOutcome(s, errors.New("registry unreachable"))
+		s := &pull.Summary{}
+		err := pull.ClassifyOutcome(s, errors.New("registry unreachable"))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "pull from registry")
 		assert.Contains(t, err.Error(), "registry unreachable")
@@ -1218,11 +858,7 @@ func TestClassifyPullOutcome(t *testing.T) {
 }
 
 func TestModulesWillBePulled(t *testing.T) {
-	savedNoModules, savedOnlyExtraImages := pullflags.NoModules, pullflags.OnlyExtraImages
-	defer func() {
-		pullflags.NoModules = savedNoModules
-		pullflags.OnlyExtraImages = savedOnlyExtraImages
-	}()
+	o := newOptions()
 
 	tests := []struct {
 		name            string
@@ -1238,33 +874,17 @@ func TestModulesWillBePulled(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			pullflags.NoModules = tt.noModules
-			pullflags.OnlyExtraImages = tt.onlyExtraImages
+			o.NoModules = tt.noModules
+			o.OnlyExtraImages = tt.onlyExtraImages
 
-			assert.Equal(t, tt.want, modulesWillBePulled())
+			assert.Equal(t, tt.want, o.modulesWillBePulled())
 		})
 	}
 }
 
-// Benchmark tests
-func BenchmarkNewPuller(b *testing.B) {
-	cmd := &cobra.Command{}
-
-	for i := 0; i < b.N; i++ {
-		_ = NewPuller(cmd)
-	}
-}
-
-func BenchmarkBuildPullParams(b *testing.B) {
-	logger := log.NewSLogger(slog.LevelInfo)
-
-	for i := 0; i < b.N; i++ {
-		_ = buildPullParams(logger)
-	}
-}
-
 func BenchmarkGetSourceRegistryAuthProvider(b *testing.B) {
+	o := newOptions()
 	for i := 0; i < b.N; i++ {
-		_ = getSourceRegistryAuthProvider()
+		_ = o.getSourceRegistryAuthProvider()
 	}
 }
