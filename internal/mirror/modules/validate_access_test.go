@@ -25,10 +25,10 @@ import (
 
 	dkplog "github.com/deckhouse/deckhouse/pkg/log"
 
-	"github.com/deckhouse/deckhouse-cli/pkg/libmirror/util/log"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/log"
+	pkgclient "github.com/deckhouse/deckhouse-cli/pkg/registry/client"
 	registryservice "github.com/deckhouse/deckhouse-cli/pkg/registry/service"
 	upfake "github.com/deckhouse/deckhouse/pkg/registry/fake"
-	pkgclient "github.com/deckhouse/deckhouse-cli/pkg/registry/client"
 )
 
 func TestService_validateModulesAccess(t *testing.T) {

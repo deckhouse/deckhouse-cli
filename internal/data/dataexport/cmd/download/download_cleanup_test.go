@@ -22,7 +22,7 @@ import (
 	"github.com/deckhouse/deckhouse-cli/internal/data/dataapi"
 	"github.com/deckhouse/deckhouse-cli/internal/data/dataexport/api/v1alpha1"
 	"github.com/deckhouse/deckhouse-cli/internal/data/dataexport/util"
-	safereq "github.com/deckhouse/deckhouse-cli/pkg/libsaferequest/client"
+	safereq "github.com/deckhouse/deckhouse-cli/internal/saferequest/client"
 )
 
 // TestCleanup checks which DataExport is left in the cluster after the command, whether it succeeds or not.

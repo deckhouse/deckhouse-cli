@@ -29,9 +29,9 @@ import (
 
 	upfake "github.com/deckhouse/deckhouse/pkg/registry/fake"
 
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/bundle"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/modules"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/vex/vextest"
-	"github.com/deckhouse/deckhouse-cli/pkg/libmirror/bundle"
 	pkgclient "github.com/deckhouse/deckhouse-cli/pkg/registry/client"
 	regimage "github.com/deckhouse/deckhouse-cli/pkg/registry/image"
 )

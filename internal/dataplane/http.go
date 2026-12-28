@@ -53,7 +53,7 @@ import (
 // commands build (internal/snapshot/transport.PersistentHTTPClient, which has
 // both Do and HTTPDo).
 //
-// pkg/libsaferequest/client.SafeClient does NOT satisfy it: its only request
+// internal/saferequest/client.SafeClient does NOT satisfy it: its only request
 // method is HTTPDo, and it has no Do at all. A caller holding a SafeClient — the
 // d8 data commands do — therefore needs an adapter, not a direct assignment, and
 // DoerFunc below is that adapter.

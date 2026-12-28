@@ -36,11 +36,11 @@ import (
 	"k8s.io/client-go/tools/remotecommand"
 	"k8s.io/kubectl/pkg/util/templates"
 
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/log"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/retry"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/retry/task"
 	"github.com/deckhouse/deckhouse-cli/internal/system/flags"
 	"github.com/deckhouse/deckhouse-cli/internal/utilk8s"
-	"github.com/deckhouse/deckhouse-cli/pkg/libmirror/util/log"
-	"github.com/deckhouse/deckhouse-cli/pkg/libmirror/util/retry"
-	"github.com/deckhouse/deckhouse-cli/pkg/libmirror/util/retry/task"
 )
 
 var lokiLong = templates.LongDesc(`

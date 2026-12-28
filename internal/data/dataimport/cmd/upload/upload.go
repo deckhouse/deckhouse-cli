@@ -17,7 +17,7 @@ import (
 
 	dataio "github.com/deckhouse/deckhouse-cli/internal/data"
 	"github.com/deckhouse/deckhouse-cli/internal/data/dataimport/util"
-	client "github.com/deckhouse/deckhouse-cli/pkg/libsaferequest/client"
+	client "github.com/deckhouse/deckhouse-cli/internal/saferequest/client"
 )
 
 const (

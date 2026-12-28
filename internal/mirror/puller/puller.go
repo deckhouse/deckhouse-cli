@@ -29,10 +29,10 @@ import (
 
 	dkplog "github.com/deckhouse/deckhouse/pkg/log"
 
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/log"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/retry"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/retry/task"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/vex"
-	"github.com/deckhouse/deckhouse-cli/pkg/libmirror/util/log"
-	"github.com/deckhouse/deckhouse-cli/pkg/libmirror/util/retry"
-	"github.com/deckhouse/deckhouse-cli/pkg/libmirror/util/retry/task"
 	"github.com/deckhouse/deckhouse-cli/pkg/registry/image"
 )
 

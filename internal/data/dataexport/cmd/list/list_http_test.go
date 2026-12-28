@@ -16,7 +16,7 @@ import (
 
 	"github.com/deckhouse/deckhouse-cli/internal/data/dataapi"
 	"github.com/deckhouse/deckhouse-cli/internal/data/dataexport/util"
-	safereq "github.com/deckhouse/deckhouse-cli/pkg/libsaferequest/client"
+	safereq "github.com/deckhouse/deckhouse-cli/internal/saferequest/client"
 )
 
 func newSafe() *safereq.SafeClient {

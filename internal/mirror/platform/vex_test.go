@@ -35,11 +35,11 @@ import (
 	dkplog "github.com/deckhouse/deckhouse/pkg/log"
 	upfake "github.com/deckhouse/deckhouse/pkg/registry/fake"
 
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/bundle"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/log"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/vex"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/vex/vextest"
 	"github.com/deckhouse/deckhouse-cli/pkg"
-	"github.com/deckhouse/deckhouse-cli/pkg/libmirror/bundle"
-	"github.com/deckhouse/deckhouse-cli/pkg/libmirror/util/log"
 	pkgclient "github.com/deckhouse/deckhouse-cli/pkg/registry/client"
 	regimage "github.com/deckhouse/deckhouse-cli/pkg/registry/image"
 	registryservice "github.com/deckhouse/deckhouse-cli/pkg/registry/service"

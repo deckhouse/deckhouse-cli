@@ -34,10 +34,10 @@ import (
 	client "github.com/deckhouse/deckhouse/pkg/registry"
 
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/chunked"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/log"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/retry"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/retry/task"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/vex"
-	"github.com/deckhouse/deckhouse-cli/pkg/libmirror/util/log"
-	"github.com/deckhouse/deckhouse-cli/pkg/libmirror/util/retry"
-	"github.com/deckhouse/deckhouse-cli/pkg/libmirror/util/retry/task"
 	regimage "github.com/deckhouse/deckhouse-cli/pkg/registry/image"
 )
 
@@ -152,7 +152,7 @@ func pushManifest(ctx context.Context, index v1.ImageIndex, desc v1.Descriptor, 
 //
 // Descriptors without the io.deckhouse.image.short_tag annotation are skipped.
 // When several descriptors carry the same short_tag (which can happen because
-// layout.AppendDescriptor in libmirror layouts/images appends a new descriptor
+// layout.AppendDescriptor in the layouts and image packages appends a new descriptor
 // instead of updating one in place), only the last one is kept. That matches
 // what the registry would store today: the loop used to push every duplicate,
 // and each subsequent push of the same tag silently overwrote the previous

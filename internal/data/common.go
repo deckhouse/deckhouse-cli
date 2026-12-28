@@ -15,7 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	safeClient "github.com/deckhouse/deckhouse-cli/pkg/libsaferequest/client"
+	safeClient "github.com/deckhouse/deckhouse-cli/internal/saferequest/client"
 )
 
 const (

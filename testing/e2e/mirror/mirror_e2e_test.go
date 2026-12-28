@@ -38,8 +38,8 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/deckhouse/deckhouse-cli/internal"
-	"github.com/deckhouse/deckhouse-cli/pkg/libmirror/operations/params"
-	"github.com/deckhouse/deckhouse-cli/pkg/libmirror/util/auth"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/operations/params"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/auth"
 )
 
 func TestMirrorE2E(t *testing.T) {

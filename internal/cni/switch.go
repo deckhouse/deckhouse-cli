@@ -25,7 +25,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/deckhouse/deckhouse-cli/internal/cni/api/v1alpha1"
-	saferequest "github.com/deckhouse/deckhouse-cli/pkg/libsaferequest/client"
+	saferequest "github.com/deckhouse/deckhouse-cli/internal/saferequest/client"
 )
 
 // RunSwitch executes the logic for the 'cni-migration switch' command.

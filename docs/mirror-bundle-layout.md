@@ -76,7 +76,7 @@ Push reads only regular files at the top level of the bundle directory whose nam
 
 ### 4.1. Container
 
-Producers write archives with Go's `archive/tar` in GNU format (`packFuncWithPrefix` in [pkg/libmirror/bundle/bundle.go](../pkg/libmirror/bundle/bundle.go)):
+Producers write archives with Go's `archive/tar` in GNU format (`packFuncWithPrefix` in [internal/mirror/bundle/bundle.go](../internal/mirror/bundle/bundle.go)):
 
 - an uncompressed tar with the GNU header magic `ustar  \0`, terminated by two zero blocks;
 - regular-file entries only (typeflag `0`), no entries for directories, links or devices;
@@ -329,11 +329,11 @@ The plugins phase runs last because it selects plugins against the module and pl
 
 ### 7.5. Post-processing
 
-Before packing: the platform layouts get their channel aliases and are then sorted; the module and package layouts are sorted and then get their exact-pin aliases; the security and package versions layouts are only sorted. Sorting orders descriptors by `ref.name` (`SortIndexManifests` in [pkg/libmirror/layouts/indexes.go](../pkg/libmirror/layouts/indexes.go)).
+Before packing: the platform layouts get their channel aliases and are then sorted; the module and package layouts are sorted and then get their exact-pin aliases; the security and package versions layouts are only sorted. Sorting orders descriptors by `ref.name` (`SortIndexManifests` in [internal/mirror/layouts/indexes.go](../internal/mirror/layouts/indexes.go)).
 
 ### 7.6. Packing and atomicity
 
-- All components use [`bundle.PackOCI`](../pkg/libmirror/bundle/oci.go) with the layout paths and prefixes in §6. Each active layout contributes `oci-layout`, `index.json` and the blobs reachable through its descriptors, including nested image indexes, manifests, configurations and layers. Unreferenced blobs and unrelated files are skipped. A missing referenced file fails packing.
+- All components use [`bundle.PackOCI`](../internal/mirror/bundle/oci.go) with the layout paths and prefixes in §6. Each active layout contributes `oci-layout`, `index.json` and the blobs reachable through its descriptors, including nested image indexes, manifests, configurations and layers. Unreferenced blobs and unrelated files are skipped. A missing referenced file fails packing.
 - Every archive goes through `pack.Bundle` ([pack/pack.go](../internal/mirror/pack/pack.go)): it is written to `<archive>.tmp`, or to `<archive>.NNNN.chunk.tmp` parts, and renamed to its final name only after packing succeeded and the operation was not cancelled; on failure or cancellation the staged files are deleted. An archive in the bundle directory is therefore always a complete tar, and an interrupted pack leaves no truncated archive behind.
 - A cancelled modules or packages phase stops pulling and then packs, with cancellation suppressed, every item that has at least one image, the item that was interrupted mid-pull included. That last archive is a complete tar with partial content, for example module channel tags without the version images they point to.
 
@@ -377,7 +377,7 @@ After creating its work directory W (§8.5) and before unpacking anything, push 
 
 ### 8.5. Unpacking
 
-Push unpacks into U, which is `W/unified`. W is the work directory `<tmp>/.d8-mirror-tmp`, where `<tmp>` is `--tmp-dir` made absolute, by default `<bundle>/.tmp` when the bundle argument is a directory and otherwise `<directory>/.tmp` for the first archive given on the command line (the bundle file, else the first `--file`). Push creates `<tmp>` if needed and W with an exclusive create, before the pre-check (§8.4), so U always starts empty; if W already exists, empty or not, the command fails before contacting the registry and leaves it as is (`createWorkDir` in [cmd/push/workdir.go](../internal/mirror/cmd/push/workdir.go)). For each archive, in the order of §8.3 (`bundle.Unpack` in [pkg/libmirror/bundle/bundle.go](../pkg/libmirror/bundle/bundle.go)):
+Push unpacks into U, which is `W/unified`. W is the work directory `<tmp>/.d8-mirror-tmp`, where `<tmp>` is `--tmp-dir` made absolute, by default `<bundle>/.tmp` when the bundle argument is a directory and otherwise `<directory>/.tmp` for the first archive given on the command line (the bundle file, else the first `--file`). Push creates `<tmp>` if needed and W with an exclusive create, before the pre-check (§8.4), so U always starts empty; if W already exists, empty or not, the command fails before contacting the registry and leaves it as is (`createWorkDir` in [cmd/push/workdir.go](../internal/mirror/cmd/push/workdir.go)). For each archive, in the order of §8.3 (`bundle.Unpack` in [internal/mirror/bundle/bundle.go](../internal/mirror/bundle/bundle.go)):
 
 1. Open `<name>.tar`, or concatenate its chunks when the file does not exist (§4.3).
 2. Extract every regular-file entry to `U/tmp/<entry name>` and skip the other entry types. An absolute entry name is re-rooted under `U/tmp`. A regular-file entry whose cleaned path leaves `U/tmp` stops the push.
@@ -518,7 +518,7 @@ These notes cover platform selection and known deviations from the rules above. 
 6. **`--since-version` propagation and lower bound.** The flag reaches platform discovery and extends the range to older releases with the inclusive lower bound `MIN(rock-solid, since-version)` (§6.1). Values equal to or above Rock Solid leave the default selection unchanged.
 7. Pull and push disagree on a single-segment edition path. A pull from `host/ee` reads the installer and the d8 CLI from `host/installer` and `host/deckhouse-cli` (§7.1), while a push to `host/ee` writes them to `host/ee/installer` and `host/ee/deckhouse-cli` (§8.2).
 8. The pre-check (§8.4) covers T only, so with an edition target push writes to R without having checked access to it.
-9. Alias descriptors rebuild `ref.name` by cutting the original at its first `:` (`TagImage` in [pkg/registry/image/layout.go](../pkg/registry/image/layout.go) and [pkg/libmirror/layouts/indexes.go](../pkg/libmirror/layouts/indexes.go)), so for a source with a port (`host:5000/…`) an alias gets the `ref.name` `host:<channel>`. Routing is not affected; the merge key and the sort order of §8.5 are.
+9. Alias descriptors rebuild `ref.name` by cutting the original at its first `:` (`TagImage` in [pkg/registry/image/layout.go](../pkg/registry/image/layout.go) and [internal/mirror/layouts/indexes.go](../internal/mirror/layouts/indexes.go)), so for a source with a port (`host:5000/…`) an alias gets the `ref.name` `host:<channel>`. Routing is not affected; the merge key and the sort order of §8.5 are.
 10. Every selected platform version requires its own `install:<version>` image. If it is missing, pull reports the missing installer reference and stops before collecting component images.
 11. Fixed for `<tmp>`: a relative `<tmp>` starting with `module-` used to send every layout to `T/MP` through the legacy `strings.HasPrefix(layoutDir, "module-")` check in `pushSingleLayout` ([push.go](../internal/mirror/push.go)). `<tmp>` is now made absolute, so the layout path never starts with `module-`.
 12. Fixed: U was not emptied before unpacking, so leftovers of a killed push were merged into the next one and published. W is now created exclusively, and an existing W stops the push (§8.5).

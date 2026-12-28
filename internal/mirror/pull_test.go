@@ -16,9 +16,9 @@ import (
 	localreg "github.com/deckhouse/deckhouse/pkg/registry"
 	upfake "github.com/deckhouse/deckhouse/pkg/registry/fake"
 
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/log"
 	"github.com/deckhouse/deckhouse-cli/pkg"
 	localfake "github.com/deckhouse/deckhouse-cli/pkg/fake"
-	"github.com/deckhouse/deckhouse-cli/pkg/libmirror/util/log"
 	pkgclient "github.com/deckhouse/deckhouse-cli/pkg/registry/client"
 	registryservice "github.com/deckhouse/deckhouse-cli/pkg/registry/service"
 )

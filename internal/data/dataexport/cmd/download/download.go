@@ -35,7 +35,7 @@ import (
 	dataio "github.com/deckhouse/deckhouse-cli/internal/data"
 	"github.com/deckhouse/deckhouse-cli/internal/data/dataexport/util"
 	"github.com/deckhouse/deckhouse-cli/internal/dataplane"
-	safeClient "github.com/deckhouse/deckhouse-cli/pkg/libsaferequest/client"
+	safeClient "github.com/deckhouse/deckhouse-cli/internal/saferequest/client"
 )
 
 const (

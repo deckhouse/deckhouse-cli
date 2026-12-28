@@ -27,7 +27,7 @@ import (
 	"github.com/spf13/pflag"
 	"k8s.io/client-go/rest"
 
-	safeClient "github.com/deckhouse/deckhouse-cli/pkg/libsaferequest/client"
+	safeClient "github.com/deckhouse/deckhouse-cli/internal/saferequest/client"
 )
 
 // PublishPortFlag sets the port of the published data endpoint.

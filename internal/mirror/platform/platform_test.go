@@ -27,9 +27,9 @@ import (
 
 	dkplog "github.com/deckhouse/deckhouse/pkg/log"
 
-	"github.com/deckhouse/deckhouse-cli/pkg/libmirror/util/log"
-	registryservice "github.com/deckhouse/deckhouse-cli/pkg/registry/service"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/log"
 	"github.com/deckhouse/deckhouse-cli/pkg/fake"
+	registryservice "github.com/deckhouse/deckhouse-cli/pkg/registry/service"
 )
 
 func TestService_versionsToMirror(t *testing.T) {

@@ -121,7 +121,7 @@ linters:
         - 'func (*github.com/spf13/cobra.Command).Execute('
         - 'func (*github.com/hashicorp/go-multierror.Error).ErrorOrNil('
         - 'func (*golang.org/x/sync/errgroup.Group).Wait('
-        - 'func (*github.com/deckhouse/deckhouse-cli/pkg/libmirror/util/log.SLogger).Process('
+        - 'func (*github.com/deckhouse/deckhouse-cli/internal/mirror/util/log.SLogger).Process('
   exclusions:
     generated: lax
     presets:

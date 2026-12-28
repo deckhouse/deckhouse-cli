@@ -39,7 +39,7 @@ import (
 	regclient "github.com/deckhouse/deckhouse/pkg/registry/client"
 	upfake "github.com/deckhouse/deckhouse/pkg/registry/fake"
 
-	"github.com/deckhouse/deckhouse-cli/pkg/libmirror/util/log"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/log"
 	pkgclient "github.com/deckhouse/deckhouse-cli/pkg/registry/client"
 	regimage "github.com/deckhouse/deckhouse-cli/pkg/registry/image"
 )
@@ -206,7 +206,7 @@ func TestPushLayout_EmptyLayout(t *testing.T) {
 
 // TestPushLayout_DeduplicatesByShortTag verifies that when an OCI layout
 // contains several descriptors with the same io.deckhouse.image.short_tag
-// annotation (which the libmirror layouts can produce by appending a new
+// annotation (which the layouts package can produce by appending a new
 // descriptor instead of editing in place), PushLayout pushes that tag once
 // and ends up with the LAST descriptor in the registry. Pushing twice would
 // be wasteful and would produce a misleading "[1/N] ... v1.73.2" / "[K/N]

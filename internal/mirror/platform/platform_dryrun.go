@@ -23,8 +23,8 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/images"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/puller"
-	"github.com/deckhouse/deckhouse-cli/pkg/libmirror/images"
 )
 
 // pullDeckhousePlatformDryRun resolves and prints platform images without pulling

@@ -23,7 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/deckhouse/deckhouse-cli/internal/cni/api/v1alpha1"
-	saferequest "github.com/deckhouse/deckhouse-cli/pkg/libsaferequest/client"
+	saferequest "github.com/deckhouse/deckhouse-cli/internal/saferequest/client"
 )
 
 // RunCleanup executes the logic for the 'cni-migration cleanup' command.

@@ -28,7 +28,7 @@ import (
 
 	"github.com/deckhouse/deckhouse-cli/internal/data/dataimport/util"
 	"github.com/deckhouse/deckhouse-cli/internal/dataplane"
-	client "github.com/deckhouse/deckhouse-cli/pkg/libsaferequest/client"
+	client "github.com/deckhouse/deckhouse-cli/internal/saferequest/client"
 )
 
 // This file carries NO build tag on purpose. Run is per-platform only because

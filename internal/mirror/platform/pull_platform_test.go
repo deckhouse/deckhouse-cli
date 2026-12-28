@@ -4,31 +4,31 @@
 package platform
 
 import (
-"context"
-"fmt"
-"log/slog"
-"os"
-"path/filepath"
-"testing"
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"testing"
 
-"github.com/Masterminds/semver/v3"
-"github.com/google/go-containerregistry/pkg/v1/layout"
-"github.com/stretchr/testify/assert"
-"github.com/stretchr/testify/require"
+	"github.com/Masterminds/semver/v3"
+	"github.com/google/go-containerregistry/pkg/v1/layout"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
-dkplog "github.com/deckhouse/deckhouse/pkg/log"
+	dkplog "github.com/deckhouse/deckhouse/pkg/log"
 
-"github.com/deckhouse/deckhouse-cli/internal"
-"github.com/deckhouse/deckhouse-cli/internal/mirror/modules"
-"github.com/deckhouse/deckhouse-cli/pkg/libmirror/bundle"
-mlayouts "github.com/deckhouse/deckhouse-cli/pkg/libmirror/layouts"
-"github.com/deckhouse/deckhouse-cli/pkg/libmirror/util/log"
-localreg "github.com/deckhouse/deckhouse/pkg/registry"
-"github.com/deckhouse/deckhouse-cli/pkg"
-registryservice "github.com/deckhouse/deckhouse-cli/pkg/registry/service"
-upfake "github.com/deckhouse/deckhouse/pkg/registry/fake"
+	"github.com/deckhouse/deckhouse-cli/internal"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/bundle"
+	mlayouts "github.com/deckhouse/deckhouse-cli/internal/mirror/layouts"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/modules"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/util/log"
+	"github.com/deckhouse/deckhouse-cli/pkg"
 	localfake "github.com/deckhouse/deckhouse-cli/pkg/fake"
 	pkgclient "github.com/deckhouse/deckhouse-cli/pkg/registry/client"
+	registryservice "github.com/deckhouse/deckhouse-cli/pkg/registry/service"
+	localreg "github.com/deckhouse/deckhouse/pkg/registry"
+	upfake "github.com/deckhouse/deckhouse/pkg/registry/fake"
 )
 
 // stubRootURL is the host used by NewRegistryClientStub.

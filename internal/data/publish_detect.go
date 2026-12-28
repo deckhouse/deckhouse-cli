@@ -31,7 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	ctrlrtclient "sigs.k8s.io/controller-runtime/pkg/client"
 
-	safeClient "github.com/deckhouse/deckhouse-cli/pkg/libsaferequest/client"
+	safeClient "github.com/deckhouse/deckhouse-cli/internal/saferequest/client"
 )
 
 const (

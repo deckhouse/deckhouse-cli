@@ -21,7 +21,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/deckhouse/deckhouse-cli/pkg/libmirror/operations/params"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/operations/params"
 )
 
 type Task interface {
