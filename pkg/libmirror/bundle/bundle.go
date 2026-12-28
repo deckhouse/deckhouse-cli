@@ -180,6 +180,23 @@ func PackSourcesWithPrefix(ctx context.Context, sink io.Writer, sources ...PackS
 	return nil
 }
 
+func tarEntryName(root, path, prefix string) (string, error) {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return "", fmt.Errorf("compute tar entry for %q relative to %q: %w", path, root, err)
+	}
+
+	if !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("file %q is outside source directory %q", path, root)
+	}
+
+	if prefix != "" {
+		rel = prefix + "/" + rel
+	}
+
+	return filepath.ToSlash(rel), nil
+}
+
 func packFuncWithPrefix(ctx context.Context, pathPrefix string, tarPrefix string, excludeDirs []string, writer *tar.Writer) filepath.WalkFunc {
 	unixEpochStart := time.Unix(0, 0)
 
@@ -207,21 +224,20 @@ func packFuncWithPrefix(ctx context.Context, pathPrefix string, tarPrefix string
 			return nil
 		}
 
+		pathInTar, err := tarEntryName(pathPrefix, path, tarPrefix)
+		if err != nil {
+			return err
+		}
+
 		blobFile, err := os.Open(path)
 		if err != nil {
 			return fmt.Errorf("read file: %w", err)
 		}
 
-		pathInTar := strings.TrimPrefix(path, pathPrefix+string(os.PathSeparator))
-		// Add prefix if specified
-		if tarPrefix != "" {
-			pathInTar = tarPrefix + "/" + pathInTar
-		}
-
 		err = writer.WriteHeader(&tar.Header{
 			Typeflag: tar.TypeReg,
 			Format:   tar.FormatGNU,
-			Name:     filepath.ToSlash(pathInTar),
+			Name:     pathInTar,
 			Size:     info.Size(),
 			Mode:     0777,
 			ModTime:  unixEpochStart,

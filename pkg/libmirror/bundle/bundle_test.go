@@ -26,12 +26,69 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/stretchr/testify/require"
 )
+
+func TestTarEntryNameWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows path semantics")
+	}
+
+	for _, root := range []string{"E:\\tmp", "E:\\\\tmp", "E:/tmp\\", "E:\\", "\\\\server\\share\\", "\\\\server\\share\\tmp"} {
+		t.Run(root, func(t *testing.T) {
+			path := filepath.Join(root, "trivy-bdu", "index.json")
+			name, err := tarEntryName(root, path, "security")
+			require.NoError(t, err)
+			require.Equal(t, "security/trivy-bdu/index.json", name)
+		})
+	}
+
+	_, err := tarEntryName("E:\\tmp", "D:\\tmp\\index.json", "")
+	require.Error(t, err)
+}
+
+func TestPackRelativeNames(t *testing.T) {
+	for _, root := range []string{"work/security", "work//security", "work/security/", "./work/security", "."} {
+		t.Run(root, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			dir := filepath.Join(root, "trivy-bdu")
+			require.NoError(t, os.MkdirAll(dir, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "oci-layout"), []byte(`{"imageLayoutVersion":"1.0.0"}`), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "index.json"), []byte(`{"schemaVersion":2,"manifests":[]}`), 0o600))
+
+			var buf bytes.Buffer
+			require.NoError(t, PackOCI(t.Context(), &buf, PackSource{Dir: root, Prefix: "security"}))
+			reader := tar.NewReader(&buf)
+			var names []string
+			for {
+				header, err := reader.Next()
+				if err == io.EOF {
+					break
+				}
+				require.NoError(t, err)
+				names = append(names, header.Name)
+			}
+			require.ElementsMatch(t, []string{"security/trivy-bdu/index.json", "security/trivy-bdu/oci-layout"}, names)
+		})
+	}
+}
+
+func TestPackRejectsOutsideSource(t *testing.T) {
+	dir := t.TempDir()
+	outside := filepath.Join(dir, "outside")
+	require.NoError(t, os.WriteFile(outside, nil, 0o600))
+	info, err := os.Stat(outside)
+	require.NoError(t, err)
+
+	write := packFuncWithPrefix(t.Context(), filepath.Join(dir, "source"), "", nil, tar.NewWriter(io.Discard))
+	require.ErrorContains(t, write(outside, info, nil), "outside source directory")
+	require.FileExists(t, outside)
+}
 
 func TestBundlePackingAndUnpacking(t *testing.T) {
 	tmpDir := os.TempDir()
