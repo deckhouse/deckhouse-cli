@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/bundle"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/testkit"
 )
 
 const layoutRoot = "registry.example.com/deckhouse/ee"
@@ -79,16 +80,18 @@ func TestWriteModulesPathWarning_MovedWithModules(t *testing.T) {
 }
 
 func TestWriteModulesPathWarning_Color(t *testing.T) {
-	orig := color.NoColor
-	defer func() { color.NoColor = orig }()
+	testkit.RunWithoutNoColor(t, func(t *testing.T) {
+		orig := color.NoColor
+		defer func() { color.NoColor = orig }()
 
-	m := bundle.BuildModulesPathReport(layoutRoot, "mymods")
+		m := bundle.BuildModulesPathReport(layoutRoot, "mymods")
 
-	color.NoColor = false
-	require.Contains(t, renderWarning(t, m, true), "\x1b[",
-		"non-default modules path must be highlighted when colour is enabled")
+		color.NoColor = false
+		require.Contains(t, renderWarning(t, m, true), "\x1b[",
+			"non-default modules path must be highlighted when colour is enabled")
 
-	color.NoColor = true
-	require.NotContains(t, renderWarning(t, m, true), "\x1b[",
-		"no ANSI escape codes when colour is disabled")
+		color.NoColor = true
+		require.NotContains(t, renderWarning(t, m, true), "\x1b[",
+			"no ANSI escape codes when colour is disabled")
+	})
 }

@@ -137,7 +137,7 @@ func (l *ImageLayout) AddImage(img pkg.RegistryImage, tag string) error {
 		}
 	}
 
-	err = l.wrapped.AppendImage(img,
+	err = l.wrapped.AppendImage(lazyImage{img},
 		layout.WithPlatform(l.defaultPlatform),
 		layout.WithAnnotations(map[string]string{
 			AnnotationImageReferenceName: meta.GetTagReference(),
@@ -196,9 +196,9 @@ func (l *ImageLayout) storeIndex(idx v1.ImageIndex, tag, tagReference string, se
 		AnnotationImageShortTag:      tag,
 	})
 	if selectedImage != nil {
-		err = l.wrapped.ReplaceIndex(idx, match.Annotation(AnnotationImageShortTag, tag), annotations)
+		err = l.wrapped.ReplaceIndex(lazyIndex{idx}, match.Annotation(AnnotationImageShortTag, tag), annotations)
 	} else {
-		err = l.wrapped.AppendIndex(idx, annotations)
+		err = l.wrapped.AppendIndex(lazyIndex{idx}, annotations)
 	}
 
 	if err != nil {

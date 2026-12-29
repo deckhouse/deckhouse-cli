@@ -55,9 +55,7 @@ type packageName = string
 // packagePullStat is the internal per-package accounting accumulated during a
 // pull and keyed by package name in Service.packageStats; Stats builds the
 // exported PackageStat from it. The fields are filled at different stages:
-// versions during resolution (before download), images and vex before packing
-// (bundle.Pack deletes the OCI layouts as it tars them, so the counts cannot be
-// taken in Stats, which runs afterwards).
+// versions during resolution (before download), images and vex before packing.
 type packagePullStat struct {
 	// images is the total image manifest count across the package's layouts.
 	images int
@@ -105,8 +103,7 @@ func (svc *Service) Stats() PackagesStats {
 
 // capturePulledImages records, per package, the image and VEX manifest counts
 // pulled into its OCI layouts, merging them into the existing packageStats entry
-// (which already holds the resolved versions). It must run before packing
-// deletes the layout files (see bundle.Pack).
+// (which already holds the resolved versions).
 func (svc *Service) capturePulledImages(pkgs []packageData) {
 	if svc.layout == nil {
 		return

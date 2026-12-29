@@ -62,12 +62,6 @@ func TestStats_DryRun(t *testing.T) {
 	require.Equal(t, 1, stats.Images)
 }
 
-// TestStats_RealPull_SurvivesPacking is the regression test for the bug where
-// Stats reported 0 images after a successful real pull. The pack step deletes
-// every OCI layout file as it tars it (see bundle.Pack), so counting manifests
-// in Stats() - which runs after packing - read an emptied layout and returned
-// zero. The fix captures the count before packing; this test asserts the
-// installer count is non-zero after a full PullInstaller (pull + pack).
 func TestStats_RealPull_SurvivesPacking(t *testing.T) {
 	workingDir := t.TempDir()
 	bundleDir := t.TempDir()
@@ -95,7 +89,7 @@ func TestStats_RealPull_SurvivesPacking(t *testing.T) {
 	stats := svc.Stats()
 	require.True(t, stats.Attempted)
 	require.Equal(t, 1, stats.Images,
-		"installer count must survive packing (captured before bundle.Pack deletes the layout)")
+		"installer count must survive packing")
 }
 
 // TestStats_AccessFailure_ReportsNotAttempted is the regression test for the bug

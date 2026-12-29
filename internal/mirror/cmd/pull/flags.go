@@ -265,7 +265,7 @@ The CLI binary lives at the deckhouse-cli registry segment, next to the plugins 
 		&o.ForcePull,
 		"force",
 		false,
-		"Overwrite existing bundle packages if they are conflicting with current pull operation.",
+		"Allow pulling into a non-empty bundle directory without clearing it or disabling resume. Pull may replace archives with the same name.",
 	)
 	flagSet.BoolVar(
 		&o.NoPullResume,
@@ -361,7 +361,7 @@ Cannot be combined with --deckhouse-tag or --since-version (use --include-platfo
 		&o.TempDir,
 		"tmp-dir",
 		"",
-		"Directory for temporary files (default <bundle>/.tmp). Pull uses a private subdirectory per source and bundle, retained for 24-hour resume on failure or cancellation. Allow space for the entire bundle.",
+		"Directory for temporary files (default <bundle>/.tmp). Pull uses a private subdirectory per source and bundle, retained for 24-hour resume on failure or cancellation. Allow space for the unpacked data in addition to the archives.",
 	)
 }
 

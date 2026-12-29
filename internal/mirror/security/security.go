@@ -70,9 +70,7 @@ type Service struct {
 	available bool
 
 	// pulledDatabases caches how many of the security databases actually
-	// received at least one image, captured before packing. The pack step
-	// deletes every layout file as it tars it (see bundle.PackOCI), so the count
-	// must be taken before packing, not in Stats() which runs afterwards.
+	// received at least one image, captured before packing.
 	pulledDatabases int
 
 	// logger is for internal debug logging
@@ -210,9 +208,6 @@ func (svc *Service) pullSecurityDatabases(ctx context.Context) error {
 		return fmt.Errorf("processing security image indexes: %w", err)
 	}
 
-	// Capture how many databases actually received images before packing:
-	// bundle.PackOCI deletes every layout file as it tars it, so counting after the
-	// pack step would read emptied layouts and report zero.
 	svc.pulledDatabases = svc.countPulledDatabases()
 
 	if err := logger.Process("Pack security images into security.tar", func() error {

@@ -55,9 +55,7 @@ type moduleName = string
 // modulePullStat is the internal per-module accounting accumulated during a
 // pull and keyed by module name in Service.moduleStats; Stats builds the
 // exported ModuleStat from it. The fields are filled at different stages:
-// versions during resolution (before download), images and vex before packing
-// (bundle.Pack deletes the OCI layouts as it tars them, so the counts cannot be
-// taken in Stats, which runs afterwards).
+// versions during resolution (before download), images and vex before packing.
 type modulePullStat struct {
 	// images is the total image manifest count across the module's layouts.
 	images int
@@ -105,8 +103,7 @@ func (svc *Service) Stats() ModulesStats {
 
 // capturePulledImages records, per module, the image and VEX manifest counts
 // pulled into its OCI layouts, merging them into the existing moduleStats entry
-// (which already holds the resolved versions). It must run before packing
-// deletes the layout files (see bundle.Pack).
+// (which already holds the resolved versions).
 func (svc *Service) capturePulledImages(modules []moduleData) {
 	if svc.layout == nil {
 		return

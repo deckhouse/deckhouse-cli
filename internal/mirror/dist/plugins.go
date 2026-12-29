@@ -101,8 +101,6 @@ func (svc *Service) PullPlugins(ctx context.Context, in PullInput) error {
 		return err
 	}
 
-	// Image counts must be captured before packing: bundle.PackOCI deletes the
-	// layout files as it tars them.
 	svc.pluginStats.captureImages(svc.layouts)
 
 	return svc.packPlugins(ctx, resolution)

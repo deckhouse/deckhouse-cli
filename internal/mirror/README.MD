@@ -102,7 +102,7 @@ d8 CLI plugins that the mirrored modules need are selected **automatically** (se
 |------|-------|-------------|
 | `--images-bundle-chunk-size` | `-c` | Split resulting bundle into chunks of at most N gigabytes (decimal GB = 1000³ bytes; default: 0 = no splitting). Chunk files are named `<name>.tar.NNNN.chunk` |
 | `--gost-digest` | | Calculate GOST R 34.11-2012 Streebog-256 digest for each downloaded `.tar` and `.chunk` (writes `.gostsum` files) |
-| `--force` | | Overwrite existing bundle packages if they conflict with current pull operation |
+| `--force` | | Allow pulling into a non-empty bundle directory without clearing it or disabling resume. Pull may replace archives with the same name |
 | `--no-pull-resume` | | Start fresh by discarding only verified temporary data for this source and bundle. Ignored during a dry-run |
 | `--dry-run` | | Preview the pull without writing a bundle. Reads registry metadata, including installer layers. See [Dry Run](../../docs/mirror-pull-dry-run.md) |
 | `--verbose-summary` | | List every module and package (with resolved versions and VEX counts) in the end-of-pull summary instead of only totals. Output only; does not change what is pulled |
@@ -119,7 +119,7 @@ d8 CLI plugins that the mirrored modules need are selected **automatically** (se
 |------|-------------|
 | `--tls-skip-verify` | Disable TLS certificate validation |
 | `--insecure` | Interact with registries over HTTP |
-| `--tmp-dir` | Parent directory for temporary files (default `<images-bundle-path>/.tmp`). Reserve space for the entire bundle. Pull removes its `.d8-mirror-pull-<hash>` subdirectory on success and keeps it on failure or cancellation. A dry-run uses a disposable subdirectory |
+| `--tmp-dir` | Parent directory for temporary files (default `<images-bundle-path>/.tmp`). Reserve space for all unpacked data in addition to the archives. Pull removes its `.d8-mirror-pull-<hash>` subdirectory on success and keeps it on failure or cancellation. A dry-run uses a disposable subdirectory |
 
 ### Platform Version Filtering
 
@@ -674,6 +674,7 @@ The same environment variables used by `d8 mirror pull` are also supported:
 **Problem:** Pull operation fails due to lack of disk space.
 
 **Solution:** 
+- Pull keeps all downloaded data until the entire operation succeeds. If the archives and temporary files share a volume, allow roughly twice the bundle size for a fresh pull.
 - Use `--tmp-dir` to specify a location with more space. By default the temp directory is `<images-bundle-path>/.tmp`, i.e. on the **same volume as the bundle** — point `--tmp-dir` elsewhere if that volume is small
 - Use `--images-bundle-chunk-size` to split the bundle into smaller chunks
 - Use component flags (`--no-modules`, `--no-security-db`) to reduce bundle size
@@ -702,11 +703,11 @@ The same environment variables used by `d8 mirror pull` are also supported:
 **Problem:** Pull operation keeps retrying from scratch.
 
 **Solution:**
-- Retry with the same source, bundle path and temporary directory within 24 hours of the last unfinished attempt. Pull reuses cached blobs and rebuilds the OCI indexes. New archives contain only the current layouts and their referenced blobs, even if a tag has changed since the previous attempt. Files already removed during packing may need to be downloaded again.
+- Retry with the same source, bundle path and temporary directory within 24 hours of the last unfinished attempt. Pull reuses cached blobs and rebuilds the OCI indexes. New archives contain only the current layouts and their referenced blobs, even if a tag has changed since the previous attempt. This includes layers from phases that already produced archives. Pull still checks registry metadata and rebuilds the archives locally.
 - Leave old temporary files from earlier d8 versions in place until you have checked their contents. Pull neither migrates nor deletes them.
 - If d8 reports a lock after a crash, confirm the previous pull has stopped before removing the reported lock. For unknown directories or markers, choose a different `--tmp-dir`.
 - Use `--no-pull-resume` to force starting from scratch
-- If the bundle already contains archives, check the destination before retrying with `--force`. This allows conflicting bundle files to be overwritten.
+- If the bundle already contains archives, add `--force` when retrying. It allows a non-empty directory. Pull can replace same-name archives and leaves unrelated archives in place.
 
 #### Local file errors during pull or push
 

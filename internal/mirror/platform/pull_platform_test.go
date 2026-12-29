@@ -1175,8 +1175,6 @@ func TestPullPlatform_LTSPull_ChannelAliasesLandInInstallRepo(t *testing.T) {
 
 	require.NoError(t, svc.PullPlatform(context.Background()))
 
-	// pullDeckhousePlatform packs the populated workingDir into platform.tar at
-	// the end, which is destructive (`bundle.Pack` removes files as it streams).
 	// Unpack the produced tar into a fresh directory to inspect the bundle the
 	// way `d8 mirror push` would see it.
 	tarPath := filepath.Join(bundleDir, "platform.tar")

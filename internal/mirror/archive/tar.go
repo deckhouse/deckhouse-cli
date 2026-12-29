@@ -89,7 +89,7 @@ func tarEntryName(root, path, prefix string) (string, error) {
 	return filepath.ToSlash(rel), nil
 }
 
-// WriteEntries returns a walker that removes source files after copying them to the tar stream.
+// WriteEntries copies files into the tar stream. The pull workspace keeps the originals for retries.
 func (src Source) WriteEntries(ctx context.Context, writer *tar.Writer) filepath.WalkFunc {
 	unixEpochStart := time.Unix(0, 0)
 
@@ -146,13 +146,6 @@ func (src Source) WriteEntries(ctx context.Context, writer *tar.Writer) filepath
 		if err = blobFile.Close(); err != nil {
 			return fmt.Errorf("close file descriptor: %w", err)
 		}
-
-		// We don't care about error here.
-		// Whole folder with unpacked images will be deleted after bundle is packed.
-		//
-		// We attempt to delete packed parts of layout here only to save some storage space,
-		// avoiding duplication of data that was already written to tar bundle.
-		_ = os.Remove(path)
 
 		return nil
 	}

@@ -312,9 +312,6 @@ func (svc *Service) pullPackages(ctx context.Context) error {
 		}
 	}
 
-	// Capture per-package manifest counts before packing: bundle.PackOCI deletes
-	// every layout file as it tars it, so counting after the pack step would
-	// read emptied layouts and report zero.
 	svc.capturePulledImages(filteredPackages)
 
 	// Pack each package into separate tar

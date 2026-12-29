@@ -20,10 +20,12 @@ import (
 	"archive/tar"
 	"errors"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/name"
@@ -184,4 +186,54 @@ func TestPullResumePacksOnlyCurrentImage(t *testing.T) {
 	require.NotContains(t, names, old)
 	require.NotContains(t, names, "security/notes.txt")
 	require.NotContains(t, names, "security/old/index.json")
+}
+
+func TestPullResumeReusesLayerAfterPacking(t *testing.T) {
+	for _, key := range []string{"STUB_REGISTRY_CLIENT", "D8_MIRROR_SOURCE_LOGIN", "D8_MIRROR_SOURCE_PASSWORD", "D8_MIRROR_LICENSE_TOKEN"} {
+		t.Setenv(key, "")
+	}
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+
+	img, err := random.Image(1024, 1)
+	require.NoError(t, err)
+	layers, err := img.Layers()
+	require.NoError(t, err)
+	digest, err := layers[0].Digest()
+	require.NoError(t, err)
+
+	var downloads atomic.Int32
+	reg := registry.New()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/blobs/"+digest.String()) {
+			downloads.Add(1)
+		}
+		reg.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+
+	source := strings.TrimPrefix(server.URL, "http://") + "/deckhouse/ee"
+	ref, err := name.ParseReference(source+"/security/trivy-db:2", name.Insecure)
+	require.NoError(t, err)
+	require.NoError(t, remote.Write(ref, img))
+
+	out := t.TempDir()
+	run := func(extra ...string) error {
+		cmd := pull.NewCommand()
+		args := []string{out, "--source", source, "--insecure", "--no-platform", "--no-modules", "--no-packages", "--no-installer"}
+		cmd.SetArgs(append(args, extra...))
+		return cmd.ExecuteContext(t.Context())
+	}
+
+	// A missing pinned CLI fails a later phase after security.tar is published.
+	require.ErrorContains(t, run("--deckhouse-cli-tag", "v1.2.3"), "deckhouse-cli")
+	require.FileExists(t, filepath.Join(out, "security.tar"))
+	require.EqualValues(t, 1, downloads.Load())
+	work, err := filepath.Glob(filepath.Join(out, ".tmp", ".d8-mirror-pull-*"))
+	require.NoError(t, err)
+	require.Len(t, work, 1)
+	require.FileExists(t, filepath.Join(work[0], "security", "trivy-db", "blobs", digest.Algorithm, digest.Hex))
+
+	require.NoError(t, run("--force"))
+	require.EqualValues(t, 1, downloads.Load())
+	require.NoDirExists(t, work[0])
 }

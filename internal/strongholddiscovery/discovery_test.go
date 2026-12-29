@@ -150,9 +150,11 @@ func TestTokenConfigured(t *testing.T) {
 			t.Setenv(VaultTokenEnv, tt.vaultToken)
 			t.Setenv(TokenEnv, tt.shToken)
 
+			dir := t.TempDir()
+			t.Setenv("HOME", dir)
+			t.Setenv("USERPROFILE", dir)
+
 			if tt.tokenFile {
-				dir := t.TempDir()
-				t.Setenv("HOME", dir)
 				if err := os.WriteFile(filepath.Join(dir, VaultTokenFileName), []byte("token"), 0o600); err != nil {
 					t.Fatalf("write vault token file: %v", err)
 				}

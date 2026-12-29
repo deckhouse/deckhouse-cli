@@ -294,9 +294,9 @@ Each component has its own staging directory.
 | d8 CLI | `<work>/deckhouse-cli` | on first use |
 | plugins | `<work>/plugins/<name>` | on first use |
 
-After a successful pull, including any requested GOST checksums, d8 removes only `<work>`. On error or cancellation, it keeps the remaining files for reuse for 24 hours after the last unfinished attempt. Packing removes files as it writes them (`packFuncWithPrefix`), so retries may download some data again. The bundle directory check (§3.2) still applies.
+After a successful pull, including any requested GOST checksums, d8 removes only `<work>`. On error or cancellation, it keeps the working tree for reuse for 24 hours after the last unfinished attempt. Packing leaves all source files intact, including those from completed phases. Reserve space for both the working tree and the archives. The bundle directory check (§3.2) still applies.
 
-On resume, pull clears the previous `oci-layout` markers after verifying the working tree. It keeps cached blobs and recreates the markers and indexes for the layouts selected in this attempt. If a tag moves, only the blobs referenced by the new selection enter the new archive. This does not remove existing archives from the bundle directory when using `--force`.
+On resume, pull clears the previous `oci-layout` markers after verifying the working tree. It keeps cached blobs and recreates the markers and indexes for the layouts selected in this attempt. If a tag moves, only the blobs referenced by the new selection enter the new archive. With `--force`, pull can replace same-name archives and leaves unrelated archives in place.
 
 After 24 hours or with `--no-pull-resume`, pull resets only its verified working directory. Legacy files directly under `<tmp>` stay untouched, so the first pull after upgrading may need to download the data again.
 

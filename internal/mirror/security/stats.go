@@ -63,8 +63,7 @@ func (svc *Service) Stats() SecurityStats {
 }
 
 // countPulledDatabases returns how many security database layouts received at
-// least one image manifest. It must run before packing deletes the layout
-// files (see bundle.Pack).
+// least one image manifest.
 func (svc *Service) countPulledDatabases() int {
 	count := 0
 

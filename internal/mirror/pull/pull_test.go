@@ -484,10 +484,7 @@ func TestPull_FullStub_AllServicesActive(t *testing.T) {
 
 // TestPull_FullStub_SummaryPopulated is the orchestration-level regression test
 // for the summary feature: it asserts that a real (non-dry-run) pull returns a
-// summary whose per-category counts are non-zero and survive packing. This
-// pins both the count-capture-before-pack fix (counting after bundle.Pack would
-// read emptied layouts and report zero) and the mapper functions that copy the
-// per-service stat structs into the summary.
+// summary whose per-category counts are non-zero and survive packing.
 func TestPull_FullStub_SummaryPopulated(t *testing.T) {
 	svc := newPullService(t, fullStub(), "v1.69.0", &Options{
 		InstallerTag:  "v1.69.0",

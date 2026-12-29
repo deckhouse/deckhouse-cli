@@ -44,12 +44,6 @@ func TestStats_DryRun(t *testing.T) {
 	require.Equal(t, []string{channelVersion}, stats.Packages[0].Versions)
 }
 
-// TestStats_RealPull_SurvivesPacking is the regression test for the bug where
-// Stats reported 0 images after a successful real pull. The pack step deletes
-// every OCI layout file as it tars it (see bundle.Pack), so counting manifests
-// in Stats() - which runs after packing - read an emptied layout and returned
-// zero. The fix captures the counts before packing; this test asserts the
-// package's image count is non-zero after a full PullPackages (pull + pack).
 func TestStats_RealPull_SurvivesPacking(t *testing.T) {
 	reg := singlePackageRegistry(testPackageName, channelVersion, []string{channelVersion})
 
@@ -62,6 +56,6 @@ func TestStats_RealPull_SurvivesPacking(t *testing.T) {
 	require.Len(t, stats.Packages, 1)
 	require.Equal(t, testPackageName, stats.Packages[0].Name)
 	require.Greater(t, stats.Packages[0].Images, 0,
-		"package image count must survive packing (captured before bundle.Pack deletes the layout)")
+		"package image count must survive packing")
 	require.Contains(t, stats.Packages[0].Versions, channelVersion)
 }

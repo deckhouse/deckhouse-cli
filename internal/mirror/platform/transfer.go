@@ -120,9 +120,6 @@ func (svc *Service) pullDeckhousePlatform(ctx context.Context, tagsToMirror []st
 		return fmt.Errorf("Processing image indexes: %w", err)
 	}
 
-	// Capture the manifest count before packing: bundle.PackOCI deletes every
-	// layout file as it tars it, so counting after the pack step would read an
-	// emptied layout and report zero.
 	svc.pulledImages = image.CountManifests(svc.layout.AsList())
 
 	if err := logger.Process("Pack Deckhouse images into platform.tar", func() error {

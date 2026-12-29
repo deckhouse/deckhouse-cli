@@ -64,7 +64,7 @@ type PluginsStats struct {
 
 // cliPullStats is the internal accumulator behind CLIStats. Version is
 // recorded at resolution time (dry-run friendly); the image count is captured
-// before packing deletes the layout (see bundle.Pack).
+// before packing.
 type cliPullStats struct {
 	attempted  bool
 	version    string
@@ -73,8 +73,7 @@ type cliPullStats struct {
 }
 
 // pluginsPullStats is the internal accumulator behind PluginStats. The resolution
-// is recorded up front (dry-run friendly); image counts are captured before
-// packing deletes the layouts (see bundle.Pack).
+// is recorded up front (dry-run friendly); image counts are captured before packing.
 type pluginsPullStats struct {
 	attempted      bool
 	resolution     *Resolution
@@ -91,8 +90,7 @@ func (s *pluginsPullStats) recordResolution(resolution *Resolution) {
 	s.resolution = resolution
 }
 
-// captureImages records per-plugin manifest counts from the OCI layouts. It
-// must run before packing deletes the layout files.
+// captureImages records per-plugin manifest counts from the OCI layouts.
 func (s *pluginsPullStats) captureImages(layouts map[pluginName]*regimage.ImageLayout) {
 	for name, pluginLayout := range layouts {
 		s.imagesByPlugin[name] = regimage.CountManifests([]layout.Path{pluginLayout.Path()})

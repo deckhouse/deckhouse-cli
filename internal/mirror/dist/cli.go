@@ -103,8 +103,6 @@ func (svc *Service) PullCLI(ctx context.Context) error {
 	}
 
 	svc.cliStats.version = tag
-	// The image count must be captured before packing: bundle.PackOCI deletes the
-	// layout files as it tars them.
 	svc.cliStats.images = regimage.CountManifests([]layout.Path{cliLayout.Path()})
 
 	return svc.packCLI(ctx)

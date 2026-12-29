@@ -142,7 +142,7 @@ func (o *options) validateImagesBundlePathArg(args []string) error {
 		return nil
 	}
 
-	return fmt.Errorf("%s is not empty, use --force to override", o.ImagesBundlePath)
+	return fmt.Errorf("%s is not empty, use --force to continue without clearing the directory", o.ImagesBundlePath)
 }
 
 func (o *options) parseAndValidateVersionFlags() error {

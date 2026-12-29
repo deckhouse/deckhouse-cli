@@ -26,6 +26,7 @@ import (
 
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/bundle"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/pull"
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/testkit"
 )
 
 func TestRenderPullSummary(t *testing.T) {
@@ -623,26 +624,28 @@ func TestRenderPullSummary_Plugins(t *testing.T) {
 }
 
 func TestRenderPullSummary_ColorGating(t *testing.T) {
-	orig := color.NoColor
-	defer func() { color.NoColor = orig }()
+	testkit.RunWithoutNoColor(t, func(t *testing.T) {
+		orig := color.NoColor
+		defer func() { color.NoColor = orig }()
 
-	s := &pull.Summary{
-		Security: pull.SecurityStats{Attempted: true, Available: true, Databases: 4, AvailableDatabases: 4},
-		Modules: pull.ModulesStats{
-			Attempted:   true,
-			TotalImages: 1,
-			TotalVEX:    1,
-			Modules:     []pull.ModuleStat{{Name: "code", Images: 1, VEX: 1, Versions: []string{"v1.0.0"}}},
-		},
-	}
+		s := &pull.Summary{
+			Security: pull.SecurityStats{Attempted: true, Available: true, Databases: 4, AvailableDatabases: 4},
+			Modules: pull.ModulesStats{
+				Attempted:   true,
+				TotalImages: 1,
+				TotalVEX:    1,
+				Modules:     []pull.ModuleStat{{Name: "code", Images: 1, VEX: 1, Versions: []string{"v1.0.0"}}},
+			},
+		}
 
-	color.NoColor = false
-	require.Contains(t, renderPullSummary(s, true), "\x1b[",
-		"ANSI escape codes must be present when colour is enabled")
+		color.NoColor = false
+		require.Contains(t, renderPullSummary(s, true), "\x1b[",
+			"ANSI escape codes must be present when colour is enabled")
 
-	color.NoColor = true
-	require.NotContains(t, renderPullSummary(s, true), "\x1b[",
-		"no ANSI escape codes when colour is disabled (NO_COLOR / non-TTY / piped)")
+		color.NoColor = true
+		require.NotContains(t, renderPullSummary(s, true), "\x1b[",
+			"no ANSI escape codes when colour is disabled (NO_COLOR / non-TTY / piped)")
+	})
 }
 
 func TestHumanSize(t *testing.T) {
