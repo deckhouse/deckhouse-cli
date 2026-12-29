@@ -138,6 +138,19 @@ d8 --version
 - [Deckhouse CLI plugins](docs/plugins.md) covers installation, command overrides, version selection and the contract for publishing a plugin.
 - [Deckhouse CLI command reference](https://deckhouse.io/products/kubernetes-platform/documentation/v1/cli/d8/reference/) lists commands and flags.
 
+### Back up etcd
+
+Choose one destination. `--directory` and `--file` are mutually exclusive. Neither flag can be combined with a positional path.
+
+```bash
+d8 backup etcd --directory ./backups
+d8 backup etcd --file ./backups/etcd.db
+d8 backup etcd ./etcd.db
+```
+
+`--directory` generates a name such as `etcd-backup-2026-12-29T12-30-00.123456789Z.db` using UTC.
+Both `--file` and the original positional argument require a file path. The command creates missing directories automatically.
+
 ## 🧰 User management (user-authn)
 
 Manage Dex static users via `UserOperation` custom resources.
@@ -189,6 +202,8 @@ go mod tidy
 ```
 
 Run `task` to see all available tasks.
+
+After editing `README.md`, run `task generate` and commit the updated `.github/README.md` for the GitHub mirror.
 
 To build for all platforms run:
 `task build:dist:all`

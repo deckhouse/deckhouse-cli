@@ -118,7 +118,7 @@ func downloadFunc(
 			return fmt.Errorf("build export path URL: %w", err)
 		}
 
-		log.Info("Start listing", slog.String("url", dataURL), slog.String("srcPath", srcPath))
+		log.Info("Start listing", slog.String("url", dataURL), slog.String("src_path", srcPath))
 		req, _ = http.NewRequest(http.MethodGet, dataURL, nil)
 	case "Block":
 		log.Info("Start listing", slog.String("url", url))

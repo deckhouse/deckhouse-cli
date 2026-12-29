@@ -25,6 +25,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -42,27 +43,30 @@ import (
 )
 
 var etcdLong = templates.LongDesc(`
-Take a snapshot of ETCD state.
-		
-This command creates a snapshot of the Kubernetes underlying key-value database ETCD.
+Save an etcd snapshot to a local file.
+
+Choose exactly one destination. The positional argument must be a file path.
+--file and --directory are mutually exclusive and cannot be combined with a positional path.
 
 © Flant JSC 2025`)
 
 func NewCommand() *cobra.Command {
 	etcdCmd := &cobra.Command{
-		Use:           "etcd <snapshot-path>",
-		Short:         "Take a snapshot of ETCD state",
-		Long:          etcdLong,
-		ValidArgs:     []string{"snapshot-path"},
+		Use:   "etcd [<snapshot-file-path> | --file <path> | --directory <dir>]",
+		Short: "Take a snapshot of ETCD state",
+		Long:  etcdLong,
+		Example: templates.Examples(`
+  d8 backup etcd --directory ./backups
+  d8 backup etcd --file ./backups/etcd.db
+  d8 backup etcd ./etcd.db`),
+		Args:          cobra.MaximumNArgs(1),
 		SilenceErrors: true,
 		SilenceUsage:  true,
-		PreRunE: func(cmd *cobra.Command, _ []string) error {
-			return validateFlags(cmd)
-		},
-		RunE: etcd,
+		RunE:          etcd,
 	}
 
 	addFlags(etcdCmd.Flags())
+	etcdCmd.MarkFlagsMutuallyExclusive("file", "directory")
 
 	return etcdCmd
 }
@@ -83,8 +87,18 @@ var (
 func etcd(cmd *cobra.Command, args []string) error {
 	log.SetFlags(log.LstdFlags)
 
-	if len(args) != 1 {
-		return errors.New("This command requires exactly 1 argument")
+	snapshotPath, err := snapshotFilePath(cmd, args, time.Now())
+	if err != nil {
+		return err
+	}
+
+	if err := validateFlags(cmd); err != nil {
+		return err
+	}
+
+	snapshotDir := filepath.Dir(snapshotPath)
+	if err := os.MkdirAll(snapshotDir, 0700); err != nil {
+		return fmt.Errorf("create snapshot directory: %w", err)
 	}
 
 	kubeconfigPath, err := cmd.Flags().GetString("kubeconfig")
@@ -130,17 +144,6 @@ func etcd(cmd *cobra.Command, args []string) error {
 	for _, etcdPodName := range etcdPods {
 		log.Println("Trying to snapshot", etcdPodName)
 
-		snapshotFile, err := os.CreateTemp(".", ".*.snapshotPart")
-		if err != nil {
-			return fmt.Errorf("Failed to prepare temporary etcd snapshot file: %w", err)
-		}
-		defer func(fileName string) {
-			_ = os.Remove(fileName)
-		}(snapshotFile.Name())
-
-		stdout := bufio.NewWriterSize(snapshotFile, bufferSize16MB)
-		stderr := &bytes.Buffer{}
-
 		if err = checkEtcdPodExistsAndReady(kubeCl, etcdPodName); err != nil {
 			log.Printf("%s: Fail, %v\n", etcdPodName, err)
 			continue
@@ -157,7 +160,20 @@ func etcd(cmd *cobra.Command, args []string) error {
 			continue
 		}
 
+		snapshotFile, err := os.CreateTemp(snapshotDir, ".*.snapshotPart")
+		if err != nil {
+			return fmt.Errorf("Failed to prepare temporary etcd snapshot file: %w", err)
+		}
+		defer func(fileName string) {
+			_ = os.Remove(fileName)
+		}(snapshotFile.Name())
+
+		stdout := bufio.NewWriterSize(snapshotFile, bufferSize16MB)
+		stderr := &bytes.Buffer{}
+
 		if err = streamCommand(kubeCl, config, pipeExecOpts, etcdPodName, etcdPodNamespace, stdout, stderr); err != nil {
+			_ = snapshotFile.Close()
+
 			log.Printf("%s: Fail, %v\n", etcdPodName, err)
 
 			if verboseLog {
@@ -168,14 +184,19 @@ func etcd(cmd *cobra.Command, args []string) error {
 		}
 
 		if err = stdout.Flush(); err != nil {
+			_ = snapshotFile.Close()
 			return fmt.Errorf("Flushing snapshot data to disk: %w", err)
 		}
 
-		if err = os.Rename(snapshotFile.Name(), args[0]); err != nil {
+		if err = snapshotFile.Close(); err != nil {
+			return fmt.Errorf("close snapshot file: %w", err)
+		}
+
+		if err = os.Rename(snapshotFile.Name(), snapshotPath); err != nil {
 			return fmt.Errorf("Failed to move snapshot file: %w", err)
 		}
 
-		log.Println("Snapshot successfully taken from", etcdPodName)
+		log.Println("Snapshot successfully taken from", etcdPodName, "and saved to", snapshotPath)
 
 		return nil
 	}

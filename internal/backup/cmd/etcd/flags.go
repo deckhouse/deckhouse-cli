@@ -17,14 +17,19 @@ limitations under the License.
 package etcd
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
 
 func addFlags(flagSet *pflag.FlagSet) {
+	flagSet.String("file", "", "Save the snapshot to this file, creating missing parent directories.")
+	flagSet.String("directory", "", "Save the snapshot with a timestamped etcd-backup name in this directory, creating it if needed.")
 	flagSet.StringVarP(
 		&requestedEtcdPodName,
 		"etcd-pod", "p",
@@ -55,4 +60,55 @@ func validateFlags(cmd *cobra.Command) error {
 	}
 
 	return nil
+}
+
+func snapshotFilePath(cmd *cobra.Command, args []string, now time.Time) (string, error) {
+	flags := cmd.Flags()
+
+	var path string
+
+	switch {
+	case len(args) == 1:
+		if flags.Changed("file") || flags.Changed("directory") {
+			return "", errors.New("cannot combine a positional snapshot file path with --file or --directory")
+		}
+
+		path = args[0]
+	case flags.Changed("directory"):
+		dir, err := flags.GetString("directory")
+		if err != nil {
+			return "", fmt.Errorf("read --directory: %w", err)
+		}
+
+		if dir == "" {
+			return "", errors.New("--directory requires a directory path")
+		}
+
+		return filepath.Join(dir, "etcd-backup-"+now.UTC().Format("2006-01-02T15-04-05.000000000Z")+".db"), nil
+	case flags.Changed("file"):
+		var err error
+
+		path, err = flags.GetString("file")
+		if err != nil {
+			return "", fmt.Errorf("read --file: %w", err)
+		}
+	default:
+		return "", errors.New("specify a snapshot file path, --file or --directory")
+	}
+
+	_, name := filepath.Split(path)
+	if name == "" || name == "." || name == ".." {
+		return "", fmt.Errorf("expected a snapshot file path, got %q; use --directory to save in a directory", path)
+	}
+
+	info, err := os.Stat(path)
+	if err != nil && !os.IsNotExist(err) {
+		return "", fmt.Errorf("check snapshot file path: %w", err)
+	}
+
+	if err == nil && info.IsDir() {
+		return "", fmt.Errorf("expected a snapshot file path, got directory %q; use --directory instead", path)
+	}
+
+	return path, nil
 }

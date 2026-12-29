@@ -290,6 +290,11 @@ tasks:
       - task: package:dist:all
       - task: package:checksum
 
+  generate:
+    desc: Regenerate .github/README.md from README.md
+    cmds:
+      - bash .gitlab/scripts/github-readme.sh
+
   test:
     desc: Run Go tests
     cmds:

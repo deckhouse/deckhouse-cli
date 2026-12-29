@@ -534,7 +534,7 @@ func getExportStatus(ctx context.Context, log *slog.Logger, deName, namespace st
 	}
 
 	volumeMode = deObj.Status.VolumeMode
-	log.Info("DataExport is ready", slog.String("name", deName), slog.String("namespace", namespace), slog.String("url", podURL), slog.String("volumeMode", volumeMode))
+	log.Info("DataExport is ready", slog.String("name", deName), slog.String("namespace", namespace), slog.String("url", podURL), slog.String("volume_mode", volumeMode))
 
 	return podURL, volumeMode, internalCAData, nil
 }

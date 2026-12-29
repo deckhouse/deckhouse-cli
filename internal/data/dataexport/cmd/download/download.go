@@ -751,7 +751,7 @@ func Run(ctx context.Context, log *slog.Logger, cmd *cobra.Command, args []strin
 		return fmt.Errorf("%w: %s", dataio.ErrUnsupportedVolumeMode, volumeMode)
 	}
 
-	log.Info("Start downloading", slog.String("url", url+srcPath), slog.String("dstPath", dstPath))
+	log.Info("Start downloading", slog.String("url", url+srcPath), slog.String("dst_path", dstPath))
 
 	transfer := &downloader{
 		// SafeClient's only request method is HTTPDo, so it reaches the typed
