@@ -230,7 +230,9 @@ func (r *RootCommand) registerCommands() {
 	// deprecation banner on each invocation pointing to the new path.
 	r.cmd.AddCommand(iamuser.NewDeprecatedTopLevelCommand())
 	r.cmd.AddCommand(tools.NewCommand())
-	r.cmd.AddCommand(commands.NewKubectlCommand())
+
+	kubectl, kubectlFlags := commands.NewKubectlCommandWithConfig()
+	r.cmd.AddCommand(kubectl)
 	r.cmd.AddCommand(commands.NewLoginCommand())
 	r.cmd.AddCommand(commands.NewHelpJSONCommand(r.cmd))
 
@@ -240,6 +242,7 @@ func (r *RootCommand) registerCommands() {
 
 	// Keep last: cobra adds the completion command only to a root that already has subcommands.
 	addBashCompletionWarning(r.cmd)
+	installLicenseBanner(r.cmd, kubectl, kubectlFlags.ToRESTConfig)
 }
 
 // installedPlugins maps each installed plugin name to the root holding it: the

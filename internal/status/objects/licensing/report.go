@@ -10,6 +10,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	license "github.com/deckhouse/deckhouse-cli/internal/licensing"
 	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusresult"
 	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusstyle"
 )
@@ -20,60 +21,10 @@ var codePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
 func isCode(value string) bool { return codePattern.MatchString(value) }
 
-type effectiveStatus struct {
-	Compliance struct {
-		State  string `json:"state"`
-		Reason string `json:"reason"`
-		Since  string `json:"since"`
-	} `json:"compliance"`
-	Licensed    *bool               `json:"licensed"`
-	Key         *effectiveKey       `json:"key"`
-	Consumption *clusterConsumption `json:"consumption"`
-	Nodes       []struct {
-		VCPU int64 `json:"vCPU"`
-	} `json:"nodes"`
-	Allocation struct {
-		Servers    metricAllocation `json:"servers"`
-		VCPU       metricAllocation `json:"vCPU"`
-		Cores      metricAllocation `json:"cores"`
-		Unlicensed struct {
-			Nodes int64 `json:"nodes"`
-			VCPU  int64 `json:"vCPU"`
-		} `json:"unlicensed"`
-	} `json:"allocation"`
-	UncoveredSince  string       `json:"uncoveredSince"`
-	OverLimitSince  string       `json:"overLimitSince"`
-	OverLimitEndsAt string       `json:"overLimitEndsAt"`
-	Conditions      []condition  `json:"conditions"`
-	AutoRenewal     *autoRenewal `json:"autoRenewal"`
-}
-
-type clusterConsumption struct {
-	Servers   int64  `json:"servers"`
-	VCPU      int64  `json:"vCPU"`
-	FreeNodes *int64 `json:"freeNodes"`
-}
-
-type metricAllocation struct {
-	Used  int64 `json:"used"`
-	Limit int64 `json:"limit"`
-}
-
-type effectiveKey struct {
-	Name       string `json:"name"`
-	ValidUntil string `json:"validUntil"`
-	GraceDays  *int64 `json:"graceDays"`
-}
-
-type autoRenewal struct {
-	State           string `json:"state"`
-	TokenSource     string `json:"tokenSource"`
-	LastSuccessTime string `json:"lastSuccessTime"`
-	NextAttemptTime string `json:"nextAttemptTime"`
-	LastError       struct {
-		Code string `json:"code"`
-	} `json:"lastError"`
-}
+type effectiveStatus license.EffectiveStatus
+type effectiveKey = license.EffectiveKey
+type metricAllocation = license.MetricAllocation
+type clusterConsumption = license.ClusterConsumption
 
 type row struct {
 	label string
@@ -128,7 +79,7 @@ func (s effectiveStatus) rows(keySummary string, now time.Time, palette statusst
 	}
 
 	if s.Key != nil {
-		rows = append(rows, row{"Key", s.Key.format(now)})
+		rows = append(rows, row{"Key", formatKey(*s.Key, now)})
 	}
 
 	if usage := s.usage(); usage != "" {
@@ -157,13 +108,13 @@ func (s effectiveStatus) rows(keySummary string, now time.Time, palette statusst
 	}
 
 	if s.AutoRenewal != nil {
-		rows = append(rows, row{"Auto-renewal", s.AutoRenewal.format()})
+		rows = append(rows, row{"Auto-renewal", formatAutoRenewal(*s.AutoRenewal)})
 	}
 
 	return rows
 }
 
-func (k effectiveKey) format(now time.Time) string {
+func formatKey(k effectiveKey, now time.Time) string {
 	var expiry string
 
 	switch until, err := time.Parse(time.RFC3339, k.ValidUntil); {
@@ -269,7 +220,7 @@ func (s effectiveStatus) unlicensed() string {
 	return text
 }
 
-func (a autoRenewal) format() string {
+func formatAutoRenewal(a license.AutoRenewal) string {
 	state := a.State
 	if !isCode(state) {
 		state = "unknown"

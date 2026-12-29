@@ -23,6 +23,7 @@ import (
 	collectdebuginfo "github.com/deckhouse/deckhouse-cli/internal/system/cmd/collect-debug-info"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/edit"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/get"
+	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/licenses"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/logs"
 	module "github.com/deckhouse/deckhouse-cli/internal/system/cmd/module/cmd"
 	pkg "github.com/deckhouse/deckhouse-cli/internal/system/cmd/package/cmd"
@@ -53,6 +54,7 @@ func NewCommand() *cobra.Command {
 		pkg.NewCommand(),
 		collectdebuginfo.NewCommand(),
 		queue.NewCommand(),
+		licenses.NewCommand(),
 		logs.NewCommand(),
 		api.NewCommand(),
 	)

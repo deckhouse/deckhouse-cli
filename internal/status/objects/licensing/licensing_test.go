@@ -14,6 +14,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 
+	license "github.com/deckhouse/deckhouse-cli/internal/licensing"
 	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusresult"
 	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusstyle"
 )
@@ -147,7 +148,7 @@ func TestDetailRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	var decoded effectiveStatus
-	if err := decodeStatus(obj, &decoded); err != nil {
+	if err := license.DecodeStatus(obj, &decoded); err != nil {
 		t.Fatal(err)
 	}
 	status.AutoRenewal = decoded.AutoRenewal
@@ -167,15 +168,15 @@ func TestDetailRows(t *testing.T) {
 		t.Errorf("summary = %+v, want yellow WARN", summary)
 	}
 	status.Key.ValidUntil = ""
-	if got := status.Key.format(now); got != "key-2c80fad5, no expiry, grace 0 days" {
+	if got := formatKey(*status.Key, now); got != "key-2c80fad5, no expiry, grace 0 days" {
 		t.Errorf("perpetual key = %q", got)
 	}
 	status.Key.ValidUntil = "2026-12-01T11:00:00Z"
-	if got := status.Key.format(now); got != "key-2c80fad5, valid until 2026-12-01 (expired), grace 0 days" {
+	if got := formatKey(*status.Key, now); got != "key-2c80fad5, valid until 2026-12-01 (expired), grace 0 days" {
 		t.Errorf("expired key = %q", got)
 	}
 	status.AutoRenewal.State = "Idle"
-	if got := status.AutoRenewal.format(); got != "Idle — no token" {
+	if got := formatAutoRenewal(*status.AutoRenewal); got != "Idle — no token" {
 		t.Errorf("idle auto-renewal = %q", got)
 	}
 	status.Allocation.Unlicensed.Nodes, status.Allocation.Unlicensed.VCPU = 2, 8

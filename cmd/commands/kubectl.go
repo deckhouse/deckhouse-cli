@@ -479,6 +479,13 @@ func kubectlPluginArgs(args []string) []string {
 }
 
 func NewKubectlCommand() *cobra.Command {
+	cmd, _ := NewKubectlCommandWithConfig()
+	return cmd
+}
+
+// NewKubectlCommandWithConfig also exposes the parsed connection flags for
+// cluster checks that must target the same API server as kubectl.
+func NewKubectlCommandWithConfig() (*cobra.Command, *genericclioptions.ConfigFlags) {
 	// Build a kubectl command tree with stderr wrapped by d8KubectlWriter so
 	// kubectl's "d8 <subcmd>" command hints are rewritten to "d8 k <subcmd>".
 	//
@@ -715,5 +722,5 @@ func NewKubectlCommand() *cobra.Command {
 		}
 	}
 
-	return kubectlCmd
+	return kubectlCmd, configFlags
 }

@@ -3,37 +3,25 @@ package licensing
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 
+	license "github.com/deckhouse/deckhouse-cli/internal/licensing"
 	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusresult"
 	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusstyle"
 )
 
-const (
-	title                = "Deckhouse Licensing key"
-	effectiveLicenseName = "deckhouse-platform"
-)
-
-var (
-	effectiveLicenses = schema.GroupVersionResource{Group: "deckhouse.io", Version: "v1alpha1", Resource: "effectivelicenses"}
-	clusterLicenses   = schema.GroupVersionResource{Group: "deckhouse.io", Version: "v1alpha1", Resource: "clusterlicenses"}
-)
+const title = "Deckhouse Licensing key"
 
 // Status returns false when the cluster does not serve the EffectiveLicense resource.
 func Status(ctx context.Context, client dynamic.Interface, palette statusstyle.Palette) (statusresult.StatusResult, bool) {
 	result := statusresult.StatusResult{Title: title, Summary: statusresult.Summary{Label: "Licensing"}}
 
-	obj, err := client.Resource(effectiveLicenses).Get(ctx, effectiveLicenseName, metav1.GetOptions{})
+	obj, err := license.GetEffective(ctx, client)
 	switch {
 	case apierrors.IsNotFound(err):
 		var status apierrors.APIStatus
@@ -46,7 +34,7 @@ func Status(ctx context.Context, client dynamic.Interface, palette statusstyle.P
 			return statusresult.StatusResult{}, false
 		}
 
-		if details.Name == effectiveLicenseName {
+		if details.Name == license.EffectiveLicenseName {
 			return licensingNotice(result, palette, "not started yet"), true
 		}
 	case apierrors.IsForbidden(err):
@@ -55,21 +43,22 @@ func Status(ctx context.Context, client dynamic.Interface, palette statusstyle.P
 	}
 
 	if err != nil {
-		result.Err = licenseReadError("unable to read effective license", err)
+		result.Err = license.APIError("unable to read effective license", err)
 		result.Output = render(palette, []row{{"Licensing", palette.Error(result.Err.Error())}})
 
 		return result, true
 	}
 
 	var effective effectiveStatus
-	if err := decodeStatus(obj, &effective); err != nil {
+	if err := license.DecodeStatus(obj, &effective); err != nil {
 		result.Err = errors.New("invalid effective license status")
 		result.Output = render(palette, []row{{"Licensing", palette.Error(result.Err.Error())}})
 
 		return result, true
 	}
 
-	keys, err := collectKeyCounts(ctx, client.Resource(clusterLicenses))
+	keys := keyCounts{keyReasons: map[string]struct{}{}, recordReasons: map[string]struct{}{}}
+	err = license.VisitKeys(ctx, client.Resource(license.ClusterLicenses), func(_ string, key license.KeyStatus) { keys.add(key) })
 
 	var keySummary string
 	if err != nil {
@@ -92,48 +81,8 @@ func licensingNotice(result statusresult.StatusResult, palette statusstyle.Palet
 	return result
 }
 
-func licenseReadError(message string, err error) error {
-	var status apierrors.APIStatus
-	switch {
-	case errors.Is(err, context.Canceled):
-		return fmt.Errorf("%s: %w", message, context.Canceled)
-	case errors.Is(err, context.DeadlineExceeded):
-		return fmt.Errorf("%s: %w", message, context.DeadlineExceeded)
-	case errors.As(err, &status) && status.Status().Code != 0:
-		return fmt.Errorf("%s (HTTP %d)", message, status.Status().Code)
-	default:
-		return errors.New(message)
-	}
-}
-
-func decodeStatus(obj *unstructured.Unstructured, dest any) error {
-	// Only decode status. Raw API objects and conversion errors can contain private data.
-	status, found, err := unstructured.NestedFieldNoCopy(obj.Object, "status")
-	if err != nil {
-		return errors.New("cannot read license status field")
-	}
-
-	if !found || status == nil {
-		return nil
-	}
-
-	fields, ok := status.(map[string]any)
-	if !ok {
-		return errors.New("status is not an object")
-	}
-
-	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(fields, dest); err != nil {
-		return errors.New("cannot decode license status")
-	}
-
-	return nil
-}
-
-type condition struct {
-	Type   string `json:"type"`
-	Status string `json:"status"`
-	Reason string `json:"reason"`
-}
+type condition = license.Condition
+type keyStatus = license.KeyStatus
 
 func falseCondition(conditions []condition, kind string) (condition, bool) {
 	for _, entry := range conditions {
@@ -145,48 +94,9 @@ func falseCondition(conditions []condition, kind string) (condition, bool) {
 	return condition{}, false
 }
 
-type keyStatus struct {
-	Accepted   *bool       `json:"accepted"`
-	Conditions []condition `json:"conditions"`
-	Records    []struct {
-		Accepted *bool  `json:"accepted"`
-		Reason   string `json:"reason"`
-	} `json:"records"`
-}
-
 type keyCounts struct {
 	accepted, rejected, pending, rejectedRecords int
 	keyReasons, recordReasons                    map[string]struct{}
-}
-
-func collectKeyCounts(ctx context.Context, resource dynamic.ResourceInterface) (keyCounts, error) {
-	counts := keyCounts{keyReasons: map[string]struct{}{}, recordReasons: map[string]struct{}{}}
-
-	options := metav1.ListOptions{Limit: 100}
-	for {
-		page, err := resource.List(ctx, options)
-		if err != nil {
-			if apierrors.IsForbidden(err) {
-				return keyCounts{}, errors.New("no permission to list clusterlicenses.deckhouse.io")
-			}
-
-			return keyCounts{}, licenseReadError("unable to list clusterlicenses.deckhouse.io", err)
-		}
-
-		for i := range page.Items {
-			var key keyStatus
-			if err := decodeStatus(&page.Items[i], &key); err != nil {
-				return keyCounts{}, errors.New("invalid ClusterLicense status")
-			}
-
-			counts.add(key)
-		}
-
-		options.Continue = page.GetContinue()
-		if options.Continue == "" {
-			return counts, nil
-		}
-	}
 }
 
 func (counts *keyCounts) add(key keyStatus) {

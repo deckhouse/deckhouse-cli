@@ -16,6 +16,7 @@ It is aimed at cluster administrators and SREs operating a live DKP installation
 - [Configuration: `get` and `edit`](#configuration-get-and-edit)
 - [Modules: `module`](#modules-module)
 - [Packages: `package`](#packages-package)
+- [DKP licensing](#dkp-licensing)
 - [Queues: `queue`](#queues-queue)
 - [Logs: `logs`](#logs-logs)
 - [Debug archive: `collect-debug-info`](#debug-archive-collect-debug-info)
@@ -48,6 +49,11 @@ d8 system  (aliases: s, p, platform)
 │   └── snapshots <module>             Dump the module's hook snapshots
 ├── package                             Operate DKP packages
 │   └── scan <repository-name>          Create a PackageRepositoryOperation scan task
+├── licenses [--keys]                   Show effective license or installed keys
+│   ├── request [-o FILE|DIR]           Export the cluster registration request
+│   ├── add (-f FILE | JWT)             Install a license key
+│   ├── nodes                           Show node allocation
+│   └── remove NAME                     Delete a ClusterLicense
 ├── queue                               Dump the controller reconciliation queues
 │   ├── list                            Dump all queues (optionally watch)
 │   └── main                            Dump the main queue
@@ -193,6 +199,23 @@ Triggers a full scan of a `PackageRepository` by creating a `PackageRepositoryOp
 | `--dry-run` | bool | `false` | Print the resource that would be created (as YAML) without creating it. |
 
 Note that `--dry-run` still contacts the cluster: the target `PackageRepository` is fetched (and validated to exist) *before* the dry-run branch, so dry-run needs connectivity and an existing repository.
+
+---
+
+## DKP licensing
+
+`d8 system license` is an alias for `d8 system licenses` and supports the same flags and subcommands.
+
+For BE, EE and CSE clusters that serve `EffectiveLicense`, you can register the cluster without opening a browser on the administration host.
+
+1. Run `d8 system licenses request -o .` to create `deckhouse-cluster-<first 8 characters of cluster_id>-<YYYYMMDD>.jwt` in the current directory. Use `-o /path/to/data.jwt` to choose a file name. Existing files are preserved. Omit `-o` to print the JWT to stdout.
+2. Transfer the file to a computer with access to the customer portal. Upload it and transfer the issued license key back to the administration host.
+3. Run `d8 system licenses add -f license.jwt`. The fallback `d8 system licenses add <JWT>` can expose the key in shell history and process listings.
+4. Run `d8 system licenses --keys` to check validation of each key and its records. The controller validates the key and removes keys that it supersedes. For manual removal, pass a name from this list to `d8 system licenses remove <name>`.
+
+`d8 system licenses` shows compliance, expiry and the number of unlicensed nodes. For each metric, `LIMIT` is the granted quota, `USED` is the amount allocated against that quota and `CONSUMPTION` is the cluster's measured demand. Use `d8 system licenses nodes` to inspect each node's billing group, vCPU count and the reservation that makes a node free.
+
+When `EffectiveLicense/deckhouse-platform` reports `status.compliance.state: Violation`, d8 prints a warning to stderr before command output. The check is best effort. A missing resource or denied access does not block other commands.
 
 ---
 
