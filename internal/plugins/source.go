@@ -22,9 +22,7 @@ import (
 	"github.com/deckhouse/deckhouse-cli/internal"
 )
 
-// Transport names how the plugin subsystem reaches the registry. The two differ in
-// more than plumbing - see pluginCatalog for the capability that only one of them
-// has - so the transport in use is named in errors rather than left implicit.
+// Transport identifies the plugin source.
 type Transport string
 
 const (
@@ -51,11 +49,6 @@ type pluginSource interface {
 // pluginCatalog is the optional capability of enumerating the published plugins,
 // which a source declares by implementing it. The catalog is the tag list of the
 // plugins repository, where each plugin has an image tagged with its name.
-//
-// Only TransportRegistry has it. The proxy cannot serve it: its allowlist admits
-// deckhouse-cli and deckhouse-cli/plugins/<name> and explicitly refuses the bare
-// deckhouse-cli/plugins path, so over TransportRPP there is nothing to ask and the
-// request is never made.
 type pluginCatalog interface {
 	ListPluginNames(ctx context.Context) ([]string, error)
 }

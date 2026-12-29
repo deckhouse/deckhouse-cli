@@ -193,7 +193,12 @@ func validateBaseURL(raw string) error {
 	return nil
 }
 
-// ListTags returns the available tags (versions) of the image.
+// ListPluginNames reads the catalog without exposing a pullable catalog reference.
+func (c *Client) ListPluginNames(ctx context.Context) ([]string, error) {
+	return c.ListTags(ctx, ImageRef{path: cliImageName + "/" + pluginsSegment})
+}
+
+// ListTags returns the tags published for ref.
 func (c *Client) ListTags(ctx context.Context, ref ImageRef) ([]string, error) {
 	c.logger.Debug("listing tags", slog.String("image", ref.String()))
 

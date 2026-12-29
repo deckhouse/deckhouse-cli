@@ -36,13 +36,8 @@ func newVersionsCommand(manager *plugins.Manager) *cobra.Command {
 		Short: "List all versions of a plugin",
 		Long: "List all published versions of a plugin, newest first. The installed version is\n" +
 			"marked, versions newer than it are highlighted.\n\n" +
-			"A plugin is published one image per platform, so a release reaches the registry as\n" +
-			"several tags. They are collapsed into one line per version, listing the platforms\n" +
-			"that version was built for.\n\n" +
-			"Versions are fetched by the plugin's name through the registry-packages-proxy, so no\n" +
-			"catalog access is needed. Install a specific version with\n" +
-			"'d8 dist plugins install <name> --version X' - a version already on disk is switched to\n" +
-			"instantly, without a download.",
+			"Install a specific version with 'd8 dist plugins install <name> --version X'.\n" +
+			"Each major keeps one binary. Returning to a replaced version downloads it again.",
 		Args: cobra.ExactArgs(1),
 		ValidArgsFunction: func(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 			if len(args) != 0 {
@@ -98,17 +93,13 @@ func newVersionsCommand(manager *plugins.Manager) *cobra.Command {
 	}
 }
 
-// groupColumnWidth is the width of the trailing group word ("current"/"newer"),
-// held fixed so the platform lists that follow it line up into a column.
-const groupColumnWidth = len("current")
-
 // formatPluginVersionList renders the version list newest-first: versions newer
 // than the installed one are green, the installed one is starred and cyan,
 // older ones are dimmed - the same grouping `d8 dist versions` uses. A nil
 // current (plugin not installed, version unknown) produces a plain uncolored
-// list. Each line carries the platforms that version was published for.
+// list.
 // Reports whether current appeared in the list.
-func formatPluginVersionList(versions []plugins.PluginVersion, current *semver.Version) ([]string, bool) {
+func formatPluginVersionList(versions []*semver.Version, current *semver.Version) ([]string, bool) {
 	var (
 		newer  = color.New(color.FgGreen)
 		actual = color.New(color.FgCyan, color.Bold)
@@ -118,9 +109,7 @@ func formatPluginVersionList(versions []plugins.PluginVersion, current *semver.V
 	)
 
 	for _, version := range versions {
-		if len(version.Version.Original()) > widest {
-			widest = len(version.Version.Original())
-		}
+		widest = max(widest, len(version.Original()))
 	}
 
 	lines := make([]string, 0, len(versions))
@@ -136,23 +125,15 @@ func formatPluginVersionList(versions []plugins.PluginVersion, current *semver.V
 		case current == nil:
 			// Left uncolored and ungrouped: with no installed version to compare
 			// against, no entry is newer, older or current.
-		case version.Version.Equal(current):
+		case version.Equal(current):
 			listed, tint, group, marker = true, actual, "current", "*"
-		case version.Version.GreaterThan(current):
+		case version.GreaterThan(current):
 			tint, group = newer, "newer"
 		default:
 			tint = older
 		}
 
-		entry := fmt.Sprintf("%s %-*s  %-*s  %s",
-			marker, widest, version.Version.Original(),
-			groupColumnWidth, group, strings.Join(version.Platforms, ", "))
-
-		// Both columns are padded to a fixed width so the platform lists line up;
-		// a row missing the group word or the platforms would otherwise carry
-		// invisible trailing spaces. A plugin published without platform suffixes
-		// has every platform list empty, and the output collapses back to the bare
-		// version plus its group word.
+		entry := fmt.Sprintf("%s %-*s  %s", marker, widest, version.Original(), group)
 		entry = strings.TrimRight(entry, " ")
 
 		if tint != nil {

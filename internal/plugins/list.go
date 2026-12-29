@@ -102,13 +102,8 @@ type RemotePluginInfo struct {
 	Note      string
 }
 
-// ErrCatalogUnsupported means the transport in use cannot enumerate the published
-// plugins. It is a property of the transport, not a runtime failure: the proxy
-// allowlist admits deckhouse-cli and deckhouse-cli/plugins/<name> and refuses the
-// bare deckhouse-cli/plugins path, so over TransportRPP the request is never made.
-// Addressing a plugin by exact name is unaffected - install, update and versions
-// work on every transport.
-var ErrCatalogUnsupported = errors.New("listing published plugins is not supported by this transport")
+// ErrCatalogUnsupported includes older proxy deployments without a catalog route.
+var ErrCatalogUnsupported = errors.New("plugin catalog unavailable")
 
 // AvailablePlugins enumerates the plugins published in the registry, by name.
 //

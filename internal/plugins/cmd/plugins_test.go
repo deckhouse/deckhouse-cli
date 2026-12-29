@@ -32,8 +32,7 @@ import (
 	rppflags "github.com/deckhouse/deckhouse-cli/internal/rpp/flags"
 )
 
-// minimalKubeconfig is just enough for SetupK8sClientSet to build a clientset; no
-// connection is made (the command under test issues no proxy request).
+// minimalKubeconfig allows client setup without a real cluster.
 const minimalKubeconfig = `apiVersion: v1
 kind: Config
 clusters:
@@ -56,9 +55,7 @@ func TestPluginsDirFlagIsHonored(t *testing.T) {
 	// The command object captures the plugins dir at REGISTRATION time; the
 	// --plugins-dir flag is parsed later and must still take effect.
 	//
-	// Startup eagerly builds the registry-packages-proxy client, so point the
-	// kubeconfig and endpoint at throwaway values: 'list' reads only the local
-	// plugins dir and makes no request, so no cluster is needed.
+	// Use a local endpoint. Catalog failure must leave local listing usable.
 	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
 	require.NoError(t, os.WriteFile(kubeconfig, []byte(minimalKubeconfig), 0o600))
 
@@ -80,4 +77,59 @@ func TestPluginsDirFlagIsHonored(t *testing.T) {
 
 	_, err := os.Stat(layout.PluginsRoot(dir))
 	require.NoError(t, err, "the install root must be created under the --plugins-dir value, not the default")
+}
+
+func TestRemoveWithoutKubeconfig(t *testing.T) {
+	oldDir, oldConfig := flags.DeckhousePluginsDir, flags.Kubeconfig
+	t.Cleanup(func() { flags.DeckhousePluginsDir, flags.Kubeconfig = oldDir, oldConfig })
+	dir := t.TempDir()
+	flags.Kubeconfig = filepath.Join(dir, "missing")
+	for _, name := range []string{"one", "two"} {
+		require.NoError(t, os.MkdirAll(layout.PluginDir(dir, name), 0755))
+	}
+	for _, target := range []string{"one", "all"} {
+		cmd := NewCommand(dkplog.NewNop(), nil)
+		cmd.SetArgs([]string{"remove", target, "--plugins-dir", dir})
+		require.NoError(t, cmd.Execute())
+		require.NoDirExists(t, layout.PluginDir(dir, "one"))
+		if target == "one" {
+			require.DirExists(t, layout.PluginDir(dir, "two"))
+		}
+	}
+	require.NoDirExists(t, layout.PluginDir(dir, "two"))
+}
+
+func TestInstallAllExplicitEmptyRoot(t *testing.T) {
+	oldDir, oldConfig, oldEndpoint := flags.DeckhousePluginsDir, flags.Kubeconfig, rppflags.Endpoint
+	t.Cleanup(func() {
+		flags.DeckhousePluginsDir, flags.Kubeconfig, rppflags.Endpoint = oldDir, oldConfig, oldEndpoint
+	})
+	t.Setenv("HOME", t.TempDir())
+	flags.Kubeconfig = filepath.Join(t.TempDir(), "config")
+	require.NoError(t, os.WriteFile(flags.Kubeconfig, []byte(minimalKubeconfig), 0600))
+	rppflags.Endpoint = "https://127.0.0.1:1"
+	home, err := layout.HomeFallbackPath()
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(layout.PluginDir(home, "local"), 0755))
+	link := layout.CurrentLinkPath(home, "local")
+	require.NoError(t, os.Symlink("v1/local", link))
+	for _, source := range []string{"env", "flag", "both"} {
+		dir := t.TempDir()
+		args := []string{"install", "--all"}
+		t.Setenv(flags.EnvPluginsDir, dir)
+		if source != "env" {
+			t.Setenv(flags.EnvPluginsDir, "")
+			if source == "both" {
+				t.Setenv(flags.EnvPluginsDir, home)
+			}
+			args = append(args, "--plugins-dir", dir)
+		}
+		cmd := NewCommand(dkplog.NewNop(), nil)
+		cmd.SetArgs(args)
+		require.NoError(t, cmd.Execute())
+		require.DirExists(t, layout.PluginsRoot(dir))
+		target, err := os.Readlink(link)
+		require.NoError(t, err)
+		require.Equal(t, "v1/local", target)
+	}
 }

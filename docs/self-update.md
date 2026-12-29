@@ -178,7 +178,7 @@ Requests pass kube-rbac-proxy v0.11.0 with the Deckhouse patches ([kube-rbac-pro
 
 ### 5.3. Routes
 
-The routes are under `/v1/images/<image>/`, where `<image>` is `deckhouse-cli` or `deckhouse-cli/plugins/<name>` with a single-segment `<name>`; any other path is `404` (`CLIHandler` in [proxy.go](https://github.com/deckhouse/deckhouse/blob/main/go_lib/registry-packages-proxy/proxy/proxy.go)):
+The routes are under `/v1/images/<image>/`, where `<image>` is `deckhouse-cli` or `deckhouse-cli/plugins/<name>` with a single-segment `<name>`. The catalog also accepts `GET /v1/images/deckhouse-cli/plugins/tags`. Other paths return `404` (`CLIHandler` in [proxy.go](https://github.com/deckhouse/deckhouse/blob/main/go_lib/registry-packages-proxy/proxy/proxy.go)):
 
 | Route | Response |
 |---|---|
@@ -351,7 +351,7 @@ The commands live under `d8 dist` ([dist/cmd](../internal/dist/cmd/)). `d8 dist`
 2. It builds the client and lists the tags. Success adds `  Latest:   <latest>  update available - run 'd8 dist update'`, or `  Latest:   <latest>  up to date`.
 3. When plugins are installed, each row gets the highest stable published version of the plugin, of any major ([plugins.md](plugins.md#15-known-deviations) §15.12), and the verdict `update available`, `up to date`, or `unknown` when that lookup failed. An installed version that does not parse, such as `ERROR`, counts as `up to date`.
 
-Any failure of step 2, a registry without a stable version included, or of setting up the plugin services in step 3, ends the cluster part: the summary then ends with `Warning: could not check for updates - cluster unreachable.` and the error in parentheses (§14.4), and the plugin table has no `LATEST` and `STATUS` columns. The command always exits 0, also without a kubeconfig.
+The CLI and plugin checks are independent. If the CLI lookup fails, the plugin table still shows freshness. If plugin services cannot start, the table shows installed versions only. Warnings identify the affected check and its cause, including missing images, authentication or permission failures and network errors. The command exits 0 even without a kubeconfig.
 
 ### 10.2. `d8 dist check`
 
@@ -452,7 +452,7 @@ The request of a proxy error appears in the error chain, for example `╰─▶ 
 | `self-update is not supported on Windows; ...` | the client runs on Windows | replace the binary by hand |
 | `no released deckhouse-cli versions found` | the registry has pre-releases only | `update --version <pre-release>` |
 | `no deckhouse-cli versions found in the registry` | no tag is a version | §6 |
-| `Warning: could not check for updates - cluster unreachable.` from `status` | any failure of the cluster part, not only an unreachable cluster (§10.1, §14.4) | `d8 dist check` shows the diagnostic |
+| `Warning: could not check for d8 updates` or `Warning: could not check for plugin updates` | the named lookup failed (§10.1) | check the reason printed in the warning |
 | `Version <v> is not installed locally, downloading...` for a version stored before | the command uses another store, of another user or `$HOME` (§8.1), or the entry was deleted | run as the user who stored it |
 
 `deckhouse-cli is already up to date (<v>).` and `deckhouse-cli is already at <v>.` are not errors; `update --version X` installs another version.
@@ -509,7 +509,7 @@ Verified on 2026-10-01 by running the `d8 dist` command tree of this revision ag
 1. Versions are fetched as typed, although §7.1 makes two spellings of one version equal. `use` resolves stored versions by value but downloads its argument unchanged (`requested.Original()` in [dist/cmd/use.go](../internal/dist/cmd/use.go)): with `v0.15.0-rc.1` published, `d8 dist use 0.15.0-rc.1` requested `/images/0.15.0-rc.1` and failed with `version not found (404)`, and `update --version 0.14.0` failed the same way. The `v` prefix is optional for stored versions only.
 2. The `403` diagnostic names the wrong wait. It says `authorization is cached ~5 min - after binding, retry with a fresh token`, while kube-rbac-proxy caches a denial for 30 s; 5 min is how long an allowed decision is cached, which delays a revocation, not a grant (§5.2). The module documentation states 30 s. The durations come from the kube-rbac-proxy source.
 3. Every `404` is diagnosed as an unpublished version, with the advice to run `d8 dist versions`. A `404` of the tag listing, from a registry without a `deckhouse-cli` repository, makes that command fail the same way, and a `404` caused by an index without an image for the client's platform concerns a version that `d8 dist versions` lists.
-4. `status` calls every failure `cluster unreachable`. The `401`, `403`, `404`, `5xx` and `3xx` answers of a reachable proxy, and a registry without a stable version, all produced `Warning: could not check for updates - cluster unreachable.`, with the real error only in parentheses.
+4. Resolved. `status` reports CLI and plugin check failures separately (§10.1).
 5. A missing permission on the Ingress is diagnosed as an API server problem. `cli-download` does not include it (§3), so discovery by an identity with that role alone ends in `403`, and the diagnostic gives the cause `that server was unreachable or presented an invalid certificate` and no word about the permission; `is forbidden` appears only in the error chain. A `401` of the API server during discovery gets the same cause.
 6. The smoke test does not check the version. A binary that prints `d8 version v0.15.0-rc.1`, served under the tag `v0.14.0`, was stored and activated as `v0.14.0`: `check` and `d8 --version` then report v0.15.0-rc.1, while `status`, `versions` and `use` report v0.14.0.
 7. A broken store entry blocks its version for good. An entry that fails the smoke test is neither replaced nor removed: `update --version v0.14.0` and `use v0.14.0` failed with `exec format error` without any download, and `versions` kept marking v0.14.0 `installed`, until `S/versions/v0.14.0` was deleted by hand.

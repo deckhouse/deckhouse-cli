@@ -94,12 +94,9 @@ func TestCollapsePlatformTags(t *testing.T) {
 
 	require.Len(t, collapsed, 2)
 
-	assert.Equal(t, "v0.0.34", collapsed[0].Version.Original())
-	assert.ElementsMatch(t,
-		[]string{"linux/amd64", "linux/arm64", "darwin/arm64"}, collapsed[0].Platforms)
+	assert.Equal(t, "v0.0.34", collapsed[0].Original())
 
-	assert.Equal(t, "v0.0.33", collapsed[1].Version.Original())
-	assert.ElementsMatch(t, []string{"linux/amd64", "darwin/arm64"}, collapsed[1].Platforms)
+	assert.Equal(t, "v0.0.33", collapsed[1].Original())
 }
 
 // TestCollapsePlatformTagsKeepsPrereleasesDistinct: a release candidate is its own
@@ -117,11 +114,9 @@ func TestCollapsePlatformTagsKeepsPrereleasesDistinct(t *testing.T) {
 	// prerelease identifiers, compared as ASCII), so the candidate leads.
 	require.Len(t, collapsed, 2)
 
-	assert.Equal(t, "v2.0.0-rc.1", collapsed[0].Version.Original())
-	assert.Equal(t, []string{"linux/amd64"}, collapsed[0].Platforms)
+	assert.Equal(t, "v2.0.0-rc.1", collapsed[0].Original())
 
-	assert.Equal(t, "v2.0.0", collapsed[1].Version.Original())
-	assert.ElementsMatch(t, []string{"linux/amd64", "darwin/arm64"}, collapsed[1].Platforms)
+	assert.Equal(t, "v2.0.0", collapsed[1].Original())
 }
 
 // TestCollapsePlatformTagsPrereleaseWithIndex reproduces the reported listing: a
@@ -137,10 +132,7 @@ func TestCollapsePlatformTagsPrereleaseWithIndex(t *testing.T) {
 	}))
 
 	require.Len(t, collapsed, 1)
-	assert.Equal(t, "v0.0.1-test", collapsed[0].Version.Original())
-	assert.ElementsMatch(t, []string{
-		"windows/amd64", "linux/amd64", "darwin/arm64", "darwin/amd64",
-	}, collapsed[0].Platforms)
+	assert.Equal(t, "v0.0.1-test", collapsed[0].Original())
 }
 
 // TestCollapsePlatformTagsPlatformlessTag: a plugin published as one
@@ -149,7 +141,5 @@ func TestCollapsePlatformTagsPlatformlessTag(t *testing.T) {
 	collapsed := collapsePlatformTags(sortedSemverDesc([]string{"v1.2.3", "v1.2.2"}))
 
 	require.Len(t, collapsed, 2)
-	assert.Equal(t, "v1.2.3", collapsed[0].Version.Original())
-	assert.Empty(t, collapsed[0].Platforms)
-	assert.Empty(t, collapsed[1].Platforms)
+	assert.Equal(t, "v1.2.3", collapsed[0].Original())
 }

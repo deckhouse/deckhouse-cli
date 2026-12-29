@@ -36,8 +36,10 @@ import (
 
 	dkplog "github.com/deckhouse/deckhouse/pkg/log"
 	dkpreg "github.com/deckhouse/deckhouse/pkg/registry"
+	regclient "github.com/deckhouse/deckhouse/pkg/registry/client"
 
 	d8flags "github.com/deckhouse/deckhouse-cli/internal/plugins/flags"
+	"github.com/deckhouse/deckhouse-cli/pkg/diagnostic"
 )
 
 // resetLegacyFlags clears the legacy --source globals for a test and restores
@@ -356,3 +358,68 @@ type fakeDescriptor struct {
 }
 
 func (d fakeDescriptor) GetDigest() v1.Hash { return d.digest }
+
+func TestRetryRegistryReads(t *testing.T) {
+	for _, failures := range []int{1, 3} {
+		calls := 0
+		rt := retryRegistryReads(regclient.RoundTripperFunc(func(*http.Request) (*http.Response, error) {
+			calls++
+			if calls <= failures {
+				return nil, os.ErrDeadlineExceeded
+			}
+			return &http.Response{StatusCode: 200}, nil
+		}))
+		_, err := rt.RoundTrip(httptest.NewRequest("GET", "https://registry.example/v2/", nil))
+		if failures == 1 {
+			require.NoError(t, err)
+			require.Equal(t, 2, calls)
+		} else {
+			require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+			require.Equal(t, 3, calls)
+		}
+	}
+}
+
+func TestRegistryPermanentErrors(t *testing.T) {
+	resetLegacyFlags(t)
+	for _, code := range []int{401, 403, 404} {
+		t.Run(fmt.Sprint(code), func(t *testing.T) {
+			calls := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v2/" {
+					return
+				}
+				calls++
+				w.WriteHeader(code)
+			}))
+			defer srv.Close()
+			d8flags.SourceRegistryRepo = strings.TrimPrefix(srv.URL, "http://") + "/deckhouse/deckhouse-cli"
+			d8flags.Insecure = true
+			_, err := newRegistryPluginSource(dkplog.NewNop()).ListPluginTags(context.Background(), "test")
+			require.Equal(t, 1, calls)
+			var diag *diagnostic.HelpfulError
+			require.ErrorAs(t, err, &diag)
+			if code == 404 {
+				require.Contains(t, diag.Format(), "--source")
+			} else {
+				require.Contains(t, diag.Format(), "--license")
+			}
+		})
+	}
+}
+
+func TestRetryRegistryReadsCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	calls := 0
+	rt := retryRegistryReads(regclient.RoundTripperFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		cancel()
+		return nil, os.ErrDeadlineExceeded
+	}))
+
+	_, err := rt.RoundTrip(httptest.NewRequestWithContext(ctx, http.MethodGet, "https://registry.example/v2/", nil))
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, calls)
+}

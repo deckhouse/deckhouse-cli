@@ -28,7 +28,7 @@ import (
 
 	"github.com/deckhouse/deckhouse-cli/internal/plugins"
 	"github.com/deckhouse/deckhouse-cli/internal/plugins/cmd/errdetect"
-	"github.com/deckhouse/deckhouse-cli/internal/plugins/flags"
+	"github.com/deckhouse/deckhouse-cli/pkg/diagnostic"
 )
 
 const tableRule = "-------------------------------------------"
@@ -44,10 +44,7 @@ func newListCommand(manager *plugins.Manager, logger *dkplog.Logger) *cobra.Comm
 		Long: "Show the plugins installed locally and, when the transport can enumerate\n" +
 			"them, the plugins published in the registry and ready to install.\n\n" +
 			"The published set is read from the tags of the plugins repository, where each\n" +
-			"plugin has an image tagged with its name. Only direct registry access (--source)\n" +
-			"reaches that repository: the registry-packages-proxy addresses plugins by exact\n" +
-			"name and does not serve the plugins path, so over the proxy this half is\n" +
-			"reported as unsupported rather than attempted.\n\n" +
+			"plugin has an image tagged with its name. Older proxies may lack this catalog.\n\n" +
 			"Whatever cannot be resolved is reported in place rather than dropped: a plugin\n" +
 			"whose versions cannot be read is still listed by name, and an unreachable\n" +
 			"registry leaves the installed list intact.",
@@ -56,10 +53,7 @@ func newListCommand(manager *plugins.Manager, logger *dkplog.Logger) *cobra.Comm
 		// worth showing without the registry, so an unreachable cluster must not
 		// suppress the installed list, which is read straight from disk.
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			// The plugins directory was captured at registration time, BEFORE flag
-			// parsing - re-read it here so --plugins-dir is honored (the env
-			// path DECKHOUSE_CLI_PATH is applied earlier, at registration).
-			manager.SetDirectory(flags.DeckhousePluginsDir)
+			configureDirectory(cmd, manager)
 
 			if err := manager.EnsureInstallRoot(); err != nil {
 				logger.Warn("failed to ensure plugin root directory", slog.String("error", err.Error()))
@@ -87,6 +81,12 @@ func newListCommand(manager *plugins.Manager, logger *dkplog.Logger) *cobra.Comm
 			}
 
 			available, err := manager.AvailablePlugins(cmd.Context())
+			if !errors.Is(err, plugins.ErrCatalogUnsupported) {
+				if diag := errdetect.Diagnose(err); diag != nil {
+					err = diag
+				}
+			}
+
 			printAvailablePlugins(out, available, err)
 
 			return nil
@@ -122,6 +122,13 @@ func printAvailablePlugins(out io.Writer, available []plugins.RemotePluginInfo, 
 	fmt.Fprintln(out, tableRule)
 
 	if err != nil {
+		var helpful *diagnostic.HelpfulError
+		if errors.As(err, &helpful) {
+			fmt.Fprint(out, helpful.Format())
+
+			return
+		}
+
 		fmt.Fprintf(out, "Could not list published plugins: %v\n", err)
 
 		// Addressing a plugin by name works on every transport, so point at the

@@ -23,35 +23,23 @@ import (
 	"github.com/fatih/color"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/deckhouse/deckhouse-cli/internal/plugins"
 )
 
 // mustSemvers builds platform-less releases - the shape a plugin published as a
 // single platform-independent tag produces.
-func mustSemvers(t *testing.T, raw ...string) []plugins.PluginVersion {
+func mustSemvers(t *testing.T, raw ...string) []*semver.Version {
 	t.Helper()
 
-	versions := make([]plugins.PluginVersion, 0, len(raw))
+	versions := make([]*semver.Version, 0, len(raw))
 
 	for _, r := range raw {
 		v, err := semver.NewVersion(r)
 		require.NoError(t, err)
 
-		versions = append(versions, plugins.PluginVersion{Version: v})
+		versions = append(versions, v)
 	}
 
 	return versions
-}
-
-// withPlatforms builds one release published for several platforms.
-func withPlatforms(t *testing.T, raw string, platforms ...string) plugins.PluginVersion {
-	t.Helper()
-
-	v, err := semver.NewVersion(raw)
-	require.NoError(t, err)
-
-	return plugins.PluginVersion{Version: v, Platforms: platforms}
 }
 
 func withoutColor(t *testing.T) {
@@ -98,39 +86,5 @@ func TestFormatPluginVersionListNotInstalledIsPlain(t *testing.T) {
 	assert.Equal(t, []string{
 		"  v0.1.2",
 		"  v0.0.21",
-	}, lines)
-}
-
-// TestFormatPluginVersionListShowsPlatforms also pins the alignment: the group
-// column keeps a fixed width so the platform lists form a column of their own.
-func TestFormatPluginVersionListShowsPlatforms(t *testing.T) {
-	withoutColor(t)
-
-	lines, listed := formatPluginVersionList([]plugins.PluginVersion{
-		withPlatforms(t, "v0.0.35", "linux/amd64"),
-		withPlatforms(t, "v0.0.34", "linux/amd64", "darwin/arm64"),
-		withPlatforms(t, "v0.0.33", "linux/amd64"),
-	}, semver.MustParse("v0.0.34"))
-
-	assert.True(t, listed)
-	assert.Equal(t, []string{
-		"  v0.0.35  newer    linux/amd64",
-		"* v0.0.34  current  linux/amd64, darwin/arm64",
-		"  v0.0.33           linux/amd64",
-	}, lines)
-}
-
-// TestFormatPluginVersionListPlatformlessIsUnpadded guards the plugin published as
-// one platform-independent tag: with no platforms to list, the fixed-width columns
-// must trim away entirely rather than leave a ragged tail of spaces.
-func TestFormatPluginVersionListPlatformlessIsUnpadded(t *testing.T) {
-	withoutColor(t)
-
-	lines, _ := formatPluginVersionList(
-		mustSemvers(t, "v0.1.2", "v0.0.21"), semver.MustParse("v0.0.21"))
-
-	assert.Equal(t, []string{
-		"  v0.1.2   newer",
-		"* v0.0.21  current",
 	}, lines)
 }

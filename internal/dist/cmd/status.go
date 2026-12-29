@@ -18,7 +18,9 @@ package distcmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -29,6 +31,7 @@ import (
 	"github.com/deckhouse/deckhouse-cli/internal/plugins"
 	pluginflags "github.com/deckhouse/deckhouse-cli/internal/plugins/flags"
 	"github.com/deckhouse/deckhouse-cli/internal/plugins/layout"
+	"github.com/deckhouse/deckhouse-cli/internal/rpp"
 	"github.com/deckhouse/deckhouse-cli/internal/selfupdate"
 )
 
@@ -48,14 +51,14 @@ type pluginRow struct {
 	status    pluginStatus
 }
 
-// summaryData is everything the summary renders. Freshness fields stay empty
-// when the cluster was unreachable; offlineReason then carries the cause.
+// d8 and plugin freshness are independent.
 type summaryData struct {
 	current       string
 	latest        string // "" when unknown
 	newer         bool
 	plugins       []pluginRow
-	offlineReason string
+	cliWarning    string
+	pluginWarning string
 }
 
 // newStatusCommand returns `d8 dist status` - a summary of the distribution:
@@ -68,7 +71,7 @@ func newStatusCommand(logger *dkplog.Logger) *cobra.Command {
 		Short: "Show the distribution status: the d8 version, plugins, what is outdated",
 		Long: "Show the state of the d8 distribution: the running deckhouse-cli version and the\n" +
 			"installed plugins, with update status from the registry-packages-proxy.\n\n" +
-			"When the cluster is unreachable, prints the local data and a warning instead of failing.",
+			"Checks d8 and plugin updates independently and warns when a check fails.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			fmt.Print(renderSummary(collectSummary(cmd.Context(), cmd, logger)))
@@ -78,9 +81,7 @@ func newStatusCommand(logger *dkplog.Logger) *cobra.Command {
 	}
 }
 
-// collectSummary gathers the local state (always) and the freshness state
-// (best-effort): the first cluster/proxy failure switches the summary to the
-// degraded, local-only form.
+// collectSummary checks CLI and plugin freshness independently.
 func collectSummary(ctx context.Context, cmd *cobra.Command, logger *dkplog.Logger) summaryData {
 	store, err := selfupdate.NewStore()
 	if err != nil {
@@ -104,27 +105,20 @@ func collectSummary(ctx context.Context, cmd *cobra.Command, logger *dkplog.Logg
 	}
 
 	updater, err := newUpdater(ctx, cmd, logger)
-	if err != nil {
-		data.offlineReason = err.Error()
-
-		return data
+	if err == nil {
+		data.latest, data.newer, err = updater.LatestVersion(ctx, data.current)
 	}
 
-	latest, newer, err := updater.LatestVersion(ctx, data.current)
 	if err != nil {
-		data.offlineReason = err.Error()
-
-		return data
+		data.cliWarning = statusReason(err)
 	}
-
-	data.latest, data.newer = latest, newer
 
 	if len(data.plugins) == 0 {
 		return data
 	}
 
 	if err := manager.InitPluginServices(ctx); err != nil {
-		data.offlineReason = err.Error()
+		data.pluginWarning = statusReason(err)
 
 		return data
 	}
@@ -153,6 +147,22 @@ func collectSummary(ctx context.Context, cmd *cobra.Command, logger *dkplog.Logg
 	return data
 }
 
+func statusReason(err error) string {
+	var networkErr net.Error
+	switch {
+	case errors.Is(err, rpp.ErrNotFound):
+		return "image or tag not found (404)"
+	case errors.Is(err, rpp.ErrUnauthorized):
+		return "authentication failed (401)"
+	case errors.Is(err, rpp.ErrForbidden):
+		return "access denied (403)"
+	case errors.As(err, &networkErr):
+		return "network error: " + err.Error()
+	default:
+		return err.Error()
+	}
+}
+
 // renderSummary renders the summary. Pure: all data is in summaryData, so the
 // layout is unit-testable. Verdicts are worded in plain text, not by colour
 // alone (colour is lost in piped output and to colour-blind readers).
@@ -176,9 +186,12 @@ func renderSummary(d summaryData) string {
 	b.WriteString("\n")
 	writePluginsSection(&b, d)
 
-	if d.offlineReason != "" {
-		fmt.Fprintf(&b, "\n%s\n", sumWarn("Warning: could not check for updates - cluster unreachable."))
-		fmt.Fprintf(&b, "%s\n", sumDim("  ("+d.offlineReason+")"))
+	if d.cliWarning != "" {
+		fmt.Fprintf(&b, "\n%s\n", sumWarn("Warning: could not check for d8 updates - "+d.cliWarning))
+	}
+
+	if d.pluginWarning != "" {
+		fmt.Fprintf(&b, "\n%s\n", sumWarn("Warning: could not check for plugin updates - "+d.pluginWarning))
 	}
 
 	return b.String()
@@ -196,7 +209,7 @@ func writePluginsSection(b *strings.Builder, d summaryData) {
 
 	fmt.Fprintf(b, "%s\n", sumTitle(fmt.Sprintf("Plugins (%d installed):", len(d.plugins))))
 
-	withFreshness := d.offlineReason == ""
+	withFreshness := d.pluginWarning == ""
 
 	nameW, verW, latestW := len("NAME"), len("VERSION"), len("LATEST")
 	for _, p := range d.plugins {

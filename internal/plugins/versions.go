@@ -24,10 +24,8 @@ import (
 )
 
 // PublishedVersions lists the plugin's published releases, newest first
-// (unparseable tags are dropped). A plugin is published one tag per platform, so
-// the per-platform tags of a release are collapsed into a single entry carrying
-// the platforms it was built for.
-func (m *Manager) PublishedVersions(ctx context.Context, pluginName string) ([]PluginVersion, error) {
+// (unparseable tags are dropped and legacy platform tags are grouped).
+func (m *Manager) PublishedVersions(ctx context.Context, pluginName string) ([]*semver.Version, error) {
 	tags, err := m.service.ListPluginTags(ctx, pluginName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list plugin tags: %w", err)

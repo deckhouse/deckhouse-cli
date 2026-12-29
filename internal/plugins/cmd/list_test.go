@@ -97,7 +97,7 @@ func TestPrintAvailablePluginsHintsOnUnsupportedTransport(t *testing.T) {
 
 	rendered := out.String()
 
-	assert.Contains(t, rendered, "not supported by this transport")
+	assert.Contains(t, rendered, "plugin catalog unavailable")
 	assert.Contains(t, rendered, string(plugins.TransportRPP))
 	assert.Contains(t, rendered, "d8 dist plugins versions <name>")
 	assert.Contains(t, rendered, "--source")

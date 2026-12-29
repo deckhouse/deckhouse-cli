@@ -20,8 +20,8 @@ machinery/commands split `internal/selfupdate` / `internal/dist/cmd` uses.
 |---|---|
 | `d8 dist plugins install <name> [--version X] [--use-major N] [--force]` | install a plugin, switch its version, or update it - installing one that is already present updates it to the newest cluster-compatible version within its current major |
 | `d8 dist plugins install --all [--force]` | the same for every installed plugin at once, each within its own major. Rejects `--version` and `--use-major`, which pin a single plugin |
-| `d8 dist plugins list` | the plugins installed on disk, plus - only on a transport that can enumerate, i.e. `--source` - those published in the registry and ready to install |
-| `d8 dist plugins versions <name>` | List published versions of a plugin by name and mark the installed version. For older releases with platform-specific tags, the output groups platforms by version. |
+| `d8 dist plugins list` | the plugins installed on disk, plus those published in the registry and ready to install |
+| `d8 dist plugins versions <name>` | List published versions of a plugin by name and mark the installed version. For older releases with platform-specific tags, the output groups tags by version. |
 | `d8 dist plugins contract <name>` | show a plugin's contract |
 | `d8 dist plugins remove <name>` | remove an installed plugin |
 | `d8 <name> ...` | Run a plugin by name. For an unknown command, d8 installs the plugin on first use. |
@@ -44,23 +44,17 @@ Plugins reach the registry over one of two transports, chosen in
 implement `pluginSource` (`source.go`) and report which one they are via
 `Transport()`, so a message can name the transport instead of leaving it implicit.
 
-They differ in one capability, expressed as the separate `pluginCatalog` interface:
+Both implement `pluginCatalog` to enumerate published plugins.
 
 | | `TransportRPP` | `TransportRegistry` |
 |---|---|---|
 | selected by | default | `--source` |
 | credentials | none (kubeconfig identity) | registry login / license |
 | install, update, versions, contract (by exact name) | yes | yes |
-| **enumerate published plugins** (`pluginCatalog`) | **no** | yes |
+| **enumerate published plugins** (`pluginCatalog`) | yes | yes |
 | cluster-side requirement checks | enforced | force-skipped |
 
-Enumeration is a property of the transport, not a runtime failure. The catalog is
-the tag list of the `deckhouse-cli/plugins` repository, and the proxy allowlist
-(`isAllowedCLIImagePath` in the Deckhouse repo) admits only `deckhouse-cli` and
-`deckhouse-cli/plugins/<name>`, explicitly refusing the bare `deckhouse-cli/plugins`
-path. So `rppPluginSource` does not implement `pluginCatalog` and never issues the
-request; `AvailablePlugins` returns `ErrCatalogUnsupported` naming the transport, and
-`d8 dist plugins list` prints its installed half as usual.
+The catalog is the tag list of `deckhouse-cli/plugins`. RPP exposes it through `GET /v1/images/deckhouse-cli/plugins/tags`. Older proxies can return 404. The installed list remains available in that case.
 
 - **`rppPluginSource` (default).** Installation uses the kubeconfig identity and the `d8:registry-packages-proxy:cli-download` role to fetch plugins by name. When running an installed plugin, d8 reads its cached contract. Cluster checks require access to the Kubernetes API when the contract declares cluster requirements. See [RPP access requirements](../../docs/self-update.md#3-requirements).
 - **`registryPluginSource` (`source_legacy.go`) - `TransportRegistry`, a temporary,
@@ -87,12 +81,12 @@ image, over the `images/<version>` route) only when a plugin is installed.
 <plugins-dir>/                       # /opt/deckhouse/lib/deckhouse-cli by default
 ├── plugins/<name>/
 │   ├── v<major>/<name>             # one binary per major version
-│   ├── current -> v<major>/<name>  # the active version (atomic symlink swap)
+│   ├── current                     # absolute symlink to the active v<major>/<name>
 │   └── install.lock                # one install lock per plugin
 └── cache/contracts/<name>.json     # contract of the installed version (atomic writes)
 ```
 
-- `d8 dist plugins` falls back to `~/.deckhouse-cli` if the configured plugins directory cannot be created or written due to permissions. The same check applies when the directory already exists.
+- `d8 dist plugins` falls back to `~/.deckhouse-cli` if the implicit default plugins directory cannot be created or written due to permissions. The same check applies when the directory already exists.
 - Command registration looks for a `current` entry. The local listing can include a directory left over from an incomplete install.
 
 ## How install works (`InstallPlugin`)
@@ -112,7 +106,7 @@ image, over the `images/<version>` route) only when a plugin is installed.
 7. Atomically swap the new binary in (rename over the live one - the original is
    untouched on failure), write the contract cache, then atomically repoint `current`.
 
-A failure at any step leaves the previous version installed and working.
+A failed download or smoke test leaves the previous binary in place. Once the rename succeeds, restoring the previous release of that major requires another download, even if a later step fails.
 
 ## Version selection policy
 
@@ -175,9 +169,7 @@ When mirroring platform images, `d8 mirror pull` includes the `system` and `pack
 
 ## Boundaries and deliberate decisions
 
-- Enumerating the published plugins works only over `TransportRegistry`; the proxy
-  allowlist refuses the plugins-repository path, so `list` reports that half as
-  unsupported and still prints the installed half. See **Transports** above.
+- `remove` and `remove all` run locally without a kubeconfig. An explicit `--plugins-dir` or `DECKHOUSE_CLI_PATH` disables the home fallback for management commands.
 - `d8 dist plugins install` compares the version reported by the executable with the selected tag. A plugin should print its SemVer version when invoked with `--version`.
 - Dependency resolution is dry-run during selection (a candidate whose chain
   cannot be resolved is skipped); the chain is actually installed only for the

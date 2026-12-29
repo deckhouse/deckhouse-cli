@@ -210,3 +210,34 @@ func TestRppSourceGetPluginContractPropagatesError(t *testing.T) {
 	_, err := src.GetPluginContract(context.Background(), "stronghold", "v1.0.0")
 	require.Error(t, err)
 }
+
+func TestRppCatalog(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/images/deckhouse-cli/plugins/tags":
+			_, _ = io.WriteString(w, `{"tags":["sample"]}`)
+		case "/v1/images/deckhouse-cli/plugins/sample/tags":
+			_, _ = io.WriteString(w, `{"tags":["v1.0.0","v1.1.0"]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	m := testManager()
+	m.SetDirectory(t.TempDir())
+	m.service = newRppPluginSource(rpp.NewWithHTTPClient(srv.URL, srv.Client(), m.logger), m.logger)
+	got, err := m.AvailablePlugins(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, []RemotePluginInfo{{Name: "sample", Version: "v1.1.0"}}, got)
+}
+
+func TestRppCatalogUnavailable(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+
+	logger := dkplog.NewNop()
+	source := newRppPluginSource(rpp.NewWithHTTPClient(srv.URL, srv.Client(), logger), logger)
+	_, err := source.ListPluginNames(t.Context())
+	require.ErrorIs(t, err, ErrCatalogUnsupported)
+	require.ErrorIs(t, err, rpp.ErrNotFound)
+}

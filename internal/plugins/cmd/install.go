@@ -43,8 +43,9 @@ func newInstallCommand(manager *plugins.Manager) *cobra.Command {
 			"each within its own current major.\n\n" +
 			"Plugins this one depends on are installed/upgraded automatically. With --use-major\n" +
 			"dependencies may also cross their own major to satisfy a constraint.\n\n" +
-			"A version already on disk is activated by repointing the 'current' symlink -\n" +
-			"no download. Plugin requirements are always checked before the switch.",
+			"Each major keeps one binary. Returning to a replaced version downloads it again.\n" +
+			"The 'current' symlink points to the absolute path of the active binary.\n" +
+			"Plugin requirements are checked before switching.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := validateInstallArgs(cmd, args, all); err != nil {

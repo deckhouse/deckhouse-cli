@@ -27,17 +27,21 @@ package plugins
 import (
 	"archive/tar"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
 	"runtime"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -49,6 +53,7 @@ import (
 
 	"github.com/deckhouse/deckhouse-cli/internal"
 	d8flags "github.com/deckhouse/deckhouse-cli/internal/plugins/flags"
+	"github.com/deckhouse/deckhouse-cli/pkg/diagnostic"
 	pkgclient "github.com/deckhouse/deckhouse-cli/pkg/registry/client"
 )
 
@@ -143,13 +148,78 @@ func newRegistryPluginSource(logger *dkplog.Logger) *registryPluginSource {
 	client := pkgclient.NewFromOptions(
 		source,
 		regclient.WithAuth(auth),
-		regclient.WithMiddleware(registryDownloadProgress),
+		regclient.WithMiddleware(registryDownloadProgress, retryRegistryReads),
 		regclient.WithInsecure(d8flags.Insecure),
 		regclient.WithTLSSkipVerify(d8flags.TLSSkipVerify),
 		regclient.WithLogger(logger.Named("registry-client")),
 	)
 
 	return &registryPluginSource{client: client, logger: logger}
+}
+
+// Cover the initial registry ping and token exchange as well as image reads.
+// Never replay a body or retry an HTTP response (including 401, 403 and 404).
+func retryRegistryReads(next http.RoundTripper) http.RoundTripper {
+	return regclient.RoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		if (req.Body != nil && req.Body != http.NoBody) || (req.Method != http.MethodGet && req.Method != http.MethodHead) {
+			return next.RoundTrip(req)
+		}
+
+		for attempt := 0; ; attempt++ {
+			resp, err := next.RoundTrip(req)
+			if err == nil || resp != nil || !temporaryRegistryError(err) {
+				return resp, err
+			}
+
+			if attempt == 2 {
+				// Wrap the final error so the outer registry retry transport
+				// does not see another Temporary() error and multiply retries.
+				return nil, fmt.Errorf("registry read failed after 3 attempts: %w", err)
+			}
+
+			select {
+			case <-req.Context().Done():
+				return nil, req.Context().Err()
+			case <-time.After((100 * time.Millisecond) << attempt):
+			}
+		}
+	})
+}
+
+func temporaryRegistryError(err error) bool {
+	var network net.Error
+
+	return (errors.As(err, &network) && network.Timeout()) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF)
+}
+
+// Diagnose at the source boundary so bulk installs also retain the guidance.
+func registryError(err error) error {
+	var (
+		network        net.Error
+		cert           *tls.CertificateVerificationError
+		category, hint string
+	)
+	switch {
+	case errors.Is(err, dkpreg.ErrAccessDenied):
+		category, hint = "registry access denied", "check pull permissions and credentials (--license, --source-login/--source-password or Docker config)"
+	case errors.Is(err, dkpreg.ErrRepositoryNotFound), errors.Is(err, dkpreg.ErrImageNotFound):
+		category, hint = "registry artifact not found", "check --source (the deckhouse-cli repository), plugin name and published version"
+	case errors.As(err, &cert):
+		category, hint = "registry TLS verification failed", "check the registry hostname and trusted CA certificates"
+	case errors.Is(err, context.Canceled):
+		return err
+	case errors.As(err, &network), temporaryRegistryError(err):
+		category, hint = "registry connection failed", "check the --source host, DNS, proxy settings and network connectivity"
+	default:
+		return err
+	}
+
+	return &diagnostic.HelpfulError{
+		Category:    "Could not read from --source",
+		OriginalErr: err,
+		Suggestions: []diagnostic.Suggestion{{Cause: category, Solutions: []string{hint}}},
+	}
 }
 
 // registryDownloadProgress tracks layer GETs, including blobs redirected to object storage.
@@ -197,7 +267,7 @@ func (s *registryPluginSource) Transport() Transport { return TransportRegistry 
 func (s *registryPluginSource) ListPluginNames(ctx context.Context) ([]string, error) {
 	names, err := s.client.WithSegment(legacyPluginsSegment).ListTags(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list plugin names: %w", err)
+		return nil, registryError(fmt.Errorf("list plugin names: %w", err))
 	}
 
 	return names, nil
@@ -206,7 +276,7 @@ func (s *registryPluginSource) ListPluginNames(ctx context.Context) ([]string, e
 func (s *registryPluginSource) ListPluginTags(ctx context.Context, pluginName string) ([]string, error) {
 	tags, err := s.pluginClient(pluginName).ListTags(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list tags for plugin %q: %w", pluginName, err)
+		return nil, registryError(fmt.Errorf("list tags for plugin %q: %w", pluginName, err))
 	}
 
 	return tags, nil
@@ -215,7 +285,7 @@ func (s *registryPluginSource) ListPluginTags(ctx context.Context, pluginName st
 func (s *registryPluginSource) GetPluginContract(ctx context.Context, pluginName, tag string) (*internal.Plugin, error) {
 	encoded, err := s.resolveContractAnnotation(ctx, s.pluginClient(pluginName), tag)
 	if err != nil {
-		return nil, fmt.Errorf("get manifest for plugin %q: %w", pluginName, err)
+		return nil, registryError(fmt.Errorf("get manifest for plugin %q: %w", pluginName, err))
 	}
 
 	if encoded == "" {
@@ -285,7 +355,7 @@ func (s *registryPluginSource) ExtractPlugin(ctx context.Context, pluginName, ta
 
 	img, err := s.pluginClient(pluginName).GetImage(ctx, tag, regclient.WithPlatform{Platform: platform})
 	if err != nil {
-		return fmt.Errorf("get image for plugin %q: %w", pluginName, err)
+		return registryError(fmt.Errorf("get image for plugin %q: %w", pluginName, err))
 	}
 
 	body := img.Extract()
@@ -293,7 +363,7 @@ func (s *registryPluginSource) ExtractPlugin(ctx context.Context, pluginName, ta
 	defer func() { _ = body.Close() }()
 
 	if err := extractPluginBinary(body, destination); err != nil {
-		return fmt.Errorf("extract %q binary: %w", pluginName, err)
+		return registryError(fmt.Errorf("extract %q binary: %w", pluginName, err))
 	}
 
 	return nil

@@ -17,10 +17,22 @@ limitations under the License.
 package distcmd
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	dkplog "github.com/deckhouse/deckhouse/pkg/log"
+
+	pluginflags "github.com/deckhouse/deckhouse-cli/internal/plugins/flags"
+	"github.com/deckhouse/deckhouse-cli/internal/plugins/layout"
+	"github.com/deckhouse/deckhouse-cli/internal/rpp"
+	rppflags "github.com/deckhouse/deckhouse-cli/internal/rpp/flags"
 )
 
 func TestRenderSummaryFull(t *testing.T) {
@@ -70,7 +82,7 @@ func TestRenderSummaryDegraded(t *testing.T) {
 
 	out := renderSummary(summaryData{
 		current:       "v0.33.5",
-		offlineReason: "set up kubernetes client: no kubeconfig",
+		pluginWarning: "set up kubernetes client: no kubeconfig",
 		plugins: []pluginRow{
 			{name: "dk", installed: "0.5.1"},
 		},
@@ -84,8 +96,7 @@ func TestRenderSummaryDegraded(t *testing.T) {
 		"  NAME  VERSION",
 		"  dk    0.5.1",
 		"",
-		"Warning: could not check for updates - cluster unreachable.",
-		"  (set up kubernetes client: no kubeconfig)",
+		"Warning: could not check for plugin updates - set up kubernetes client: no kubeconfig",
 		"",
 	}, "\n"), out)
 }
@@ -114,4 +125,55 @@ func TestRenderSummaryUnknownPluginFreshness(t *testing.T) {
 
 	assert.Contains(t, out, "  dk    0.5.1    ?       unknown")
 	assert.NotContains(t, out, "Warning:")
+}
+
+func TestStatusReason(t *testing.T) {
+	assert.Contains(t, statusReason(rpp.ErrUnauthorized), "401")
+	assert.Contains(t, statusReason(rpp.ErrForbidden), "403")
+	assert.Contains(t, statusReason(os.ErrDeadlineExceeded), "network error")
+}
+
+func TestStatusChecksPluginsWhenCLIImageMissing(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/images/deckhouse-cli/plugins/sample/tags" {
+			_, _ = w.Write([]byte(`{"tags":["v1.1.0"]}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	require.NoError(t, os.MkdirAll(layout.PluginDir(dir, "sample"), 0755))
+	require.NoError(t, os.WriteFile(layout.CurrentLinkPath(dir, "sample"), []byte("#!/bin/sh\necho v1.0.0\n"), 0755))
+	cfg := filepath.Join(dir, "config")
+	require.NoError(t, os.WriteFile(cfg, []byte(`apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster: {server: https://127.0.0.1:6443}
+contexts:
+- name: test
+  context: {cluster: test, user: test}
+current-context: test
+users:
+- name: test
+  user: {token: test}
+`), 0600))
+	oldDir, oldConfig := pluginflags.DeckhousePluginsDir, pluginflags.Kubeconfig
+	oldURL, oldTLS, oldCA := rppflags.Endpoint, rppflags.InsecureSkipTLSVerify, rppflags.CAFile
+	t.Cleanup(func() {
+		pluginflags.DeckhousePluginsDir, pluginflags.Kubeconfig = oldDir, oldConfig
+		rppflags.Endpoint, rppflags.InsecureSkipTLSVerify, rppflags.CAFile = oldURL, oldTLS, oldCA
+	})
+	pluginflags.DeckhousePluginsDir, pluginflags.Kubeconfig = dir, cfg
+	rppflags.Endpoint, rppflags.InsecureSkipTLSVerify, rppflags.CAFile = srv.URL, true, ""
+	cmd := newStatusCommand(dkplog.NewNop())
+	pluginflags.AddKubeFlags(cmd.Flags())
+	data := collectSummary(t.Context(), cmd, dkplog.NewNop())
+	require.Contains(t, data.cliWarning, "404")
+	require.Empty(t, data.pluginWarning)
+	require.Len(t, data.plugins, 1)
+	require.Equal(t, statusOutdated, data.plugins[0].status)
+	require.Contains(t, renderSummary(data), "v1.1.0")
 }

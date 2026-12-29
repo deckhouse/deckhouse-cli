@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -65,9 +66,15 @@ func newRppPluginSource(client *rpp.Client, logger *dkplog.Logger) *rppPluginSou
 
 var _ pluginSource = (*rppPluginSource)(nil)
 
-// Transport reports that this source reaches the registry through the proxy. It
-// deliberately does not implement pluginCatalog: the proxy allowlist refuses the
-// bare deckhouse-cli/plugins path, so enumeration is not attempted over it.
+func (s *rppPluginSource) ListPluginNames(ctx context.Context) ([]string, error) {
+	names, err := s.client.ListPluginNames(ctx)
+	if errors.Is(err, rpp.ErrNotFound) {
+		return nil, fmt.Errorf("%w: proxy or registry has no plugin catalog: %w", ErrCatalogUnsupported, err)
+	}
+
+	return names, pkgerrors.WithMessage(err, "list plugin names")
+}
+
 func (s *rppPluginSource) Transport() Transport { return TransportRPP }
 
 func (s *rppPluginSource) ListPluginTags(ctx context.Context, pluginName string) ([]string, error) {

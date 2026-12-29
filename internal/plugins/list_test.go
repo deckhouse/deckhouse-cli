@@ -150,9 +150,6 @@ func TestAvailablePluginsCatalogFailure(t *testing.T) {
 	assert.NotErrorIs(t, err, ErrCatalogUnsupported, "a failed listing is not an absent capability")
 }
 
-// TestAvailablePluginsUnsupportedTransport is the RPP case: the proxy cannot serve
-// the plugins path, so the source does not implement pluginCatalog and the request
-// is never made. The error names the transport.
 func TestAvailablePluginsUnsupportedTransport(t *testing.T) {
 	m := plannerManager(t, &multiPluginSource{})
 	m.service = &noCatalogSource{}
@@ -181,10 +178,7 @@ func (s *catalogFailureSource) ListPluginNames(context.Context) ([]string, error
 	return nil, errors.New("proxy unreachable")
 }
 
-// noCatalogSource stands in for the proxy transport: it satisfies pluginSource and
-// deliberately NOT pluginCatalog. It is written out in full rather than embedding a
-// catalog-capable fake, whose ListPluginNames would be promoted and make the
-// capability assertion succeed.
+// noCatalogSource models a source without enumeration.
 type noCatalogSource struct{}
 
 var _ pluginSource = (*noCatalogSource)(nil)

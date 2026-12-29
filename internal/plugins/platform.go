@@ -22,14 +22,6 @@ import (
 	"github.com/Masterminds/semver/v3"
 )
 
-// PluginVersion is one published release: the version with any platform suffix
-// removed, plus the platforms that release was published for. Platforms is empty
-// for a plugin published as a single platform-independent tag.
-type PluginVersion struct {
-	Version   *semver.Version
-	Platforms []string
-}
-
 // knownGOOS and knownGOARCH bound what may be read as a platform suffix. Without
 // them a genuine prerelease such as v2.0.0-rc.1 would be mistaken for one and its
 // release collapsed into the stable version of the same number.
@@ -54,7 +46,7 @@ var (
 // what precedes it plus the platform as "os/arch".
 //
 // The platform is the last two hyphen-separated tokens, not the whole prerelease: a
-// plugin is published one image per platform, and that suffix is appended to
+// legacy plugin was published one image per platform, and that suffix is appended to
 // whatever prerelease the release already carried. So a stable release yields
 // "linux-amd64" with nothing before it, while a release named "test" yields
 // "test-windows-amd64" - and only the "windows-amd64" tail is the platform.
@@ -86,7 +78,7 @@ func splitPlatformSuffix(prerelease string) (string, string, bool) {
 }
 
 // SplitPlatform separates a version's platform suffix from the version itself.
-// Plugin images are published one tag per platform, so a single release reaches the
+// Legacy plugin images used one tag per platform, so a single release reaches the
 // registry as v0.0.34-linux-amd64, v0.0.34-darwin-arm64 and so on - the os-arch pair
 // riding at the end of the semver prerelease slot.
 //
@@ -116,35 +108,19 @@ func SplitPlatform(version *semver.Version) (*semver.Version, string) {
 	return clean, platform
 }
 
-// collapsePlatformTags folds the per-platform tags of one release into a single
-// entry, keeping the newest-first order of the input and, within an entry, the order
-// the platforms were listed in. Versions with no platform suffix pass through as
-// entries with no platforms.
-func collapsePlatformTags(versions []*semver.Version) []PluginVersion {
-	collapsed := make([]PluginVersion, 0, len(versions))
-	positions := make(map[string]int, len(versions))
+// collapsePlatformTags groups legacy platform-specific tags under one release.
+func collapsePlatformTags(versions []*semver.Version) []*semver.Version {
+	seen := make(map[string]bool)
 
-	for _, version := range versions {
-		clean, platform := SplitPlatform(version)
+	var releases []*semver.Version
 
-		position, seen := positions[clean.String()]
-		if !seen {
-			positions[clean.String()] = len(collapsed)
-
-			entry := PluginVersion{Version: clean}
-			if platform != "" {
-				entry.Platforms = []string{platform}
-			}
-
-			collapsed = append(collapsed, entry)
-
-			continue
-		}
-
-		if platform != "" {
-			collapsed[position].Platforms = append(collapsed[position].Platforms, platform)
+	for _, v := range versions {
+		clean, _ := SplitPlatform(v)
+		if !seen[clean.String()] {
+			releases = append(releases, clean)
+			seen[clean.String()] = true
 		}
 	}
 
-	return collapsed
+	return releases
 }

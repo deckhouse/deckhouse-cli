@@ -19,6 +19,7 @@ package pluginscmd
 import (
 	"fmt"
 	"log/slog"
+	"os"
 
 	"github.com/spf13/cobra"
 
@@ -53,10 +54,7 @@ func NewCommand(logger *dkplog.Logger, builtinCommands []string) *cobra.Command 
 			"  " + rppflags.EnvCAFile + "                    PEM CA bundle for proxy TLS verification\n" +
 			"  KUBECONFIG                        path to the kubeconfig file",
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			// The plugins directory was captured at registration time, BEFORE flag
-			// parsing - re-read it here so --plugins-dir is honored (the env
-			// path DECKHOUSE_CLI_PATH is applied earlier, at registration).
-			manager.SetDirectory(flags.DeckhousePluginsDir)
+			configureDirectory(cmd, manager)
 
 			// init plugin services for subcommands after flags are parsed.
 			// PersistentPreRunE is outside wrapProxyDiagnostics, so classify
@@ -81,7 +79,14 @@ func NewCommand(logger *dkplog.Logger, builtinCommands []string) *cobra.Command 
 	cmd.AddCommand(newVersionsCommand(manager))
 	cmd.AddCommand(newContractCommand(manager, logger))
 	cmd.AddCommand(newInstallCommand(manager))
-	cmd.AddCommand(newRemoveCommand(manager))
+
+	// Both remove and remove all are local, including when invoked by alias.
+	remove := newRemoveCommand(manager)
+	remove.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		configureDirectory(cmd, manager)
+		return manager.EnsureInstallRoot()
+	}
+	cmd.AddCommand(remove)
 
 	// Only the plugin-specific flags: the cluster access flags (kubeconfig/
 	// context, rpp-*) are owned by the parent `d8 dist` command.
@@ -94,6 +99,15 @@ func NewCommand(logger *dkplog.Logger, builtinCommands []string) *cobra.Command 
 	wrapProxyDiagnostics(cmd)
 
 	return cmd
+}
+
+// Pin even an explicit default path. Only an implicit default may fall back to HOME.
+func configureDirectory(cmd *cobra.Command, manager *plugins.Manager) {
+	if cmd.Flags().Changed("plugins-dir") {
+		manager.SetDirectory(flags.DeckhousePluginsDir)
+	} else if dir := os.Getenv(flags.EnvPluginsDir); dir != "" {
+		manager.SetDirectory(dir)
+	}
 }
 
 // wrapProxyDiagnostics turns recognized registry-packages-proxy failures into
