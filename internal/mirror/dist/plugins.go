@@ -19,7 +19,6 @@ package dist
 import (
 	"context"
 	"fmt"
-	"io"
 	"path/filepath"
 
 	"github.com/Masterminds/semver/v3"
@@ -161,18 +160,12 @@ func (svc *Service) packPlugins(ctx context.Context, resolution *Resolution) err
 
 		pkgName := "plugin-" + plugin.Name + ".tar"
 
-		if err := svc.userLogger.Process("Pack "+pkgName, func() error {
-			// The tar prefix places the layout at deckhouse-cli/plugins/<name>
-			// inside the bundle - the path mirror push uploads verbatim and
-			// the registry-packages-proxy expects on the target side.
-			pluginDir := filepath.Join(svc.workingDir, pluginsDirName, plugin.Name)
-			tarPrefix := filepath.Join(internal.D8CLISegment, internal.D8PluginsSegment, plugin.Name)
+		pluginDir := filepath.Join(svc.workingDir, pluginsDirName, plugin.Name)
 
-			return archive.Bundle(ctx, svc.options.BundleDir, pkgName, svc.options.BundleChunkSize, func(w io.Writer) error {
-				return bundle.PackOCI(ctx, w, archive.Source{Dir: pluginDir, Prefix: tarPrefix})
-			})
-		}); err != nil {
-			return err
+		tarPrefix := filepath.Join(internal.D8CLISegment, internal.D8PluginsSegment, plugin.Name)
+		if err := bundle.WriteOCI(ctx, svc.userLogger, svc.options.BundleDir, pkgName, svc.options.BundleChunkSize, svc.options.NoTar,
+			archive.Source{Dir: pluginDir, Prefix: tarPrefix}); err != nil {
+			return fmt.Errorf("write plugin %s bundle: %w", plugin.Name, err)
 		}
 	}
 

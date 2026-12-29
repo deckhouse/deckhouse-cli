@@ -46,6 +46,9 @@ type options struct {
 
 	ImagesBundlePath        string
 	ImagesBundleChunkSizeGB int64
+	NoTar                   bool
+	PackOnlySource          string
+	ReuseFrom               string
 
 	SinceVersionString string
 	SinceVersion       *semver.Version
@@ -248,6 +251,9 @@ Plugins live under the deckhouse-cli/plugins registry segment. Without this flag
 
 The CLI binary lives at the deckhouse-cli registry segment, next to the plugins catalog; a registry that publishes no such repository is reported in the summary instead of failing the pull, unless this flag asked for a version.`,
 	)
+	flagSet.StringVar(&o.ReuseFrom, "reuse-from", "", "Reuse verified blobs from a local --no-tar bundle. Resolve the requested images from the registry and download missing layers.")
+	flagSet.StringVar(&o.PackOnlySource, "pack-only", "", "Validate and pack a local `directory` from pull --no-tar (whole bundle or single .oci component) without contacting the registry. The output path must be new or empty.")
+	flagSet.BoolVar(&o.NoTar, "no-tar", false, "Save each component as a .oci directory instead of a tar archive. Incompatible with --images-bundle-chunk-size and --gost-digest.")
 	flagSet.Int64VarP(
 		&o.ImagesBundleChunkSizeGB,
 		"images-bundle-chunk-size",
@@ -265,7 +271,13 @@ The CLI binary lives at the deckhouse-cli registry segment, next to the plugins 
 		&o.ForcePull,
 		"force",
 		false,
-		"Allow pulling into a non-empty bundle directory without clearing it or disabling resume. Pull may replace archives with the same name.",
+		"Allow pulling into a non-empty bundle directory without clearing it or disabling resume. Pull may replace archives and managed .oci directories with the same name.",
+	)
+	flagSet.BoolVar(
+		&o.ForcePull,
+		"resume",
+		false,
+		"Alias for --force. Allow pulling into a non-empty bundle directory.",
 	)
 	flagSet.BoolVar(
 		&o.NoPullResume,

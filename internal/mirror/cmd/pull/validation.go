@@ -19,6 +19,7 @@ package pull
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -28,12 +29,25 @@ import (
 	"github.com/google/go-containerregistry/pkg/name"
 	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/cmd/pull/errdetect"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/selection"
 )
 
-func (o *options) parseAndValidateParameters(_ *cobra.Command, args []string) error {
+func (o *options) parseAndValidateParameters(cmd *cobra.Command, args []string) error {
+	if cmd != nil && cmd.Flags().Changed("pack-only") {
+		return o.validatePackOnly(cmd, args)
+	}
+
+	if cmd != nil && cmd.Flags().Changed("reuse-from") && o.ReuseFrom == "" {
+		return errors.New("--reuse-from requires a directory")
+	}
+
+	if o.ReuseFrom != "" && (o.DryRun || o.ForcePull) {
+		return errors.New("--reuse-from requires a new or empty destination and cannot be combined with --force or --dry-run")
+	}
+
 	var err error
 	if err = o.validateSourceRegistry(); err != nil {
 		return err
@@ -53,6 +67,10 @@ func (o *options) parseAndValidateParameters(_ *cobra.Command, args []string) er
 		return err
 	}
 
+	if o.NoTar && (o.ImagesBundleChunkSizeGB != 0 || o.DoGOSTDigest) {
+		return errors.New("--no-tar cannot be combined with --images-bundle-chunk-size or --gost-digest")
+	}
+
 	if err = o.validateImagesBundlePathArg(args); err != nil {
 		return err
 	}
@@ -66,6 +84,34 @@ func (o *options) parseAndValidateParameters(_ *cobra.Command, args []string) er
 	}
 
 	return nil
+}
+
+func (o *options) validatePackOnly(cmd *cobra.Command, args []string) error {
+	if o.PackOnlySource == "" || len(args) != 1 {
+		return errors.New("expected pull --pack-only <source> <output-directory>")
+	}
+
+	// Registry and selection flags would otherwise be silently ignored.
+	var conflict string
+
+	cmd.LocalNonPersistentFlags().VisitAll(func(flag *pflag.Flag) {
+		switch flag.Name {
+		case "pack-only", "images-bundle-chunk-size", "gost-digest":
+			return
+		}
+
+		if flag.Changed && conflict == "" {
+			conflict = flag.Name
+		}
+	})
+
+	if conflict != "" {
+		return fmt.Errorf("--pack-only cannot be combined with --%s", conflict)
+	}
+
+	o.ImagesBundlePath = filepath.Clean(args[0])
+
+	return o.validateChunkSizeFlag()
 }
 
 func (o *options) validateSourceRegistry() error {
@@ -140,6 +186,10 @@ func (o *options) validateImagesBundlePathArg(args []string) error {
 
 	if len(dirEntries) == 0 || (len(dirEntries) == 1 && dirEntries[0].Name() == ".tmp" && dirEntries[0].IsDir()) {
 		return nil
+	}
+
+	if o.ReuseFrom != "" {
+		return fmt.Errorf("output directory %q is not empty, use a separate directory for --reuse-from", o.ImagesBundlePath)
 	}
 
 	return fmt.Errorf("%s is not empty, use --force to continue without clearing the directory", o.ImagesBundlePath)
@@ -277,6 +327,10 @@ func (o *options) validateProxyRegistryFlag() error {
 func (o *options) validateChunkSizeFlag() error {
 	if o.ImagesBundleChunkSizeGB < 0 {
 		return errors.New("Chunk size cannot be less than zero GB")
+	}
+
+	if o.ImagesBundleChunkSizeGB > math.MaxInt64/1_000_000_000 {
+		return errors.New("chunk size exceeds the maximum number of bytes")
 	}
 
 	return nil

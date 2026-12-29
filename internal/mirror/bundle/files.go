@@ -33,6 +33,8 @@ type File struct {
 	Bytes int64
 	// Chunks is the number of .chunk files (0 for a single .tar artifact).
 	Chunks int
+	// DirectoryFiles counts files inside a directory package.
+	DirectoryFiles int
 }
 
 // Stats is the on-disk artifact accounting collected after packing.
@@ -59,6 +61,17 @@ func CollectStats(dir string) (Stats, error) {
 
 	for _, entry := range entries {
 		if entry.IsDir() {
+			path := filepath.Join(dir, entry.Name())
+			if IsDirectoryPackage(path) {
+				file, err := directoryStats(path)
+				if err != nil {
+					return Stats{}, err
+				}
+
+				grouped[file.Name] = file
+				totalBytes += file.Bytes
+			}
+
 			continue
 		}
 
@@ -112,4 +125,29 @@ func CollectStats(dir string) (Stats, error) {
 	})
 
 	return Stats{Files: files, TotalBytes: totalBytes}, nil
+}
+
+func directoryStats(path string) (*File, error) {
+	file := &File{Name: filepath.Base(path)}
+
+	err := filepath.WalkDir(path, func(_ string, d os.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+
+		info, err := d.Info()
+		if err != nil {
+			return fmt.Errorf("inspect package file: %w", err)
+		}
+
+		file.DirectoryFiles++
+		file.Bytes += info.Size()
+
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("collect statistics for %s: %w", path, err)
+	}
+
+	return file, nil
 }

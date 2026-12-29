@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"path/filepath"
 
 	"github.com/deckhouse/deckhouse-cli/internal"
@@ -82,9 +81,6 @@ func (svc *Service) applyChannelAliases(packageName string) error {
 func (svc *Service) packPackages(ctx context.Context, pkgs []packageData) error {
 	logger := svc.userLogger
 
-	bundleDir := svc.options.BundleDir
-	bundleChunkSize := svc.options.BundleChunkSize
-
 	for _, pkg := range pkgs {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -102,17 +98,12 @@ func (svc *Service) packPackages(ctx context.Context, pkgs []packageData) error 
 			continue
 		}
 
-		if err := logger.Process("Pack "+pkgName, func() error {
-			// Pack from the package's working directory with prefix to create
-			// the correct registry structure (packages/<name>/index.json ...).
-			packageDir := filepath.Join(svc.layout.workingDir, pkg.name)
-			tarPrefix := filepath.Join(internal.PackagesSegment, pkg.name)
+		packageDir := filepath.Join(svc.layout.workingDir, pkg.name)
 
-			return archive.Bundle(ctx, bundleDir, pkgName, bundleChunkSize, func(w io.Writer) error {
-				return bundle.PackOCI(ctx, w, archive.Source{Dir: packageDir, Prefix: tarPrefix})
-			})
-		}); err != nil {
-			return err
+		tarPrefix := filepath.Join(internal.PackagesSegment, pkg.name)
+		if err := bundle.WriteOCI(ctx, logger, svc.options.BundleDir, pkgName, svc.options.BundleChunkSize, svc.options.NoTar,
+			archive.Source{Dir: packageDir, Prefix: tarPrefix}); err != nil {
+			return fmt.Errorf("write package %s bundle: %w", pkg.name, err)
 		}
 	}
 

@@ -57,17 +57,20 @@ Pull therefore writes the destination of every image into the archive, and push 
 | `package-versions.tar` | archive | the source has a packages catalog with at least one version image; `--no-packages` and package filters do not apply, except with `--proxy-registry` (§6.6) | yes |
 | `deckhouse-cli.tar` | archive | a d8 version was resolved and pulled; never with `--only-extra-images` | yes |
 | `plugin-<name>.tar` | archive | one per selected plugin; never with `--only-extra-images` | yes |
+| `<name>.oci/` | directory | replaces `<name>.tar` with `--no-tar` | yes |
 | `<archive>.NNNN.chunk` | chunk | replaces `<archive>` when `--images-bundle-chunk-size` is above 0 (§4.3) | yes |
 | `<file>.gostsum` | checksum | `--gost-digest`, one per `.tar` and `.chunk` file (§4.4) | no |
 | `deckhousereleases.yaml` | YAML | the platform phase ran in discovery mode: no `--deckhouse-tag` and no exact `--include-platform "=…"` (§6.1) | no |
 | `.tmp/` | directory | default parent of the pull and push working directories (§7.2, §8.5) | no |
 | `<archive>.tmp`, `<archive>.NNNN.chunk.tmp` | staging | while pull writes that archive (§7.6); left behind when pull is killed or renaming a part fails; ignored by `--gost-digest` too | no |
 
-Push reads only regular files at the top level of the bundle directory whose names match §8.3, so the entries marked "no" are ignored by name.
+With `--no-tar`, each directory contains the same relative paths and reachable OCI blobs as the corresponding archive, plus a regular `.d8-mirror` marker file. Preserve this hidden file during transfer. Pull stages each directory before publishing it. A retry with `--force` replaces the entire marked directory. Chunking and GOST digests require archive output. See [bundle/directory.go](../internal/mirror/bundle/directory.go).
+
+To produce the archive format later, run `d8 mirror pull --pack-only <source> <output-directory>` with a bundle or a single marked component. [PackDirectory](../internal/mirror/bundle/pack.go) maps each `<name>.oci/` to `<name>.tar`, preserving registry paths relative to the component root. Before writing any archive, `pull --pack-only` validates the required layout paths, reads OCI metadata and nested manifests, and compares referenced blob sizes with their descriptors (§5). The marker stays outside the archive. For a full bundle, the release manifest is copied alongside the archives when available.
 
 ### 3.2. Rules
 
-- Pull requires the bundle directory to be empty or to hold nothing but a `.tmp` directory, unless `--force` is given (`validateImagesBundlePathArg` in [cmd/pull/validation.go](../internal/mirror/cmd/pull/validation.go)). With `--force`, files of earlier pulls stay, and are pushed and checksummed. An archive is replaced only when it is written in the same form: a stale plain `<name>.tar` shadows new `<name>.tar.NNNN.chunk` parts at push (§4.3), stale parts next to a new plain file are ignored by push but still checksummed, and stale higher-numbered parts of an earlier chunked pull are read after the end of the new archive and ignored.
+- Pull requires the bundle directory to be empty or to hold nothing but a `.tmp` directory, unless `--force` (alias `--resume`) is given (`validateImagesBundlePathArg` in [cmd/pull/validation.go](../internal/mirror/cmd/pull/validation.go)). With `--force`, files of earlier pulls stay, and are pushed and checksummed. An archive is replaced only when it is written in the same form: a stale plain `<name>.tar` shadows new `<name>.tar.NNNN.chunk` parts at push (§4.3), stale parts next to a new plain file are ignored by push but still checksummed, and stale higher-numbered parts of an earlier chunked pull are read after the end of the new archive and ignored.
 - Monolithic components get one archive with a fixed name. Modules, packages and plugins get one archive per item, so adding or removing an item adds or removes one archive (several parts with chunking), plus, for a module, any plugin archives its contracts select.
 - Pull writes archives in phase order (§7.3). The order carries no meaning for push.
 - Every archive in the directory is a complete tar (§7.6), but a pull that exits 0 can still leave a partial bundle. A graceful cancellation (Ctrl+C, SIGTERM) exits 0 and the summary reports the pull as cancelled. A cancellation during the modules or packages download packs the items pulled so far, the interrupted one with partial content (§7.6); a cancellation while packing discards the archive being written and writes no further ones. A cancellation that hits a phase which turns listing errors into warnings (package versions, the automatic d8 CLI selection) is not even reported as such: the pull exits as successful and computes GOST checksums.
@@ -367,7 +370,7 @@ T is the host followed by the path.
 
 ### 8.3. Archive discovery
 
-- A directory argument contributes its top-level entries that are regular files, symbolic links excluded, and whose names end in `.tar` or match `^(.+)\.tar\.\d{4,}\.chunk$`; a directory without such an entry fails the push even when `--file` adds archives. A file argument and every `--file` MUST match the same patterns. The positional argument and `--file` follow symbolic links, so a link to a bundle directory works.
+- A bundle directory contributes top-level marked `.oci` directories and regular files whose names end in `.tar` or match `^(.+)\.tar\.\d{4,}\.chunk$`; a directory without such an entry fails the push even when `--file` adds archives. A single component argument or `--file` can also point to a marked `.oci` directory. Push loads its active layouts into the unified tree using the same index merge rules as archives (§8.5). The positional argument and `--file` follow symbolic links, so a link to a bundle directory works.
 - Every chunk name is replaced by its archive name, `<dir>/<name>.tar`, duplicate paths are dropped, and the list is sorted by path, byte-wise ([push/unpack.go](../internal/mirror/push/unpack.go), `unpackAllPackages`). Push fails when the list is empty.
 - File names are not interpreted beyond this and the legacy rule of §8.5.
 

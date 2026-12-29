@@ -40,6 +40,7 @@ type Options struct {
 	BundleDir string
 	// BundleChunkSize is the max size of bundle chunks in bytes (0 = no chunking).
 	BundleChunkSize int64
+	NoTar           bool
 	// DryRun previews the selection without writing a bundle. Metadata reads are allowed.
 	DryRun bool
 	// ProxyRegistry means the registry serves no catalog: auto-selection is

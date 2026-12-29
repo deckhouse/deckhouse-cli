@@ -695,18 +695,11 @@ func writeBundle(b *strings.Builder, bundle bundle.Stats) {
 	fmt.Fprintf(b, "%s   %s %s\n", bar(), cCount(fmt.Sprintf("%-*s", nameWidth, "TOTAL")), cTotalSz(fmt.Sprintf("%*s", sizeWidth, humanSize(bundle.TotalBytes))))
 }
 
-// physicalFileCount returns the number of files on disk: each chunked artifact
-// contributes its chunk count, each single-file artifact contributes one.
+// physicalFileCount includes individual chunks and files inside directory packages.
 func physicalFileCount(bundle bundle.Stats) int {
 	count := 0
-
 	for _, f := range bundle.Files {
-		if f.Chunks > 0 {
-			count += f.Chunks
-			continue
-		}
-
-		count++
+		count += max(1, f.DirectoryFiles, f.Chunks)
 	}
 
 	return count

@@ -80,7 +80,7 @@ In a dry-run these flags do no more than the table says:
 |---|---|
 | `--gost-digest` | no effect: `Puller.Execute` returns before `ComputeGOSTDigests` |
 | `--images-bundle-chunk-size` | validation only (§3.1): no archive is written |
-| `--force` | relaxes the bundle directory check only (§3.1) |
+| `--force`, `--resume` | relaxes the bundle directory check only (§3.1) |
 | `--skip-vex-images` | only the warning `The skip-vex-images flag was detected: Vulnerability scanning may not work correctly when this flag is used.` (`pull.Service.Pull` in [pull/pull.go](../internal/mirror/pull/pull.go)); the plan lists no VEX attestation anyway (§7.10) |
 
 `--no-pull-resume` has no effect in a dry-run. A dry-run never reads, resets or locks the working directory of an unfinished pull. The dry-run leaves cached blobs and `oci-layout` markers intact and skips [OCI archive selection](mirror-bundle-layout.md#72-working-directory). Local file errors report the affected path. Every other flag acts as in a real pull.

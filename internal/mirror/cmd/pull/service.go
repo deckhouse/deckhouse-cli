@@ -118,6 +118,8 @@ func (p *Puller) request() (*pull.Options, error) {
 		PluginFilter:       pluginFilter,
 		PluginBuiltins:     []string{"delivery-kit", "package"},
 		BundleDir:          p.opts.ImagesBundlePath,
+		ReuseFrom:          p.opts.ReuseFrom,
+		NoTar:              p.opts.NoTar,
 		BundleChunkSize:    p.opts.ImagesBundleChunkSizeGB * 1000 * 1000 * 1000,
 		Timeout:            p.opts.MirrorTimeout,
 		DryRun:             p.opts.DryRun,

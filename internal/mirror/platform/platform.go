@@ -63,6 +63,7 @@ type Options struct {
 	BundleDir string
 	// BundleChunkSize is the max size of bundle chunks in bytes (0 = no chunking)
 	BundleChunkSize int64
+	NoTar           bool
 	// IgnoreSuspend allows mirroring even if release channels are suspended
 	IgnoreSuspend bool
 	// SkipVexImages allows skipping VEX images

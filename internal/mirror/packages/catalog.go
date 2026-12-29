@@ -19,7 +19,6 @@ package packages
 import (
 	"context"
 	"fmt"
-	"io"
 	"path/filepath"
 	"strings"
 
@@ -118,11 +117,12 @@ func (svc *Service) PullPackageVersions(ctx context.Context) error {
 		return nil
 	}
 
-	return logger.Process("Pack package-versions.tar", func() error {
-		return archive.Bundle(ctx, svc.options.BundleDir, "package-versions.tar", svc.options.BundleChunkSize, func(w io.Writer) error {
-			return bundle.PackOCI(ctx, w, sources...)
-		})
-	})
+	if err := bundle.WriteOCI(ctx, logger, svc.options.BundleDir, "package-versions.tar", svc.options.BundleChunkSize, svc.options.NoTar,
+		sources...); err != nil {
+		return fmt.Errorf("write package versions bundle: %w", err)
+	}
+
+	return nil
 }
 
 // pullAllVersionImages pulls every release/version image for a single package

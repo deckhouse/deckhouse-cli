@@ -19,7 +19,6 @@ package installer
 import (
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
 	"path/filepath"
 	"time"
@@ -47,6 +46,7 @@ type Options struct {
 	BundleDir string
 	// BundleChunkSize is the max size of bundle chunks in bytes (0 = no chunking)
 	BundleChunkSize int64
+	NoTar           bool
 	// Timeout is the timeout for the installer access check
 	Timeout time.Duration
 	// DryRun previews the selection without writing a bundle. Metadata reads are allowed.
@@ -181,12 +181,9 @@ func (svc *Service) pullInstaller(ctx context.Context) error {
 
 	svc.pulledImages = image.CountManifests(svc.layout.AsList())
 
-	if err := logger.Process("Pack Deckhouse images into installer.tar", func() error {
-		return archive.Bundle(ctx, svc.options.BundleDir, "installer.tar", svc.options.BundleChunkSize, func(w io.Writer) error {
-			return bundle.PackOCI(ctx, w, archive.Source{Dir: svc.layout.workingDir})
-		})
-	}); err != nil {
-		return err
+	if err := bundle.WriteOCI(ctx, logger, svc.options.BundleDir, "installer.tar", svc.options.BundleChunkSize, svc.options.NoTar,
+		archive.Source{Dir: svc.layout.workingDir}); err != nil {
+		return fmt.Errorf("write installer bundle: %w", err)
 	}
 
 	return nil

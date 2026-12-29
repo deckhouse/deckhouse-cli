@@ -48,6 +48,7 @@ type Options struct {
 	BundleDir string
 	// BundleChunkSize is the max size of bundle chunks in bytes (0 = no chunking)
 	BundleChunkSize int64
+	NoTar           bool
 	// Timeout is the timeout for the modules access check
 	Timeout time.Duration
 	// DryRun previews the selection without writing a bundle. Metadata reads are allowed.

@@ -100,6 +100,9 @@ d8 CLI plugins that the mirrored modules need are selected **automatically** (se
 
 | Flag | Short | Description |
 |------|-------|-------------|
+| `--reuse-from <directory>` | | Reuse verified local blobs during a registry pull. See [completing a partial bundle](#completing-a-partial-bundle). |
+| `--pack-only <source>` | | Validate and archive a local bundle or one `.oci` component without contacting a registry. See [local packing](#local-packing). |
+| `--no-tar` | | Save each component in a `.oci` directory. Incompatible with chunking and `--gost-digest`. |
 | `--images-bundle-chunk-size` | `-c` | Split resulting bundle into chunks of at most N gigabytes (decimal GB = 1000³ bytes; default: 0 = no splitting). Chunk files are named `<name>.tar.NNNN.chunk` |
 | `--gost-digest` | | Calculate GOST R 34.11-2012 Streebog-256 digest for each downloaded `.tar` and `.chunk` (writes `.gostsum` files) |
 | `--force` | | Allow pulling into a non-empty bundle directory without clearing it or disabling resume. Pull may replace archives with the same name |
@@ -491,7 +494,16 @@ Additional configuration options are available through environment variables:
 
 ### Bundle Structure
 
-The pull command creates a bundle with the following structure:
+Use `--no-tar` to skip archive creation. Each component keeps its registry paths under its own directory, for example `module-code.oci/modules/code/`. The files are ready to inspect or copy without extraction. Keep the hidden `.d8-mirror` file in every component directory so that push can recognize it.
+
+```bash
+d8 mirror pull ./bundle --no-tar
+d8 mirror push ./bundle registry.example.com/deckhouse/ee
+```
+
+To push just one component, use `d8 mirror push --file ./bundle/security.oci registry.example.com/deckhouse/ee`. Keep `--tmp-dir` on the same filesystem as the bundle to let pull and push hard-link image blobs. If hard links are unavailable, the CLI copies the files. Use a fresh directory when switching formats because `--force` leaves other formats in place. It replaces matching managed component directories in full.
+
+By default, pull creates the following archives.
 
 ```
 <images-bundle-path>/
@@ -515,6 +527,34 @@ If `--gost-digest` is specified, a GOST R 34.11-2012 Streebog-256 `.gostsum` fil
 After a pull, `d8 mirror` prints a framed summary of what was pulled (platform, installer, security databases, modules, packages, the d8 CLI and its plugins) and the bundle size.
 
 When `--modules-path-suffix` moves modules off the default `modules/` and modules were actually pulled, the summary warns about the non-default modules path, highlighting it with a hint of the standard path so a non-standard layout is easy to spot. A default path, or a moved path that no module went through, produces no warning.
+
+### Completing a partial bundle
+
+Use `--reuse-from` to download missing layers and produce archives in one run. Pass a directory produced by `pull --no-tar` or one marked `.oci` component. Use a separate new or empty output directory.
+
+```bash
+d8 mirror pull --reuse-from ./bundle ./archives
+```
+
+Repeat the source, version and selection flags from the original pull to request the same components. The command resolves tags against the registry again, so unpinned versions may change. It checks local blobs against their SHA-256 names, reuses valid ones and downloads missing or damaged layers. It rebuilds and validates the selected layouts before packing. The input directory stays unchanged. Existing tar files cannot serve as a cache.
+
+Archive splitting and `--gost-digest` work as in a normal pull. Use `--no-tar` to write the completed bundle as directories instead. `--reuse-from` conflicts with `--pack-only`, `--dry-run` and `--force`.
+
+### Local packing
+
+`d8 mirror pull --pack-only <source> <output-directory>` creates one tar archive per component from a local `pull --no-tar` bundle without contacting a registry. Use a new or empty output directory. The source remains available for reuse.
+
+Before creating the first archive, `pull --pack-only` checks all selected components for required layouts, OCI metadata, indexes, manifests and the presence and size of referenced blobs. Empty layouts are valid. This structural check does not recompute layer digests. If validation fails, the error identifies the affected component and no archives are written.
+
+```bash
+d8 mirror pull ./bundle --no-tar
+d8 mirror pull --pack-only ./bundle ./archives
+d8 mirror push ./archives registry.example.com/deckhouse/ee
+```
+
+To pack a single component, pass its marked directory directly. For example, `d8 mirror pull --pack-only ./bundle/module-code.oci ./selected` creates `./selected/module-code.tar`. Packing a whole bundle also copies `deckhousereleases.yaml` when present. Existing tar files and chunks in the source are ignored.
+
+Use `--images-bundle-chunk-size N` (`-c N`, decimal GB) to split large archives or `--gost-digest` to generate checksums. Both flags can be combined. Other pull flags are rejected in this local mode.
 
 ---
 
@@ -552,7 +592,7 @@ d8 mirror push <registry> --file platform.tar --file module-foo.tar [flags]
 ### Arguments
 
 - `<registry>` - Target registry address, always the **last** positional argument (format: `registry-host[:port]/path`, e.g. `registry.corp.local:5000/deckhouse`). `http://`/`https://` prefixes are stripped; a bare registry root with no path is rejected; the repository path must be 2–255 characters.
-- `[images-bundle-path]` - **Optional** path to the bundle directory (or a single tar/chunked package) created by `d8 mirror pull`. May be omitted when packages are supplied via `--file`.
+- `[images-bundle-path]` - **Optional** path to the bundle directory (or a single .oci directory, tar or chunked package) created by `d8 mirror pull`. May be omitted when packages are supplied via `--file`.
 
 ### Flags
 
@@ -575,7 +615,7 @@ d8 mirror push <registry> --file platform.tar --file module-foo.tar [flags]
 
 | Flag | Description |
 |------|-------------|
-| `--file` | Path to a single tar or chunked package to push. May be repeated. Can replace the `[images-bundle-path]` argument or be combined with it |
+| `--file` | Path to a single .oci directory, tar or chunked package to push. May be repeated. Can replace the `[images-bundle-path]` argument or be combined with it |
 
 #### Other Options
 

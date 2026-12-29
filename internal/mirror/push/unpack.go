@@ -29,7 +29,7 @@ import (
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/bundle"
 )
 
-// unpackAllPackages unpacks all tar packages into the unified directory.
+// unpackAllPackages loads directory and tar packages into the unified directory.
 // All packages are unpacked to the same root - the structure inside each tar
 // should already have the correct paths.
 func (svc *Service) unpackAllPackages(ctx context.Context, dirPath string) error {
@@ -43,7 +43,7 @@ func (svc *Service) unpackAllPackages(ctx context.Context, dirPath string) error
 	// (which would redo work and overwrite files in the unified directory).
 	packages = slices.Compact(packages)
 
-	svc.userLogger.Infof("Found %d packages to unpack", len(packages))
+	svc.userLogger.Infof("Found %d packages to load", len(packages))
 
 	for _, pkgPath := range packages {
 		pkgName := packageNameFromPath(pkgPath)
@@ -66,6 +66,10 @@ func packageNameFromPath(pkgPath string) string {
 
 // unpackPackage unpacks a single package archive into the unified directory.
 func (svc *Service) unpackPackage(ctx context.Context, dirPath, pkgPath, pkgName string) error {
+	if bundle.IsDirectoryPackage(pkgPath) {
+		return svc.userLogger.Process("Load "+pkgName, func() error { return bundle.ImportDirectory(ctx, pkgPath, dirPath) })
+	}
+
 	return svc.userLogger.Process("Unpack "+pkgName, func() error {
 		pkg, err := archive.Open(pkgPath)
 		if err != nil {

@@ -28,6 +28,8 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/spf13/cobra"
+
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/bundle"
 )
 
 func (o *options) parseAndValidateParameters(_ *cobra.Command, args []string) error {
@@ -133,6 +135,11 @@ func (o *options) collectBundlePathPackages(arg string) error {
 		return fmt.Errorf("could not read images bundle: %w", err)
 	}
 
+	if s.IsDir() && bundle.IsDirectoryPackage(o.ImagesBundlePath) {
+		o.Packages = append(o.Packages, o.ImagesBundlePath)
+		return nil
+	}
+
 	if s.IsDir() {
 		dirEntries, err := os.ReadDir(o.ImagesBundlePath)
 		if err != nil {
@@ -140,10 +147,10 @@ func (o *options) collectBundlePathPackages(arg string) error {
 		}
 
 		dirEntries = slices.DeleteFunc(dirEntries, func(item os.DirEntry) bool {
-			// Only regular files can be packages. A directory whose name happens
-			// to match (e.g. a folder literally named "platform.tar") would later
-			// be handed to the pusher as an archive path and fail with a confusing
-			// unpack error, so skip anything that is not a regular file.
+			if item.IsDir() {
+				return !bundle.IsDirectoryPackage(filepath.Join(o.ImagesBundlePath, item.Name()))
+			}
+
 			return !item.Type().IsRegular() || !isPackageFile(item.Name())
 		})
 		if len(dirEntries) == 0 {
@@ -183,6 +190,11 @@ func (o *options) collectFilesPackages() error {
 		}
 
 		if s.IsDir() {
+			if bundle.IsDirectoryPackage(path) {
+				o.Packages = append(o.Packages, path)
+				continue
+			}
+
 			return fmt.Errorf("--file entry %q is a directory, expected a tar or chunked package", path)
 		}
 

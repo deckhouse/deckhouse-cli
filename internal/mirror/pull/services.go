@@ -57,6 +57,7 @@ func (svc *Service) newPlatform() *platform.Service {
 		TargetTag:         svc.targetTag,
 		IncludeConstraint: svc.options.PlatformConstraint,
 		BundleDir:         svc.options.BundleDir,
+		NoTar:             svc.options.NoTar,
 		BundleChunkSize:   svc.options.BundleChunkSize,
 		IgnoreSuspend:     svc.options.IgnoreSuspend,
 		SkipVexImages:     svc.options.SkipVexImages,
@@ -70,6 +71,7 @@ func (svc *Service) newInstaller() *installer.Service {
 	return installer.NewService(svc.registry, svc.workingDir, &installer.Options{
 		TargetTag:       svc.options.InstallerTag,
 		BundleDir:       svc.options.BundleDir,
+		NoTar:           svc.options.NoTar,
 		BundleChunkSize: svc.options.BundleChunkSize,
 		Timeout:         svc.options.Timeout,
 		DryRun:          svc.options.DryRun,
@@ -79,6 +81,7 @@ func (svc *Service) newInstaller() *installer.Service {
 func (svc *Service) newSecurity() *security.Service {
 	return security.NewService(svc.registry, svc.workingDir, &security.Options{
 		BundleDir:       svc.options.BundleDir,
+		NoTar:           svc.options.NoTar,
 		BundleChunkSize: svc.options.BundleChunkSize,
 		Timeout:         svc.options.Timeout,
 		DryRun:          svc.options.DryRun,
@@ -91,6 +94,7 @@ func (svc *Service) newModules() *modules.Service {
 		OnlyExtraImages: svc.options.OnlyExtraImages,
 		SkipVexImages:   svc.options.SkipVexImages,
 		BundleDir:       svc.options.BundleDir,
+		NoTar:           svc.options.NoTar,
 		BundleChunkSize: svc.options.BundleChunkSize,
 		Timeout:         svc.options.Timeout,
 		DryRun:          svc.options.DryRun,
@@ -104,6 +108,7 @@ func (svc *Service) newPackages() *packages.Service {
 		OnlyExtraImages: svc.options.OnlyExtraImages,
 		SkipVexImages:   svc.options.SkipVexImages,
 		BundleDir:       svc.options.BundleDir,
+		NoTar:           svc.options.NoTar,
 		BundleChunkSize: svc.options.BundleChunkSize,
 		Timeout:         svc.options.Timeout,
 		DryRun:          svc.options.DryRun,
@@ -117,6 +122,7 @@ func (svc *Service) newDist() *dist.Service {
 		Filter:          svc.options.PluginFilter,
 		Builtins:        builtinsSet(svc.options.PluginBuiltins),
 		BundleDir:       svc.options.BundleDir,
+		NoTar:           svc.options.NoTar,
 		BundleChunkSize: svc.options.BundleChunkSize,
 		DryRun:          svc.options.DryRun,
 		ProxyRegistry:   svc.options.ProxyRegistry,

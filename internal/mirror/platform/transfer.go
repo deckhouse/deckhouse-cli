@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 
 	pkgerrors "github.com/pkg/errors"
 
@@ -122,12 +121,9 @@ func (svc *Service) pullDeckhousePlatform(ctx context.Context, tagsToMirror []st
 
 	svc.pulledImages = image.CountManifests(svc.layout.AsList())
 
-	if err := logger.Process("Pack Deckhouse images into platform.tar", func() error {
-		return archive.Bundle(ctx, svc.options.BundleDir, "platform.tar", svc.options.BundleChunkSize, func(w io.Writer) error {
-			return bundle.PackOCI(ctx, w, archive.Source{Dir: svc.layout.workingDir})
-		})
-	}); err != nil {
-		return err
+	if err := bundle.WriteOCI(ctx, logger, svc.options.BundleDir, "platform.tar", svc.options.BundleChunkSize, svc.options.NoTar,
+		archive.Source{Dir: svc.layout.workingDir}); err != nil {
+		return fmt.Errorf("write platform bundle: %w", err)
 	}
 
 	return nil

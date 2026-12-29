@@ -27,6 +27,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/spf13/cobra"
 
+	"github.com/deckhouse/deckhouse-cli/internal/mirror/archive"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/bundle"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/cmd/pull/errdetect"
 	"github.com/deckhouse/deckhouse-cli/internal/mirror/cmd/summaryui"
@@ -45,6 +46,9 @@ const pullLong = `Download Deckhouse Kubernetes Platform distribution to the loc
 This command downloads the Deckhouse Kubernetes Platform distribution bundle 
 containing specific platform releases and it's modules, 
 to be pushed into the air-gapped container registry at a later time.
+
+Use --pack-only <source> to validate and archive an existing local bundle without downloading images.
+For example, d8 mirror pull --pack-only ./bundle ./archives
 
 For more information on how to use it, consult the docs at 
 https://deckhouse.io/products/kubernetes-platform/documentation/latest/installing/#manual-loading-of-dkp-images-and-vulnerability-db-into-a-private-registry
@@ -172,7 +176,28 @@ func (o *options) newPuller() *Puller {
 	return &Puller{opts: o, logger: setupLogger()}
 }
 
+func (p *Puller) packOnly(ctx context.Context) error {
+	output := p.opts.ImagesBundlePath
+
+	chunkSize := p.opts.ImagesBundleChunkSizeGB * 1_000_000_000
+	if err := bundle.PackDirectory(ctx, p.logger, p.opts.PackOnlySource, output, chunkSize); err != nil {
+		return fmt.Errorf("pack bundle: %w", err)
+	}
+
+	if p.opts.DoGOSTDigest {
+		if err := archive.ComputeGOSTDigests(output); err != nil {
+			return fmt.Errorf("compute GOST digests: %w", err)
+		}
+	}
+
+	return nil
+}
+
 func (p *Puller) Execute(ctx context.Context) error {
+	if p.opts.PackOnlySource != "" {
+		return p.packOnly(ctx)
+	}
+
 	configureSummaryColor()
 
 	// Where modules are read from; honors --modules-path-suffix. Shared by the

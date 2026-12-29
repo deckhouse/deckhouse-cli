@@ -19,7 +19,6 @@ package dist
 import (
 	"context"
 	"fmt"
-	"io"
 	"path/filepath"
 
 	"github.com/google/go-containerregistry/pkg/v1/layout"
@@ -153,16 +152,14 @@ func (svc *Service) resolveCLITag(ctx context.Context) (versionTag, string, erro
 }
 
 func (svc *Service) packCLI(ctx context.Context) error {
-	return svc.userLogger.Process("Pack "+cliBundleName, func() error {
-		// The tar prefix places the layout at deckhouse-cli inside the bundle -
-		// the path mirror push uploads verbatim and the registry-packages-proxy
-		// expects on the target side.
-		cliDir := filepath.Join(svc.workingDir, internal.D8CLISegment)
+	cliDir := filepath.Join(svc.workingDir, internal.D8CLISegment)
 
-		return archive.Bundle(ctx, svc.options.BundleDir, cliBundleName, svc.options.BundleChunkSize, func(w io.Writer) error {
-			return bundle.PackOCI(ctx, w, archive.Source{Dir: cliDir, Prefix: internal.D8CLISegment})
-		})
-	})
+	if err := bundle.WriteOCI(ctx, svc.userLogger, svc.options.BundleDir, cliBundleName, svc.options.BundleChunkSize, svc.options.NoTar,
+		archive.Source{Dir: cliDir, Prefix: internal.D8CLISegment}); err != nil {
+		return fmt.Errorf("write CLI bundle: %w", err)
+	}
+
+	return nil
 }
 
 func (svc *Service) layoutForCLI() (*regimage.ImageLayout, error) {

@@ -588,6 +588,7 @@ func TestAddFlags(t *testing.T) {
 		"images-bundle-chunk-size",
 		"gost-digest",
 		"force",
+		"resume",
 		"no-pull-resume",
 		"no-platform",
 		"no-security-db",
@@ -602,6 +603,19 @@ func TestAddFlags(t *testing.T) {
 		flag := flags.Lookup(flagName)
 		assert.NotNil(t, flag, "Flag %s should be present", flagName)
 	}
+}
+
+func TestResumeAlias(t *testing.T) {
+	o := newOptions()
+	flags := (&cobra.Command{}).Flags()
+	o.addFlags(flags)
+
+	assert.NoError(t, flags.Parse([]string{"--resume"}))
+	assert.True(t, o.ForcePull)
+	assert.False(t, o.NoPullResume)
+
+	assert.NoError(t, flags.Parse([]string{"--force", "--resume=false"}))
+	assert.False(t, o.ForcePull)
 }
 
 func TestEnterpriseEditionRepo(t *testing.T) {

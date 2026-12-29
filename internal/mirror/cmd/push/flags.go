@@ -69,7 +69,7 @@ func (o *options) addFlags(flagSet *pflag.FlagSet) {
 		&o.Files,
 		"file",
 		nil,
-		"`Path` to a tar or chunked package to push. May be repeated to push multiple packages. Can be used instead of the bundle directory argument or combined with it.",
+		"`Path` to a .oci directory, tar or chunked package to push. May be repeated to push multiple packages. Can be used instead of the bundle directory argument or combined with it.",
 	)
 }
 

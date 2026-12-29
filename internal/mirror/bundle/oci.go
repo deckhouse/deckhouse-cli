@@ -104,7 +104,7 @@ func layoutFiles(ctx context.Context, src archive.Source) ([]string, error) {
 
 		files = append(files, path, indexPath)
 
-		blobs, err := referencedBlobs(ctx, root, index.Manifests)
+		blobs, err := referencedBlobs(ctx, root, index.Manifests, false)
 		if err != nil {
 			return err
 		}
@@ -129,8 +129,8 @@ func layoutFiles(ctx context.Context, src archive.Source) ([]string, error) {
 }
 
 // Follow nested image indexes once per digest. Shared layers need one tar entry.
-func referencedBlobs(ctx context.Context, root string, pending []v1.Descriptor) (map[string]bool, error) {
-	files := make(map[string]bool)
+func referencedBlobs(ctx context.Context, root string, pending []v1.Descriptor, validate bool) (map[string]int64, error) {
+	files := make(map[string]int64)
 
 	for len(pending) > 0 {
 		if err := ctx.Err(); err != nil {
@@ -141,13 +141,21 @@ func referencedBlobs(ctx context.Context, root string, pending []v1.Descriptor) 
 		pending = pending[1:]
 
 		path := filepath.Join(root, "blobs", desc.Digest.Algorithm, desc.Digest.Hex)
-		if files[path] {
+		if prior, ok := files[path]; ok {
+			if validate && prior != desc.Size {
+				return nil, fmt.Errorf("conflicting sizes for %s", path)
+			}
+
 			continue
 		}
 
-		files[path] = true
+		files[path] = desc.Size
 
 		if !desc.MediaType.IsIndex() && !desc.MediaType.IsImage() {
+			if validate {
+				return nil, fmt.Errorf("unexpected manifest media type %q for %s", desc.MediaType, path)
+			}
+
 			continue
 		}
 
@@ -157,12 +165,17 @@ func referencedBlobs(ctx context.Context, root string, pending []v1.Descriptor) 
 		}
 
 		var doc struct {
-			Manifests []v1.Descriptor `json:"manifests"`
-			Config    v1.Descriptor   `json:"config"`
-			Layers    []v1.Descriptor `json:"layers"`
+			SchemaVersion int64           `json:"schemaVersion"`
+			Manifests     []v1.Descriptor `json:"manifests"`
+			Config        v1.Descriptor   `json:"config"`
+			Layers        []v1.Descriptor `json:"layers"`
 		}
 		if err := json.Unmarshal(raw, &doc); err != nil {
 			return nil, fmt.Errorf("parse %s: %w", path, err)
+		}
+
+		if validate && doc.SchemaVersion != 2 {
+			return nil, fmt.Errorf("invalid schemaVersion %d in %s", doc.SchemaVersion, path)
 		}
 
 		if desc.MediaType.IsIndex() {
@@ -170,7 +183,12 @@ func referencedBlobs(ctx context.Context, root string, pending []v1.Descriptor) 
 		} else {
 			// Configs and layers are leaves, even when their payload is JSON.
 			for _, blob := range append(doc.Layers, doc.Config) {
-				files[filepath.Join(root, "blobs", blob.Digest.Algorithm, blob.Digest.Hex)] = true
+				leaf := filepath.Join(root, "blobs", blob.Digest.Algorithm, blob.Digest.Hex)
+				if prior, ok := files[leaf]; validate && ok && prior != blob.Size {
+					return nil, fmt.Errorf("conflicting sizes for %s", leaf)
+				}
+
+				files[leaf] = blob.Size
 			}
 		}
 	}

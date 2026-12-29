@@ -73,8 +73,10 @@ type Options struct {
 	DeckhouseCLITag string
 	// BundleDir is the directory to store the bundle
 	BundleDir string
+	ReuseFrom string
 	// BundleChunkSize is the max size of bundle chunks in bytes (0 = no chunking)
 	BundleChunkSize int64
+	NoTar           bool
 	// SkipVexImages allows skipping VEX images
 	SkipVexImages bool
 	// Timeout is the timeout for the pull operation
