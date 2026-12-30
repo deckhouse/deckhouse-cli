@@ -17,6 +17,7 @@ limitations under the License.
 package commands
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -112,14 +113,9 @@ func buildCobraCommands(nodes map[string]*commandNode, pathPrefix []string) []*c
 			SilenceErrors:      true,
 			SilenceUsage:       true,
 			DisableFlagParsing: true,
-			Run: func(path []string) func(*cobra.Command, []string) {
-				return func(_ *cobra.Command, args []string) {
-					fullArgs := make([]string, 0, len(path)+len(args))
-					fullArgs = append(fullArgs, path...)
-					fullArgs = append(fullArgs, args...)
-					runStronghold(fullArgs)
-				}
-			}(vaultPath),
+			RunE: func(_ *cobra.Command, args []string) error {
+				return runStronghold(slices.Concat(vaultPath, args))
+			},
 		}
 
 		if len(node.children) > 0 {

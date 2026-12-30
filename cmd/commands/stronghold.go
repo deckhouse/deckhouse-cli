@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/deckhouse/deckhouse-cli/internal/strongholddiscovery"
+	"github.com/deckhouse/deckhouse-cli/pkg/diagnostic"
 )
 
 func NewStrongholdCommand() *cobra.Command {
@@ -30,8 +31,8 @@ func NewStrongholdCommand() *cobra.Command {
 		SilenceErrors:      true,
 		SilenceUsage:       true,
 		DisableFlagParsing: true,
-		Run: func(_ *cobra.Command, args []string) {
-			runStronghold(args)
+		RunE: func(_ *cobra.Command, args []string) error {
+			return runStronghold(args)
 		},
 	}
 
@@ -42,7 +43,12 @@ func NewStrongholdCommand() *cobra.Command {
 	return strongholdCmd
 }
 
-func runStronghold(args []string) {
+func runStronghold(args []string) error {
 	strongholddiscovery.ApplyFromCluster()
-	vaultcommand.Run(args)
+
+	if code := vaultcommand.Run(args); code != 0 {
+		return diagnostic.SilentExit(code)
+	}
+
+	return nil
 }

@@ -17,9 +17,13 @@ limitations under the License.
 package main
 
 import (
+	"flag"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -31,6 +35,65 @@ import (
 
 	"github.com/deckhouse/deckhouse-cli/internal/plugins/flags"
 )
+
+func TestStrongholdExitCode(t *testing.T) {
+	// Run the actual CLI in a child process so we can observe os.Exit.
+	if os.Getenv("D8_TEST_STRONGHOLD") == "1" {
+		os.Args = append([]string{"d8", "stronghold"}, flag.Args()...)
+		execute()
+		return
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch strings.TrimSuffix(r.URL.Path, "/") {
+		case "/v1/auth/token/lookup-self":
+			w.WriteHeader(http.StatusForbidden)
+		case "/v1/secret/data/x", "/v1/secret/metadata":
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		case "/v1/secret/ok":
+			_, _ = io.WriteString(w, `{"data":{"key":"test-value"}}`)
+			return
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+		_, _ = io.WriteString(w, `{"errors":["request denied"]}`)
+	}))
+	defer server.Close()
+
+	for _, tt := range []struct {
+		args   []string
+		code   int
+		output string
+	}{
+		{[]string{"token", "lookup"}, 2, "Code: 403"},
+		{[]string{"read", "secret/data/x"}, 2, "Code: 405"},
+		{[]string{"list", "secret/metadata/"}, 2, "Code: 405"},
+		{[]string{"read"}, 1, "Not enough arguments"},
+		{[]string{"-format=invalid"}, 1, "Invalid output format"},
+		{[]string{"read", "secret/ok"}, 0, "test-value"},
+	} {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			home := t.TempDir()
+			args := append([]string{"-test.run=^TestStrongholdExitCode$", "--"}, tt.args...)
+			cmd := exec.CommandContext(t.Context(), os.Args[0], args...)
+			cmd.Env = []string{
+				"D8_TEST_STRONGHOLD=1",
+				"HOME=" + home,
+				flags.EnvPluginsDir + "=" + home,
+				"STRONGHOLD_ADDR=" + server.URL,
+				"STRONGHOLD_TOKEN=test-token",
+				"STRONGHOLD_SKIP_VERIFY=false",
+			}
+			out, err := cmd.CombinedOutput()
+			require.NotNil(t, cmd.ProcessState, "starting d8: %v", err)
+			require.Equal(t, tt.code, cmd.ProcessState.ExitCode(), "%s", out)
+			assert.Equal(t, 1, strings.Count(string(out), tt.output), "%s", out)
+			assert.NotContains(t, string(out), "Error executing command:")
+		})
+	}
+}
 
 // TestNewRootCommand_WritesNothingToStdout is the regression test for the
 // v0.22.9 fix (commit cf9b345, ticket 503982, 12 Nov 2025).

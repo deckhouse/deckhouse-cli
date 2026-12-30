@@ -16,6 +16,14 @@ limitations under the License.
 
 package diagnostic
 
+import "fmt"
+
+// SilentExit carries a nonzero exit code from a CLI that handles its own output.
+type SilentExit int
+
+func (e SilentExit) Error() string { return fmt.Sprintf("exit status %d", e) }
+func (e SilentExit) ExitCode() int { return int(e) }
+
 // Message is a complete user-facing error that needs no CLI prefix.
 type Message string
 

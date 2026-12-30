@@ -298,8 +298,9 @@ func (r *RootCommand) Execute() error {
 			return err
 		}
 
-		common.ShutdownTelemetry(ctx, 1)
-		graceful.Terminate(ctx, err, 1)
+		code := commandExitCode(err)
+		common.ShutdownTelemetry(ctx, code)
+		graceful.Terminate(ctx, err, code)
 
 		return err
 	}
@@ -310,6 +311,15 @@ func (r *RootCommand) Execute() error {
 	return nil
 }
 
+func commandExitCode(err error) int {
+	var coder interface{ ExitCode() int }
+	if errors.As(err, &coder) {
+		return coder.ExitCode()
+	}
+
+	return 1
+}
+
 func execute() {
 	rootCmd := NewRootCommand()
 	if err := rootCmd.Execute(); err != nil {
@@ -317,9 +327,12 @@ func execute() {
 		var (
 			helpErr *diagnostic.HelpfulError
 			message diagnostic.Message
+			silent  diagnostic.SilentExit
 		)
 
 		switch {
+		case errors.As(err, &silent):
+			// The embedded CLI has already handled its output.
 		case errors.As(err, &helpErr):
 			fmt.Fprint(os.Stderr, helpErr.Format())
 		case errors.As(err, &message):
@@ -328,15 +341,6 @@ func execute() {
 			fmt.Fprintf(os.Stderr, "Error executing command: %v\n", err)
 		}
 
-		// Commands may attach an htpasswd-style exit code via an ExitCode()
-		// method (see internal/tools/htpasswd); everything else exits 1.
-		exitCode := 1
-
-		var coder interface{ ExitCode() int }
-		if errors.As(err, &coder) {
-			exitCode = coder.ExitCode()
-		}
-
-		os.Exit(exitCode)
+		os.Exit(commandExitCode(err))
 	}
 }
