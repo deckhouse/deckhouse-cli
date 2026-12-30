@@ -14,22 +14,26 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package apiclient queries the Deckhouse controller runtime API: probes, metrics,
-// pprof, queues, scheduler, requirements and packages. Pod configuration determines
-// whether requests use the Pod's protected HTTPS port or the Kubernetes pods/proxy subresource.
-//
-// The controller of deckhouse main at 8010976436 does not serve /api/v1/packages
-// over HTTP yet, so there those routes answer 404.
+// Package apiclient queries the Deckhouse controller runtime API.
+// Public routes use HTTPS or pods/proxy. Packages use the private Unix socket via pods/exec.
 package apiclient
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"sigs.k8s.io/yaml"
+
+	"github.com/deckhouse/deckhouse-cli/internal/converge"
+	"github.com/deckhouse/deckhouse-cli/internal/hookqueue"
+	"github.com/deckhouse/deckhouse-cli/internal/packages"
+	"github.com/deckhouse/deckhouse-cli/internal/scheduler"
 )
 
 // APIPrefix is where the controller mounts the versioned API (apiPrefix in
@@ -133,32 +137,102 @@ func (c *Client) Pprof(ctx context.Context, name string, query url.Values) ([]by
 	return c.get(ctx, "/debug/pprof/"+url.PathEscape(name), query)
 }
 
-// Queues returns the task queues: GET /api/v1/queues/dump. A non-empty pkg narrows
-// the dump to the queues of that package; the controller treats an unknown package,
-// which selects no queue, as every queue.
-func (c *Client) Queues(ctx context.Context, pkg string) (*QueuesDump, error) {
-	dump := new(QueuesDump)
-	if _, err := c.getJSON(ctx, APIPrefix+"/queues/dump", nameQuery(pkg), dump); err != nil {
-		return nil, err
+// Converge returns the current convergence of global hooks and modules.
+func (c *Client) Converge(ctx context.Context) (*converge.Snapshot, error) {
+	snapshot, _, err := c.readConverge(ctx, OutputJSON)
+
+	return snapshot, err
+}
+
+// ConvergeRaw preserves the controller's encoding and any additional fields.
+func (c *Client) ConvergeRaw(ctx context.Context, format string) ([]byte, error) {
+	_, body, err := c.readConverge(ctx, format)
+
+	return body, err
+}
+
+func (c *Client) readConverge(ctx context.Context, format string) (*converge.Snapshot, []byte, error) {
+	const path = APIPrefix + "/converge"
+
+	// An explicit false is valid even when no pending packages are listed.
+	var response struct {
+		converge.Snapshot
+		Converged *bool `json:"converged"`
 	}
 
-	return dump, nil
+	body, err := c.readDump(ctx, path, nil, format, &response)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if response.Converged == nil {
+		return nil, nil, fmt.Errorf("decode %s: missing or null converged field", path)
+	}
+
+	response.Snapshot.Converged = *response.Converged
+
+	return &response.Snapshot, body, nil
+}
+
+// Queues returns hook queues for one package or, with an empty name, for all packages.
+func (c *Client) Queues(ctx context.Context, pkg string) (*hookqueue.Snapshot, error) {
+	snapshot, _, err := c.readQueues(ctx, pkg, OutputJSON)
+
+	return snapshot, err
+}
+
+// QueuesRaw preserves the controller's encoding, counters and additional fields.
+func (c *Client) QueuesRaw(ctx context.Context, format string) ([]byte, error) {
+	_, body, err := c.readQueues(ctx, "", format)
+
+	return body, err
+}
+
+func (c *Client) readQueues(ctx context.Context, pkg, format string) (*hookqueue.Snapshot, []byte, error) {
+	const path = APIPrefix + "/queues/dump"
+
+	var snapshot hookqueue.Snapshot
+
+	body, err := c.readDump(ctx, path, nameQuery(pkg), format, &snapshot)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if snapshot.Lanes == nil {
+		return nil, nil, fmt.Errorf("decode %s: missing or null lanes field", path)
+	}
+
+	for owner, queues := range snapshot.Lanes {
+		for name, q := range queues {
+			if q.Waiting.Count < len(q.Waiting.Items) {
+				return nil, nil, fmt.Errorf("decode %s: waiting.count smaller than waiting.items for %s/%s", path, owner, name)
+			}
+		}
+	}
+
+	return &snapshot, body, nil
 }
 
 // Scheduler returns the scheduler state of every package: GET /api/v1/scheduler/dump.
-func (c *Client) Scheduler(ctx context.Context) (*SchedulerDump, error) {
-	dump := new(SchedulerDump)
-	if _, err := c.getJSON(ctx, APIPrefix+"/scheduler/dump", nil, dump); err != nil {
+func (c *Client) Scheduler(ctx context.Context) (*scheduler.Snapshot, error) {
+	const path = APIPrefix + "/scheduler/dump"
+
+	var snapshot scheduler.Snapshot
+	if _, err := c.getJSON(ctx, path, nil, &snapshot); err != nil {
 		return nil, err
 	}
 
-	return dump, nil
+	if snapshot.Nodes == nil {
+		return nil, fmt.Errorf("decode %s: missing or null nodes field", path)
+	}
+
+	return &snapshot, nil
 }
 
 // SchedulerNode returns the scheduler state of one package, ErrUnknownPackage for
 // an unknown one: GET /api/v1/scheduler/dump?name=.
-func (c *Client) SchedulerNode(ctx context.Context, pkg string) (*SchedulerNode, error) {
-	node := new(SchedulerNode)
+func (c *Client) SchedulerNode(ctx context.Context, pkg string) (*scheduler.Node, error) {
+	node := new(scheduler.Node)
 
 	found, err := c.getJSON(ctx, APIPrefix+"/scheduler/dump", nameQuery(pkg), node)
 	if err != nil {
@@ -183,31 +257,60 @@ func (c *Client) Requirements(ctx context.Context) (RequirementsDump, error) {
 	return dump, nil
 }
 
-// Packages returns every application and module: GET /api/v1/packages/dump.
-func (c *Client) Packages(ctx context.Context) (*PackagesDump, error) {
-	dump := new(PackagesDump)
-	if _, err := c.getJSON(ctx, APIPrefix+"/packages/dump", nil, dump); err != nil {
+// Packages returns the application and module diagnostics for the text view.
+func (c *Client) Packages(ctx context.Context) (*packages.Snapshot, error) {
+	const path = packagesPrefix + "dump"
+
+	var dump packages.Snapshot
+
+	if _, err := c.getJSON(ctx, path, nil, &dump); err != nil {
 		return nil, err
 	}
 
-	return dump, nil
+	if dump.Apps == nil || dump.Modules == nil {
+		return nil, fmt.Errorf("decode %s: missing or null apps or modules", path)
+	}
+
+	for _, group := range []map[string]packages.Package{dump.Apps, dump.Modules} {
+		for name, pkg := range group {
+			if pkg.Report == nil {
+				return nil, fmt.Errorf("decode %s: missing report for package %q", path, name)
+			}
+		}
+	}
+
+	return &dump, nil
 }
 
-// Package returns one package, ErrUnknownPackage when there is none with that
-// name: GET /api/v1/packages/dump?name=.
-func (c *Client) Package(ctx context.Context, name string) (*NamedPackage, error) {
-	pkg := new(NamedPackage)
-
-	found, err := c.getJSON(ctx, APIPrefix+"/packages/dump", nameQuery(name), pkg)
-	if err != nil {
+// Package returns one controller report, including packages without an active revision.
+func (c *Client) Package(ctx context.Context, name string) (*packages.Package, error) {
+	var pkg packages.Package
+	if err := c.readPackage(ctx, name, &pkg); err != nil {
 		return nil, err
+	}
+
+	if pkg.Report == nil {
+		return nil, fmt.Errorf("decode %s: missing report for package %q", packagesPrefix+"dump", name)
+	}
+
+	return &pkg, nil
+}
+
+func (c *Client) readPackage(ctx context.Context, name string, out any) error {
+	if name == "" {
+		return errors.New("package name is required")
+	}
+
+	found, err := c.getJSON(ctx, packagesPrefix+"dump", nameQuery(name), out)
+	if err != nil {
+		return err
 	}
 
 	if !found {
-		return nil, fmt.Errorf("package %q: %w", name, ErrUnknownPackage)
+		return fmt.Errorf("package %q: %w", name, ErrUnknownPackage)
 	}
 
-	return pkg, nil
+	return nil
 }
 
 // Global returns the global module, ErrGlobalNotLoaded before the runtime has
@@ -215,7 +318,7 @@ func (c *Client) Package(ctx context.Context, name string) (*NamedPackage, error
 func (c *Client) Global(ctx context.Context) (*GlobalModule, error) {
 	global := new(GlobalModule)
 
-	found, err := c.getJSON(ctx, APIPrefix+"/packages/global/dump", nil, global)
+	found, err := c.getJSON(ctx, packagesPrefix+"global/dump", nil, global)
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +334,7 @@ func (c *Client) Global(ctx context.Context) (*GlobalModule, error) {
 // GET /api/v1/packages/render/{name}. A package without a chart is a 400, a
 // render failure a 500, and so is an unknown package ("render failed: no package found").
 func (c *Client) Render(ctx context.Context, name string) (string, error) {
-	body, err := c.get(ctx, APIPrefix+"/packages/render/"+url.PathEscape(name), nil)
+	body, err := c.get(ctx, packagesPrefix+"render/"+url.PathEscape(name), nil)
 
 	return string(body), err
 }
@@ -240,11 +343,15 @@ func (c *Client) Render(ctx context.Context, name string) (string, error) {
 // GET /api/v1/packages/snapshots/{name}.
 func (c *Client) Snapshots(ctx context.Context, name string) (Snapshots, error) {
 	var snapshots Snapshots
-	if _, err := c.getJSON(ctx, APIPrefix+"/packages/snapshots/"+url.PathEscape(name), nil, &snapshots); err != nil {
+	if _, err := c.getJSON(ctx, snapshotsPath(name), nil, &snapshots); err != nil {
 		return nil, err
 	}
 
 	return snapshots, nil
+}
+
+func snapshotsPath(name string) string {
+	return packagesPrefix + "snapshots/" + url.PathEscape(name)
 }
 
 // get returns the body of a 2xx answer and a StatusError for any other.
@@ -259,6 +366,26 @@ func (c *Client) get(ctx context.Context, path string, query url.Values) ([]byte
 	}
 
 	return resp.Body, nil
+}
+
+// readDump decodes a typed snapshot while keeping the original document for scripts.
+func (c *Client) readDump(ctx context.Context, path string, query url.Values, format string, out any) ([]byte, error) {
+	body, err := c.get(ctx, path, withOutput(query, format))
+	if err != nil {
+		return nil, err
+	}
+
+	if format == OutputYAML {
+		err = yaml.Unmarshal(body, out)
+	} else {
+		err = json.Unmarshal(body, out)
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("decode %s: %w", path, err)
+	}
+
+	return body, nil
 }
 
 // getJSON asks for JSON and decodes it into out. It reports false, leaving out

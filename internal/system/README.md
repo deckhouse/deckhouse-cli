@@ -17,6 +17,7 @@ It is aimed at cluster administrators and SREs operating a live DKP installation
 - [Modules: `module`](#modules-module)
 - [Packages: `package`](#packages-package)
 - [DKP licensing](#dkp-licensing)
+- [Module convergence](#module-convergence)
 - [Queues: `queue`](#queues-queue)
 - [Logs: `logs`](#logs-logs)
 - [Debug archive: `collect-debug-info`](#debug-archive-collect-debug-info)
@@ -54,9 +55,10 @@ d8 system  (aliases: s, p, platform)
 │   ├── add (-f FILE | JWT)             Install a license key
 │   ├── nodes                           Show node allocation
 │   └── remove NAME                     Delete a ClusterLicense
+├── converge                            Show the Module v2 convergence tree (optionally watch)
 ├── queue                               Dump the controller reconciliation queues
 │   ├── list                            Dump all queues (optionally watch)
-│   └── main                            Dump the main queue
+│   └── main                            Dump the main queue on classic clusters
 ├── logs                                Stream deckhouse-controller logs
 ├── collect-debug-info                  Save a gzipped debug archive
 │   └── virtualization                  Save a d8-virtualization-only debug tarball
@@ -91,15 +93,17 @@ Before any subcommand runs, `d8 system` validates that `--kubeconfig` points at 
 
 ## How `d8 system` reaches the cluster
 
-Commands in this subtree use one of four access paths. Knowing which a command uses explains its prerequisites and its failure modes.
+Commands in this subtree use one of five access paths. Knowing which a command uses explains its prerequisites and its failure modes.
 
 1. **Direct Kubernetes API.** The command reads or writes a specific resource through the API server using your kubeconfig credentials. Used by `get`/`edit` (Secrets in `kube-system`), `module enable`/`disable`/`maintenance` (`ModuleConfig`), `module approve`/`apply-now` (`ModuleRelease`), and `package scan` (`PackageRepositoryOperation`). Requires the corresponding RBAC (get/patch/create on those resources).
 
-2. **Exec into the Deckhouse leader pod.** The command shells into the running controller and either curls the controller's internal self-API through its Unix socket, `curl --unix-socket <socket> http://localhost/...` (`module list`/`values`/`snapshots`, `queue list`/`main`), or runs a battery of diagnostic commands (`collect-debug-info`). The socket path is the `DEBUG_UNIX_SOCKET` variable of the container: `/tmp/shell-operator-debug.socket` in the Deckhouse Deployment, or `/var/run/shell-operator/debug.socket` when the variable is not set, as in the initial bootstrap Pod. The socket answers without TLS and authentication whether the controller API is protected (`enableProtectedControllerAPI`) or not. The leader pod is located in namespace `d8-system` by the label selector `app=deckhouse,leader=true`, container `deckhouse`. This path needs RBAC to `create pods/exec` in `d8-system`, and the relevant tools (`curl`, `kubectl`, `deckhouse-controller`, ...) must exist inside that container. If no leader pod is present the command fails with `no pods deckhouse available in namespace d8-system`.
+2. **Exec into the Deckhouse leader pod.** On classic clusters, `module list`, `module values`, `module snapshots` and the default `queue main` and `queue list` commands use `curl` with `DEBUG_UNIX_SOCKET` in the `deckhouse` container. The Deployment sets it to `/tmp/shell-operator-debug.socket`. If unset, the default is `/var/run/shell-operator/debug.socket`. On Module v2, `api packages` uses the private socket `/tmp/deckhouse-debug.socket`. Both sockets work with either value of `enableProtectedControllerAPI`. These commands require `list` on `pods` and `create` on `pods/exec` in `d8-system`. `collect-debug-info` also runs diagnostic commands inside the controller.
 
-3. **Port-forward to the Deckhouse leader pod.** `queue list`/`main` with `--http` send the HTTP request to the TCP listener of the same self-API at `127.0.0.1:9652` themselves, over the API server's `pods/portforward` subresource (WebSockets, falling back to SPDY, like kubectl), so nothing has to run inside the container. This path needs RBAC to `create pods/portforward` in `d8-system` instead of `pods/exec`; with user-authz that is the separate `portForwarding` switch, while exec comes with the `PrivilegedUser` level. The leader pod is found the same way as for exec. This path works only with an unprotected controller API. With `enableProtectedControllerAPI` the controller does not serve the self-API over plain HTTP on loopback, so when the `deckhouse` container has `DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API=true` the command fails before opening the tunnel and points to the default exec mode. `pods/proxy` cannot replace it: the self-API listens on loopback only, and the kube-rbac-proxy that publishes it on port 4204 never receives your token, because the API server drops the `Authorization` header before proxying.
+3. **Port-forward to the Deckhouse leader pod.** On classic clusters, `queue list`/`main` with `--http` send the HTTP request to the TCP listener of the same self-API at `127.0.0.1:9652` themselves, over the API server's `pods/portforward` subresource (WebSockets, falling back to SPDY, like kubectl), so nothing has to run inside the container. This path needs RBAC to `create pods/portforward` in `d8-system` instead of `pods/exec`; with user-authz that is the separate `portForwarding` switch, while exec comes with the `PrivilegedUser` level. The leader pod is found the same way as for exec. This path works only with an unprotected controller API. With `enableProtectedControllerAPI` the controller does not serve the self-API over plain HTTP on loopback, so when the `deckhouse` container has `DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API=true` the command fails before opening the tunnel and points to the default exec mode. `pods/proxy` cannot replace it: the self-API listens on loopback only, and the kube-rbac-proxy that publishes it on port 4204 never receives your token, because the API server drops the `Authorization` header before proxying.
 
 4. **Pod log stream.** `logs` reads the leader pod's `deckhouse` container log through the Kubernetes log API (not an exec).
+
+5. **Controller runtime API.** `converge`, Module v2 `queue list` and the public `api` commands use `pods/proxy` or HTTPS with the current kubeconfig identity, depending on the selected pod. See [runtime API access](#runtime-api-api-hidden) for connectivity and permissions.
 
 ---
 
@@ -219,26 +223,70 @@ When `EffectiveLicense/deckhouse-platform` reports `status.compliance.state: Vio
 
 ---
 
-## Queues: `queue`
+## Module convergence
 
-Dump the controller's reconciliation queues. Both leaves exec into the leader pod and curl the controller self-API, then print its response. With `--http` they reach the same self-API through a port-forward instead of the exec (see [How `d8 system` reaches the cluster](#how-d8-system-reaches-the-cluster)); the output is the same. `--http` is not available with a protected controller API.
+`d8 system converge` shows what the Deckhouse leader is waiting for in Module v2. On classic clusters, use `d8 system queue main`.
+
+```bash
+d8 system converge
+d8 system converge --watch
+d8 system converge -o json | jq -e '.converged'
+d8 system converge -o yaml
+```
+
+On a protected controller, `GET /api/v1/converge` requires the permission granted by the `access-to-deckhouse-debug` Role in `d8-system`. The `access-to-deckhouse-metrics` Role does not grant access to this endpoint. The CLI also needs to list pods and read the serving CA as described in [runtime API access](#runtime-api-api-hidden).
+
+By default, the command prints one snapshot. Follow a waiting module (`○`) up the tree to find its blocker. If there are several blockers, the tree shows only the deepest one, breaking ties alphabetically. Running modules (`●`) show the current step when available. Failed modules (`×`) show the retry delay and the error below the module. `Paused` indicates a paused scheduler. `Blocked` means failures remain and no packages are running.
+
+`--watch` (`-w`) refreshes text every second until Ctrl+C, including after `Converged`. During a leader change or a temporary connection failure, the watch shows the reason and the elapsed wait time. It resumes automatically when the next snapshot arrives. In a terminal, the tree fits the current window and reports how many lines are hidden. Omit `--watch` for the full tree. Redirected output contains complete snapshots separated by blank lines. Set `NO_COLOR=1` to disable colors.
+
+`--output` (`-o`) accepts `text` (default), `json` or `yaml`. For scripts, use the boolean `converged` field from `GET /api/v1/converge`. A successful read exits with code 0 even when `converged` is false. JSON and YAML preserve the controller's fields, including the full `waitsFor` list, and require a single snapshot. Combining either format with `--watch` fails before contacting the cluster.
+
+---
+
+## Queues: `queue`
 
 ### `d8 system queue list`
 
-The default exec mode shares its queue fetcher with `d8 status` and `d8 system queue main`. It runs `curl --fail --silent --show-error` against the controller Unix socket.
+The leader pod's `DECKHOUSE_ENABLE_MODULE_V2` flag determines which queues the command reads.
+
+**Module v2** exposes hook queues at `GET /api/v1/queues/dump`. The command uses the same [runtime API access](#runtime-api-api-hidden) as `converge`, including the debug permission on protected controllers. A missing endpoint or denied request is reported directly.
+
+```text
+Hook queues   ● 1 running   × 1 retrying   1 idle   1 task waiting
+
+prometheus
+├─● main · 1 waiting
+│   1. ● config.go · running 1s · Event (rules)
+│   2. ○ labels.go · waiting 300ms · Event
+│
+└─× rules
+    1. × rules.go · retry in 2s · 1 failure
+         hook failed: exit status 1
+```
+
+Packages and queues are sorted by name. Numbers indicate execution order within one queue. A hook may appear more than once. One invocation may process several event contexts. Independent queues can run at the same time. For module dependencies, use [`d8 system converge`](#module-convergence).
+
+The controller returns the full `waiting.count` and up to ten entries in `waiting.items` per queue. With 14 pending tasks and ten entries, the tree ends with `… 4 more waiting`. There is no next page. A running task is separate from the waiting list. A head waiting for a retry or the rate limiter is still in that list. The tree shows it once at position 1 and counts only the tasks behind it as waiting.
+
+JSON and YAML preserve the controller's `lanes[package][queue]` response, including idle queues, statistics, the original counts and per-hook totals. The same limit applies to the ordered entries. To inspect one package, use `d8 system api queues dump --name NAME -o text`.
+
+**Classic** returns the existing task queue dump, including the main queue. The default transport runs `curl` against the controller's Unix socket through `pods/exec`. On an unprotected classic controller, `--http` uses `pods/portforward` and reconnects on failure during a watch.
 
 | Flag | Short | Type | Default | Description |
 |---|---|---|---|---|
-| `--output` | `-o` | string | `text` | Output format: `text`, `yaml`, or `json`. |
-| `--show-empty` | `-e` | bool | `false` | Include empty queues. |
-| `--watch` | `-w` | bool | `false` | Continuously re-render the queue in place. |
-| `--http` | | bool | `false` | Fetch through a `pods/portforward` tunnel instead of exec into the pod. Not available with a protected controller API. |
+| `--output` | `-o` | string | `text` | Select `text`, `yaml` or `json`. |
+| `--show-empty` | `-e` | bool | `false` | Include idle queues. On Module v2 this affects text only. |
+| `--watch` | `-w` | bool | `false` | Refresh text every second until Ctrl+C. |
+| `--http` | | bool | `false` | Use port forwarding on an unprotected classic cluster. |
 
-`--watch` is a full-screen view that refreshes about once a second until you press `Ctrl+C`; it is only valid with `--output text` (combining it with `json`/`yaml` is rejected up front). With `--http` the watch keeps one port-forward connection open and reconnects, finding the leader pod again, after a failed refresh.
+On Module v2, `--watch` follows leader changes. During an election, `Waiting for a Deckhouse leader` shows how long the watch has been waiting. Refreshes resume automatically. When the tree exceeds the terminal height, a footer reports the number of hidden lines. Omit `--watch` or redirect output for complete frames. Set `NO_COLOR=1` to disable colors.
 
 ### `d8 system queue main`
 
-Dumps only the main queue. Supports `--output` (`text`/`yaml`/`json`, default `text`) and `--http` - it has no `--show-empty` or `--watch`.
+**Classic** dumps the main task queue in `text` (default), `yaml` or `json` using `--output` (`-o`). Use `--http` for port forwarding on an unprotected controller.
+
+**Module v2** has no shared main queue. The command only needs permission to list pods in `d8-system` to identify the leader and check the module engine. It prints a hint to stderr and exits with status 1. Stdout stays empty, including with `-o json`, `-o yaml` or `--http`. Use `d8 system converge` to check module convergence and `d8 system queue list` to inspect hook queues.
 
 ---
 
@@ -327,7 +375,7 @@ The client reads the pod list using your kubeconfig, so your account needs `list
 
 `d8 system api` covers the runtime API of the Deckhouse controller, one leaf per route. The command is hidden from help because the API exists only when the controller runs Module v2 (`DECKHOUSE_ENABLE_MODULE_V2=true`, the `enableModuleV2` setting). Without it the same port is served by addon-operator: `healthz`, `readyz` and `metrics` still answer, `/api/v1/...` and `/endpoints` answer 404.
 
-The command selects the leader pod, or the replica named by `--pod`, through the Kubernetes API. It chooses a transport from two environment variables of that pod's `deckhouse` container: `DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API`, which carries the `enableProtectedControllerAPI` setting of the `deckhouse` module, and `ADDON_OPERATOR_LISTEN_ADDRESS`:
+The command selects the leader pod, or the replica named by `--pod`, through the Kubernetes API. For public routes, it chooses a transport from two environment variables of that pod's `deckhouse` container: `DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API`, which carries the `enableProtectedControllerAPI` setting of the `deckhouse` module, and `ADDON_OPERATOR_LISTEN_ADDRESS`:
 
 | Pod configuration | Connection |
 |---|---|
@@ -345,12 +393,14 @@ Unknown protection or listener configurations are rejected. TLS/authentication/a
 
 This section describes the built-in command. An installed `system` plugin can replace that command tree; its command set and version are managed separately.
 
-The controller of deckhouse main at 8010976436 does not serve `/api/v1/packages` over HTTP yet, so there the `packages` commands answer 404.
+The `api packages` commands use the private Unix socket `/tmp/deckhouse-debug.socket` in the selected pod's `deckhouse` container. They require `create` on `pods/exec` in `d8-system` and permission to find the pod. They work with either value of `enableProtectedControllerAPI`. The private routes are absent from the TCP listener. The generic `api get` command always uses the public listener.
+
+Raw YAML and JSON dumps, hook snapshots and rendered manifests can contain sensitive values and registry credentials. Treat them as confidential. Use `packages dump -o text` to inspect status without printing the package values or registry configuration.
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--pod` | string | the leader (`app=deckhouse,leader=true`) | Controller pod to query, e.g. a standby replica for `readyz`. |
-| `--output`, `-o` | string | `yaml` | On dumps: `yaml` or `json`, printed exactly as the controller encodes them (`?output=`); `text` gives a summary table on `queues`, `scheduler` and `packages dump`. |
+| `--output`, `-o` | string | `yaml` | Dumps preserve the controller response for `yaml` and `json`. Use `text` for the hook queue tree, scheduler table or package details. |
 
 | Command | Route | Answer |
 |---|---|---|
@@ -359,16 +409,51 @@ The controller of deckhouse main at 8010976436 does not serve `/api/v1/packages`
 | `endpoints` | `GET /endpoints` | `METHOD /route` lines |
 | `metrics` | `GET /metrics` | Prometheus exposition |
 | `pprof <name>` | `GET /debug/pprof/<name>` | Profile of `heap`, `goroutine`, `allocs`, `block`, `mutex`, `threadcreate`, `profile`/`trace` (`--seconds`), `cmdline`, `symbol`; binary output is refused on a terminal unless `--debug 1` or `2` asks for text |
-| `get <path>` | any, query included | The body as is |
-| `queues dump [--name P]` | `GET /api/v1/queues/dump` | `QueuesDump`: queues by name with length and tasks; `--name` keeps the package queue, its hook queues and, for a module, its `crd` and `webhooks` queues; the name of an unknown package selects nothing, which the controller treats as every queue |
-| `scheduler dump [--name P]` | `GET /api/v1/scheduler/dump` | `SchedulerDump`, or one `SchedulerNode` (`null` for an unknown package) |
+| `get <path>` | public listener, query included | The body as is |
+| `queues dump [--name P]` | `GET /api/v1/queues/dump` | Hook queues by package in `lanes`. `--name` requests one package and includes its idle queues in text output. |
+| `scheduler dump [--name P]` | `GET /api/v1/scheduler/dump` | Scheduling decisions by package. `--name` selects one package, including dependencies and subscriptions. The controller returns `null` for an unknown name. |
 | `requirements dump` | `GET /api/v1/requirements/dump` | `RequirementsDump`: requirement key to value |
-| `packages dump [--name P]` | `GET /api/v1/packages/dump` | `PackagesDump` (`apps` keyed by `<namespace>.<name>`, `modules`), or one `Application`/`Module` (`null` for an unknown package) |
-| `packages global dump` | `GET /api/v1/packages/global/dump` | `GlobalModule`, `null` until the runtime initializes it |
+| `packages dump [--name P]` | `GET /api/v1/packages/dump` | Applications keyed by `<namespace>.<name>` and modules keyed by name. Each entry contains `report`, `observed`, `info` and optional `lanes`. A named lookup returns one entry or `null`. |
+| `packages global dump` | `GET /api/v1/packages/global/dump` | The global package with its values in `info.values`, or `null` until the runtime initializes it |
 | `packages render <name>` | `GET /api/v1/packages/render/<name>` | Rendered Helm manifests (YAML); 400 for a package without a chart, 500 when rendering fails, an unknown package included (`render failed: no package found`) |
 | `packages snapshots <name>` | `GET /api/v1/packages/snapshots/<name>` | `Snapshots`: hook to Kubernetes binding to objects and informer counters; 404 for an unknown package |
 
-The answer types live in `internal/system/cmd/api/apiclient/types.go` and mirror deckhouse main at 8010976436. The client reports failures with sentinel errors for `errors.Is` (`apiclient/errors.go`): a non-2xx answer is a `StatusError` that unwraps to `ErrNotFound` (404), `ErrBadRequest` (400) or `ErrServerError` (5xx); a dump that answers `null` for `--name` is `ErrUnknownPackage`, the global module before initialization `ErrGlobalNotLoaded`; `ErrNotReady`, `ErrNoLeader` and `ErrNoSelfPort` cover readiness and the pod lookup. Their tests decode JSON that the controller's own dump types produced (`apiclient/testdata`), refusing unknown fields, so a field the controller adds shows up as a test failure once the fixtures are regenerated.
+### Inspect scheduling decisions
+
+```bash
+d8 system api scheduler dump -o text
+d8 system api scheduler dump --name monitoring-kubernetes -o text
+```
+
+The table shows whether the scheduler is paused and lists packages by effective order, then by name. `ORDER` is the declared order. `EFFECTIVE` includes adjustments for dependencies. Below 120 columns, `EFF` stands for `EFFECTIVE`. Below 100 columns, the table omits `ORDER` and shortens `CONVERGED` to `CONV`.
+
+`DECISION` and `REASON` explain whether the scheduler enables a package. An open `GATE` permits a run. It does not indicate that a run has started. Disabled packages can also be converged. Before the first decision, the table shows `-` for the decision, gate and convergence.
+
+With `--name`, text output includes the decision message when present, both orders, dependency version constraints, required or optional status and subscriptions. These are declared dependencies. Use `d8 system converge` to see what packages are waiting for right now. The named response has no global pause flag.
+
+### Inspect package state
+
+```bash
+d8 system api packages dump -o text
+d8 system api packages dump --name monitoring-kubernetes -o text
+d8 system api packages dump --name team-a.my-app -o json
+```
+
+Text output lists applications first and modules second. Each group is sorted by name. For `global`, use `d8 system api packages global dump`.
+
+| Column | Meaning |
+|---|---|
+| `VERSION` | Activated revision from `report.currentVersion`. The candidate may still be waiting for an update window or a successful retry. |
+| `ENABLED` | The controller's decision to enable the package. |
+| `RUNNING` | Runtime state from `info.running`. A dash indicates missing data, including a package with no active revision. |
+| `WORKLOADS` | Workload health from `observed.health.state`. `None` means the package has no workloads. A dash means health is unknown. |
+| `NOTES` | Maintenance, configuration or hook errors, readiness probe failures, update status and total waiting tasks. |
+
+Below 100 columns the headings shorten to `ON` and `RUN`. A package can be running with ready workloads while an event hook is failing. With `--name`, the text view shows the lifecycle conditions, the revision of the last operation when it differs, the update candidate, active queues and reported errors. An unknown name returns an error in text mode. JSON and YAML preserve the controller's `null` response.
+
+### Controller responses
+
+The response types live in `internal/system/cmd/api/apiclient/types.go` and the snapshot packages `internal/converge`, `internal/hookqueue`, `internal/packages` and `internal/scheduler`. The client reports failures with sentinel errors for `errors.Is` (`apiclient/errors.go`): a non-2xx answer is a `StatusError` that unwraps to `ErrNotFound` (404), `ErrBadRequest` (400) or `ErrServerError` (5xx); a dump that answers `null` for `--name` is `ErrUnknownPackage`, the global module before initialization `ErrGlobalNotLoaded`; `ErrNotReady`, `ErrNoLeader` and `ErrNoSelfPort` cover readiness and the pod lookup. Fixtures in `apiclient/testdata` check typed response fields. The package text view decodes a diagnostic subset. The JSON and YAML commands preserve additional fields.
 
 ---
 
@@ -424,10 +509,10 @@ d8 system queue list -o yaml --show-empty
 # Live-watch the queues (text only, Ctrl+C to stop)
 d8 system queue list --watch
 
-# Same, without exec: port-forward through the API server (needs pods/portforward)
+# Unprotected classic clusters only (needs pods/portforward)
 d8 system queue list --watch --http
 
-# Just the main queue
+# Just the classic main queue
 d8 system queue main
 
 
@@ -464,7 +549,7 @@ d8 system --kubeconfig ~/.kube/prod.config --context prod module list
 - **`disable` creates a `ModuleConfig`** when none exists (as a disabled config), whereas **`maintenance` requires** the `ModuleConfig` to pre-exist. `enable`/`disable` auto-create; `maintenance` does not.
 - **`approve` / `apply-now` are annotation-only and idempotent.** They never error on an already-annotated or non-`Pending` release; they print a notice and exit 0.
 - **`package scan` does not scan locally and does not wait.** It creates a `PackageRepositoryOperation` and returns; results are reported by the platform, not the CLI.
-- **In-pod commands need a leader pod.** `module list`/`values`/`snapshots`, `queue`, and `collect-debug-info` exec into the pod selected by `app=deckhouse,leader=true` in `d8-system`; without it they fail with `no pods deckhouse available in namespace d8-system`.
+- **Leader discovery.** `module list`/`values`/`snapshots`, `queue` commands and `collect-debug-info` look for a pod matching `app=deckhouse,leader=true` in `d8-system`. If the leader is unavailable, retry after the election. A running Module v2 `queue list --watch` retries automatically.
 - **The debug archive is sensitive** (unredacted logs and the raw audit policy Secret, `kube-system-audit-policy.json`) and should be stored and shared securely.
 - **`collect-debug-info` takes no positional arguments.** A misspelled subcommand (`virtualisation`) is rejected with `unknown command` instead of silently running the full cluster-wide collection.
 - **stdout vs stderr:** `module` state changes print to stdout while notices/warnings/errors print to stderr, which makes it easy to script against applied changes only.

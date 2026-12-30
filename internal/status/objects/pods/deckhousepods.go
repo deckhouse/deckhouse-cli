@@ -30,9 +30,9 @@ import (
 	"github.com/deckhouse/deckhouse-cli/internal/status/tools/timeutil"
 )
 
-// Status orchestrates retrieval, processing, and formatting of the resource's current status.
-func Status(ctx context.Context, kubeCl kubernetes.Interface, palette statusstyle.Palette) statusresult.StatusResult {
-	pods, err := getDeckhousePods(ctx, kubeCl)
+// Status returns the pod report and the leader from the same list of replicas.
+func Status(ctx context.Context, kubeCl kubernetes.Interface, palette statusstyle.Palette) (statusresult.StatusResult, *corev1.Pod) {
+	pods, leader, err := getDeckhousePods(ctx, kubeCl)
 
 	output := fmt.Sprintf("Error getting Deckhouse pods: %v\n", err)
 	summary := statusresult.Summary{Label: "Deckhouse pods"}
@@ -48,7 +48,7 @@ func Status(ctx context.Context, kubeCl kubernetes.Interface, palette statusstyl
 		Output:  output,
 		Err:     err,
 		Summary: summary,
-	}
+	}, leader
 }
 
 func summarizePods(pods []deckhousePod) statusresult.Summary {
@@ -90,20 +90,27 @@ type deckhousePod struct {
 	Age      string
 }
 
-func getDeckhousePods(ctx context.Context, kubeCl kubernetes.Interface) ([]deckhousePod, error) {
+func getDeckhousePods(ctx context.Context, kubeCl kubernetes.Interface) ([]deckhousePod, *corev1.Pod, error) {
 	pods, err := kubeCl.CoreV1().Pods("d8-system").List(ctx, metav1.ListOptions{
 		LabelSelector: "app=deckhouse",
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to list deckhouse pods: %w", err)
+		return nil, nil, fmt.Errorf("failed to list deckhouse pods: %w", err)
 	}
 
-	infor := make([]deckhousePod, 0, len(pods.Items))
-	for _, pod := range pods.Items {
-		infor = append(infor, deckhousePodProcessing(pod))
+	var leader *corev1.Pod
+
+	info := make([]deckhousePod, 0, len(pods.Items))
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if leader == nil && pod.Labels["leader"] == "true" {
+			leader = pod
+		}
+
+		info = append(info, deckhousePodProcessing(*pod))
 	}
 
-	return infor, nil
+	return info, leader, nil
 }
 
 // Processing converts raw resource data into a structured format for easier output and analysis.

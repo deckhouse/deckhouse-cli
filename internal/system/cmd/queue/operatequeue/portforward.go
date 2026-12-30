@@ -64,6 +64,19 @@ type debugTunnel struct {
 	requestID int
 }
 
+// FetchPodViaHTTP reads a classic queue over a single port-forward to the selected pod.
+func FetchPodViaHTTP(ctx context.Context, config *rest.Config, kubeCl kubernetes.Interface, pod *corev1.Pod, path string) (string, error) {
+	conn, err := dialPod(config, kubeCl, pod)
+	if err != nil {
+		return "", err
+	}
+
+	tunnel := debugTunnel{conn: conn}
+	defer tunnel.Close()
+
+	return tunnel.get(ctx, path)
+}
+
 func newDebugTunnel(config *rest.Config, kubeCl kubernetes.Interface) *debugTunnel {
 	return &debugTunnel{
 		dial: func() (httpstream.Connection, error) {
@@ -262,6 +275,10 @@ func dialLeaderPod(config *rest.Config, kubeCl kubernetes.Interface) (httpstream
 		return nil, fmt.Errorf("find Deckhouse pod: %w", err)
 	}
 
+	return dialPod(config, kubeCl, pod)
+}
+
+func dialPod(config *rest.Config, kubeCl kubernetes.Interface, pod *corev1.Pod) (httpstream.Connection, error) {
 	if err := requirePlainDebugServer(pod); err != nil {
 		return nil, err
 	}

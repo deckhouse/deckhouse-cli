@@ -21,6 +21,7 @@ import (
 
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/api"
 	collectdebuginfo "github.com/deckhouse/deckhouse-cli/internal/system/cmd/collect-debug-info"
+	convergecmd "github.com/deckhouse/deckhouse-cli/internal/system/cmd/converge"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/edit"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/get"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/licenses"
@@ -53,6 +54,7 @@ func NewCommand() *cobra.Command {
 		module.NewCommand(),
 		pkg.NewCommand(),
 		collectdebuginfo.NewCommand(),
+		convergecmd.NewCommand(),
 		queue.NewCommand(),
 		licenses.NewCommand(),
 		logs.NewCommand(),

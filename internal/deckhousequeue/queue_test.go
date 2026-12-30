@@ -69,19 +69,10 @@ func TestFetchViaExec(t *testing.T) {
 				}}
 			}
 
-			client := fake.NewSimpleClientset(
-				&corev1.Pod{ObjectMeta: metav1.ObjectMeta{
-					Name: "another-controller", Namespace: "d8-system", Labels: map[string]string{"app": "another-controller", "leader": "true"},
-				}},
-				&corev1.Pod{ObjectMeta: metav1.ObjectMeta{
-					Name: "deckhouse-0", Namespace: "d8-system", Labels: map[string]string{"app": "deckhouse"},
-				}},
-				leader,
-			)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			called := false
-			output, err := fetchViaExec(ctx, client, ListPath("text", true), func(execCtx context.Context, podName string, command []string) ([]byte, string, error) {
+			output, err := fetchViaExec(ctx, leader, ListPath("text", true), func(execCtx context.Context, podName string, command []string) ([]byte, string, error) {
 				called = true
 				require.Equal(t, "deckhouse-1", podName)
 				require.Equal(t, []string{
@@ -97,7 +88,6 @@ func TestFetchViaExec(t *testing.T) {
 			})
 
 			require.True(t, called)
-			require.Len(t, client.Actions(), 1)
 			if tt.wantErr == nil {
 				require.NoError(t, err)
 				require.Equal(t, tt.stdout, output)
@@ -114,11 +104,7 @@ func TestFetchViaExec(t *testing.T) {
 }
 
 func TestFetchViaExecWithoutLeader(t *testing.T) {
-	output, err := fetchViaExec(t.Context(), fake.NewSimpleClientset(), ListPath("text", false),
-		func(context.Context, string, []string) ([]byte, string, error) {
-			t.Fatal("exec called without a leader")
-			return nil, "", nil
-		})
+	output, err := FetchViaExec(t.Context(), &rest.Config{}, fake.NewSimpleClientset(), ListPath("text", false))
 	require.Empty(t, output)
 	require.ErrorContains(t, err, "no pods deckhouse available")
 	require.ErrorContains(t, err, "find Deckhouse leader")

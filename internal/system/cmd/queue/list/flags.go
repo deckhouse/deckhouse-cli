@@ -25,7 +25,7 @@ func AddFlags(flagSet *pflag.FlagSet) {
 		"show-empty",
 		"e",
 		false,
-		"Show empty queues.",
+		"Show empty queues. Module v2 JSON and YAML always include them.",
 	)
 	flagSet.BoolP(
 		"watch",

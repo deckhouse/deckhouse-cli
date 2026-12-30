@@ -1,1 +1,101 @@
-{"nodes":{"istio":{"version":"1.21.0","order":900,"effectiveOrder":900,"state":"idle","scheduleReason":"","decision":{"kind":"Forbid","reason":"VersionMismatch","message":"needs Kubernetes \u003e= 1.32"}},"prometheus":{"version":"1.70.0","order":300,"effectiveOrder":900,"state":"scheduled","scheduleReason":"dependencies satisfied","decision":{"kind":"Enable","reason":"Bundle","message":"enabled by the Default bundle"},"dependencies":{"cert-manager":{"constraint":"\u003e=1.0","optional":false},"istio":{"constraint":null,"optional":true}},"subscriptions":["global"]}}}
+{
+  "paused": false,
+  "nodes": {
+    "monitoring-kubernetes": {
+      "version": "v1.1.5",
+      "module": true,
+      "order": 999,
+      "effectiveOrder": 999,
+      "decision": {
+        "kind": "Enable",
+        "reason": "Enabled"
+      },
+      "dependencies": {
+        "prometheus": {
+          "constraint": ">=0.0.0",
+          "optional": false
+        },
+        "upmeter": {
+          "constraint": ">=1.0.13",
+          "optional": true
+        }
+      },
+      "subscriptions": [
+        "global"
+      ],
+      "published": false,
+      "inputs": "inputs-1",
+      "converged": false,
+      "gate": false
+    },
+    "prometheus": {
+      "version": "v1.0.34",
+      "module": true,
+      "order": 999,
+      "effectiveOrder": 999,
+      "decision": {
+        "kind": "Enable",
+        "reason": "Enabled"
+      },
+      "dependencies": {
+        "operator-prometheus": {
+          "constraint": ">=0.0.0",
+          "optional": false
+        }
+      },
+      "subscriptions": [
+        "global",
+        "prompp"
+      ],
+      "published": true,
+      "inputs": "inputs-1",
+      "converged": false,
+      "gate": true,
+      "applied": "inputs-0",
+      "output": "output-0"
+    },
+    "demo-report": {
+      "version": "v0.1.0",
+      "module": true,
+      "order": 450,
+      "effectiveOrder": 999,
+      "decision": {
+        "kind": "Enable",
+        "reason": "Enabled"
+      },
+      "dependencies": {
+        "prometheus": {
+          "constraint": null,
+          "optional": false
+        }
+      },
+      "subscriptions": [
+        "global"
+      ],
+      "published": false,
+      "inputs": "inputs-1",
+      "converged": false,
+      "gate": false
+    },
+    "kube-proxy": {
+      "version": "v1.80.0",
+      "module": true,
+      "order": 36,
+      "effectiveOrder": 36,
+      "decision": {
+        "kind": "Forbid",
+        "reason": "DisabledByScript",
+        "message": "the module is designed to work with modules 'cni-simple-bridge' or 'cni-flannel'"
+      },
+      "dependencies": null,
+      "subscriptions": [
+        "global"
+      ],
+      "published": true,
+      "converged": true,
+      "gate": false,
+      "inputs": "inputs-1",
+      "ownInputs": "settings-1"
+    }
+  }
+}

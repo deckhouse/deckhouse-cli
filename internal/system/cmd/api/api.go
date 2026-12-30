@@ -32,7 +32,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/kubectl/pkg/util/templates"
 
+	queueview "github.com/deckhouse/deckhouse-cli/internal/hookqueue/view"
+	packagesview "github.com/deckhouse/deckhouse-cli/internal/packages/view"
+	schedulerview "github.com/deckhouse/deckhouse-cli/internal/scheduler/view"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/api/apiclient"
+	"github.com/deckhouse/deckhouse-cli/internal/system/monitor"
 	"github.com/deckhouse/deckhouse-cli/internal/utilk8s"
 )
 
@@ -45,8 +49,8 @@ The controller serves the API only when it runs Module v2
 (DECKHOUSE_ENABLE_MODULE_V2=true). A protected controller API
 (enableProtectedControllerAPI) is reached over HTTPS at the Pod IP with the
 current kubeconfig identity. An unprotected one is reached through the
-Kubernetes pods/proxy subresource. The controller does not serve the packages
-routes over HTTP yet, so those commands answer 404.
+Kubernetes pods/proxy subresource. The packages commands use the private
+Unix socket in the deckhouse container and require create on pods/exec.
 
 © Flant JSC 2026`)
 
@@ -83,7 +87,7 @@ func newHealthzCommand() *cobra.Command {
 		Short: "Check that the controller process is up (GET /healthz).",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			client, err := newClient(cmd)
+			client, err := publicAPI.newClient(cmd)
 			if err != nil {
 				return err
 			}
@@ -106,7 +110,7 @@ func newReadyzCommand() *cobra.Command {
 		Short: "Check the readiness of the controller replica (GET /readyz); fails while it is not ready.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			client, err := newClient(cmd)
+			client, err := publicAPI.newClient(cmd)
 			if err != nil {
 				return err
 			}
@@ -133,7 +137,7 @@ func newEndpointsCommand() *cobra.Command {
 		Short: "List the routes the API serves (GET /endpoints).",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			client, err := newClient(cmd)
+			client, err := publicAPI.newClient(cmd)
 			if err != nil {
 				return err
 			}
@@ -158,7 +162,7 @@ func newMetricsCommand() *cobra.Command {
 		Short: "Print the Prometheus metrics of the controller (GET /metrics).",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			client, err := newClient(cmd)
+			client, err := publicAPI.newClient(cmd)
 			if err != nil {
 				return err
 			}
@@ -207,7 +211,7 @@ func newPprofCommand() *cobra.Command {
 				query.Set("debug", strconv.Itoa(debug))
 			}
 
-			client, err := newClient(cmd)
+			client, err := publicAPI.newClient(cmd)
 			if err != nil {
 				return err
 			}
@@ -242,7 +246,7 @@ func newGetCommand() *cobra.Command {
 				return fmt.Errorf("PATH must be an absolute path with an optional query, got %q", args[0])
 			}
 
-			client, err := newClient(cmd)
+			client, err := publicAPI.newClient(cmd)
 			if err != nil {
 				return err
 			}
@@ -260,11 +264,11 @@ func newGetCommand() *cobra.Command {
 }
 
 func newQueuesCommand() *cobra.Command {
-	queuesCmd := &cobra.Command{Use: "queues", Short: "Task queues of the packages."}
+	queuesCmd := &cobra.Command{Use: "queues", Short: "Hook queues of the packages."}
 
 	dumpCmd := &cobra.Command{
 		Use:   "dump",
-		Short: "Dump the task queues with their tasks (GET " + apiclient.APIPrefix + "/queues/dump).",
+		Short: "Dump package hook queues (GET " + apiclient.APIPrefix + "/queues/dump).",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			name, err := cmd.Flags().GetString("name")
@@ -272,15 +276,16 @@ func newQueuesCommand() *cobra.Command {
 				return fmt.Errorf("read name flag: %w", err)
 			}
 
-			return runDump(cmd, apiclient.APIPrefix+"/queues/dump", name, func(ctx context.Context, client *apiclient.Client, w io.Writer) error {
+			return publicAPI.runDump(cmd, apiclient.APIPrefix+"/queues/dump", name, func(ctx context.Context, client *apiclient.Client, w io.Writer) error {
 				dump, err := client.Queues(ctx, name)
 				if err != nil {
 					return fmt.Errorf("list queues: %w", err)
 				}
 
-				printQueues(w, dump)
+				// A named package can have only idle queues.
+				text := queueview.Render(*dump, monitor.Options(w), name != "")
 
-				return nil
+				return writeText(w, []byte(text))
 			})
 		},
 	}
@@ -297,22 +302,24 @@ func newSchedulerCommand() *cobra.Command {
 
 	dumpCmd := &cobra.Command{
 		Use:   "dump",
-		Short: "Dump the scheduler nodes (GET " + apiclient.APIPrefix + "/scheduler/dump).",
-		Args:  cobra.NoArgs,
+		Short: "Show scheduling decisions for Module v2 packages.",
+		Example: `  d8 system api scheduler dump -o text
+  d8 system api scheduler dump --name monitoring-kubernetes -o text`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			name, err := cmd.Flags().GetString("name")
 			if err != nil {
 				return fmt.Errorf("read name flag: %w", err)
 			}
 
-			return runDump(cmd, apiclient.APIPrefix+"/scheduler/dump", name, func(ctx context.Context, client *apiclient.Client, w io.Writer) error {
+			return publicAPI.runDump(cmd, apiclient.APIPrefix+"/scheduler/dump", name, func(ctx context.Context, client *apiclient.Client, w io.Writer) error {
 				if name == "" {
 					dump, err := client.Scheduler(ctx)
 					if err != nil {
 						return fmt.Errorf("query scheduler: %w", err)
 					}
 
-					return printSchedulerNodes(w, dump.Nodes)
+					return writeText(w, []byte(schedulerview.Render(*dump, monitor.Options(w))))
 				}
 
 				node, err := client.SchedulerNode(ctx, name)
@@ -320,12 +327,12 @@ func newSchedulerCommand() *cobra.Command {
 					return fmt.Errorf("query scheduler node: %w", err)
 				}
 
-				return printSchedulerNodes(w, map[string]apiclient.SchedulerNode{name: *node})
+				return writeText(w, []byte(schedulerview.RenderNode(name, *node, monitor.Options(w))))
 			})
 		},
 	}
 
-	dumpCmd.Flags().String("name", "", "Only the node of this package.")
+	dumpCmd.Flags().String("name", "", "Show one package. Text output includes the decision, dependencies and subscriptions.")
 	addOutputFlag(dumpCmd, true)
 	schedulerCmd.AddCommand(dumpCmd)
 
@@ -340,7 +347,7 @@ func newRequirementsCommand() *cobra.Command {
 		Short: "Dump the requirement values (GET " + apiclient.APIPrefix + "/requirements/dump).",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runDump(cmd, apiclient.APIPrefix+"/requirements/dump", "", nil)
+			return publicAPI.runDump(cmd, apiclient.APIPrefix+"/requirements/dump", "", nil)
 		},
 	}
 
@@ -353,47 +360,54 @@ func newRequirementsCommand() *cobra.Command {
 func newPackagesCommand() *cobra.Command {
 	packagesCmd := &cobra.Command{
 		Use:   "packages",
-		Short: "Applications and modules (GET " + apiclient.APIPrefix + "/packages/...).",
+		Short: "Inspect applications and modules over the private controller socket.",
+		Long: templates.LongDesc(`
+  Query the Module v2 packages API in the deckhouse container.
+  Requires create on pods/exec in d8-system. Dumps, snapshots and rendered manifests can
+  include sensitive values. Use packages dump -o text for status information.`),
 	}
 
 	dumpCmd := &cobra.Command{
 		Use:   "dump",
-		Short: "Dump the packages with their status, definition, values and hooks (GET " + apiclient.APIPrefix + "/packages/dump).",
-		Args:  cobra.NoArgs,
+		Short: "Show Module v2 applications and modules, including pending updates and hook failures.",
+		Long: templates.LongDesc(`
+  Inspect packages over the controller's private socket. Requires create on pods/exec in d8-system.
+  Use -o text for a summary or add --name for details. Raw YAML and JSON dumps may contain
+  sensitive package values and registry credentials.`),
+		Example: `  d8 system api packages dump -o text
+  d8 system api packages dump --name monitoring-kubernetes -o text`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			name, err := cmd.Flags().GetString("name")
 			if err != nil {
 				return fmt.Errorf("read name flag: %w", err)
 			}
 
-			return runDump(cmd, apiclient.APIPrefix+"/packages/dump", name, func(ctx context.Context, client *apiclient.Client, w io.Writer) error {
+			return packagesAPI.runDump(cmd, apiclient.APIPrefix+"/packages/dump", name, func(ctx context.Context, client *apiclient.Client, w io.Writer) error {
 				if name == "" {
 					dump, err := client.Packages(ctx)
 					if err != nil {
 						return fmt.Errorf("list packages: %w", err)
 					}
 
-					return printPackages(w, dump)
+					return writeText(w, []byte(packagesview.Render(*dump, monitor.Options(w))))
 				}
 
 				pkg, err := client.Package(ctx, name)
+				if name == "global" && errors.Is(err, apiclient.ErrUnknownPackage) {
+					return fmt.Errorf("%w. Use 'd8 system api packages global dump' for the global module", err)
+				}
+
 				if err != nil {
 					return fmt.Errorf("get package: %w", err)
 				}
 
-				dump := &apiclient.PackagesDump{}
-				if pkg.Application != nil {
-					dump.Apps = map[string]apiclient.Application{name: *pkg.Application}
-				} else {
-					dump.Modules = map[string]apiclient.Module{name: *pkg.Module}
-				}
-
-				return printPackages(w, dump)
+				return writeText(w, []byte(packagesview.RenderPackage(name, *pkg, monitor.Options(w))))
 			})
 		},
 	}
 
-	dumpCmd.Flags().String("name", "", "Only this package.")
+	dumpCmd.Flags().String("name", "", "Show one module or namespace.name application. Text output includes lifecycle, hooks and queues.")
 	addOutputFlag(dumpCmd, true)
 
 	globalCmd := &cobra.Command{Use: "global", Short: "The global module."}
@@ -402,7 +416,7 @@ func newPackagesCommand() *cobra.Command {
 		Short: "Dump the global module (GET " + apiclient.APIPrefix + "/packages/global/dump).",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runDump(cmd, apiclient.APIPrefix+"/packages/global/dump", "", nil)
+			return packagesAPI.runDump(cmd, apiclient.APIPrefix+"/packages/global/dump", "", nil)
 		},
 	}
 
@@ -414,7 +428,7 @@ func newPackagesCommand() *cobra.Command {
 		Short: "Render the Helm manifests of a package (GET " + apiclient.APIPrefix + "/packages/render/NAME).",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := newClient(cmd)
+			client, err := packagesAPI.newClient(cmd)
 			if err != nil {
 				return err
 			}
@@ -433,7 +447,7 @@ func newPackagesCommand() *cobra.Command {
 		Short: "Dump the hook snapshots of a package (GET " + apiclient.APIPrefix + "/packages/snapshots/NAME).",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runDump(cmd, apiclient.APIPrefix+"/packages/snapshots/"+url.PathEscape(args[0]), "", nil)
+			return packagesAPI.runDump(cmd, apiclient.APIPrefix+"/packages/snapshots/"+url.PathEscape(args[0]), "", nil)
 		},
 	}
 
@@ -444,8 +458,15 @@ func newPackagesCommand() *cobra.Command {
 	return packagesCmd
 }
 
+type apiAccess uint8
+
+const (
+	publicAPI apiAccess = iota
+	packagesAPI
+)
+
 // newClient connects to the named replica or leader using its configured API transport.
-func newClient(cmd *cobra.Command) (*apiclient.Client, error) {
+func (access apiAccess) newClient(cmd *cobra.Command) (*apiclient.Client, error) {
 	kubeconfigPath, err := cmd.Flags().GetString("kubeconfig")
 	if err != nil {
 		return nil, fmt.Errorf("Failed to setup Kubernetes client: %w", err)
@@ -474,15 +495,16 @@ func newClient(cmd *cobra.Command) (*apiclient.Client, error) {
 	}
 
 	if err != nil {
-		return nil, fmt.Errorf("find leader pod: %w", err)
+		return nil, fmt.Errorf("find Deckhouse controller pod: %w", err)
 	}
 
-	apiClient, err := apiclient.NewForPod(
-		cmd.Context(),
-		config,
-		kubeCl,
-		pod,
-	)
+	var apiClient *apiclient.Client
+
+	if access == packagesAPI {
+		apiClient, err = apiclient.NewPackagesForPod(config, kubeCl, pod)
+	} else {
+		apiClient, err = apiclient.NewForPod(cmd.Context(), config, kubeCl, pod)
+	}
 
 	return apiClient, pkgerrors.WithMessage(err, "create Deckhouse API client")
 }
@@ -499,7 +521,7 @@ func addOutputFlag(cmd *cobra.Command, withText bool) {
 
 // runDump prints the dump at path as the API encodes it in yaml or json, or hands
 // the typed client to text for the summary view. A non-empty name narrows the dump.
-func runDump(cmd *cobra.Command, path, name string, text func(context.Context, *apiclient.Client, io.Writer) error) error {
+func (access apiAccess) runDump(cmd *cobra.Command, path, name string, text func(context.Context, *apiclient.Client, io.Writer) error) error {
 	format, err := cmd.Flags().GetString("output")
 	if err != nil {
 		return fmt.Errorf("read output format: %w", err)
@@ -514,7 +536,7 @@ func runDump(cmd *cobra.Command, path, name string, text func(context.Context, *
 		return fmt.Errorf("unknown output %q, want yaml or json", format)
 	}
 
-	client, err := newClient(cmd)
+	client, err := access.newClient(cmd)
 	if err != nil {
 		return err
 	}

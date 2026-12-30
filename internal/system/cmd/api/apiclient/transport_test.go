@@ -78,7 +78,7 @@ func TestProxyTransportGoesThroughPodsProxy(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/namespaces/d8-system/pods/deckhouse-0:4222/proxy/api/v1/queues/dump":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte("{\"queues\":{}}\n"))
+			_, _ = w.Write([]byte("{\"lanes\":{}}\n"))
 		case "/api/v1/namespaces/d8-system/pods/deckhouse-0:4222/proxy/api/v1/packages/dump":
 			// The controller answers a route it does not serve with chi's plain 404.
 			http.Error(w, "404 page not found", http.StatusNotFound)
@@ -101,7 +101,7 @@ func TestProxyTransportGoesThroughPodsProxy(t *testing.T) {
 
 	resp, err := proxy.Get(context.Background(), "/api/v1/queues/dump", url.Values{"output": {"json"}, "name": {"global"}})
 	require.NoError(t, err)
-	require.Equal(t, &Response{StatusCode: http.StatusOK, Body: []byte("{\"queues\":{}}\n")}, resp)
+	require.Equal(t, &Response{StatusCode: http.StatusOK, Body: []byte("{\"lanes\":{}}\n")}, resp)
 	require.Equal(t, "/api/v1/namespaces/d8-system/pods/deckhouse-0:4222/proxy/api/v1/queues/dump", gotPath)
 	require.Equal(t, url.Values{"output": {"json"}, "name": {"global"}}, mustParseQuery(t, gotQuery))
 

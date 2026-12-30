@@ -16,6 +16,11 @@ limitations under the License.
 
 package diagnostic
 
+// Message is a complete user-facing error that needs no CLI prefix.
+type Message string
+
+func (m Message) Error() string { return string(m) }
+
 // Suggestion pairs a possible cause with its specific solutions.
 type Suggestion struct {
 	Cause     string   // why it might have happened

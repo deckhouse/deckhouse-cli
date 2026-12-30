@@ -1,6 +1,6 @@
 # `d8 status` - Cluster Status Report
 
-`d8 status` prints a single, read-only health snapshot of a running Deckhouse Kubernetes Platform (DKP) cluster. One invocation queries the Kubernetes API and runs `curl` in the leader pod to read the controller's queue. The colorized report covers the control-plane nodes, Deckhouse pods, and the platform's releases, edition, settings, licensing, registry, alerts, CNI modules, and reconciliation queue.
+`d8 status` prints a single, read-only health snapshot of a running Deckhouse Kubernetes Platform (DKP) cluster. The report covers control-plane nodes, Deckhouse pods, releases, edition, settings, licensing, registry, alerts and CNI modules. The last section shows module convergence on Module v2 and the controller queue on classic clusters.
 
 It takes no subcommands and no arguments - it is a dashboard you read, not a tool you drive. Because it only reads, it is safe to run against any cluster you can reach with a kubeconfig.
 
@@ -65,16 +65,16 @@ A few properties are worth knowing:
 
 - **Terminal output.** Headers and status markers adapt to the terminal's color capabilities. Redirected output and output with `NO_COLOR` use plain text.
 - **Collection and health.** An empty section counts as collected. A health warning counts as collected too. Collection failures appear in the summary and keep their details in the report.
-- **Sections are independent and best-effort.** The queue is collected in parallel with the other sections with a 60-second deadline for its result. If the deadline expires, the queue section reports an error and the report renders once the remaining sections finish. An in-flight SPDY upgrade may still be pending when the report renders.
+- **Collection is best-effort.** The CLI selects the leader from the list of Deckhouse pods and reads the controller in parallel with the remaining sections. It waits up to 60 seconds for the controller result. On classic clusters an in-flight SPDY upgrade may still be pending when the report renders.
 - **Exit status.** A complete or partial report exits with code `0` if at least one section succeeds. A failure to initialize the Kubernetes clients or a failure of every section exits with code `1`. When every section fails, the report is still printed to stdout and the command reports the overall failure on stderr.
-- **Read-only.** Sections use `get` and `list` calls, and the queue section also uses one exec to make a read-only HTTP request.
-- **Empty states are marked.** The summary shows a confirmed empty queue as `[OK]` and queued work as `[INFO]`. Errors reported by the controller raise `[WARN]`, including indented error blocks from parallel module runs.
+- **Read-only.** Sections use `get` and `list` calls. Only the classic queue section uses `pods/exec` to make a read-only HTTP request.
+- **Classic queue.** The summary shows a confirmed empty queue as `[OK]` and queued work as `[INFO]`. Errors reported by the controller raise `[WARN]`, including indented error blocks from parallel module runs.
 
 ---
 
 ## Report sections
 
-The report collects these sections in order:
+The report collects the following sections in order. The module engine on the leader determines which section appears last.
 
 | # | Section | What it reads | What it reports |
 |---|---|---|---|
@@ -87,7 +87,8 @@ The report collects these sections in order:
 | 7 | Deckhouse Registry | `Secret/deckhouse-registry` in `d8-system` | `Registry` (host/path) and `Scheme` (from the secret's `imagesRegistry` / `scheme` keys) |
 | 8 | Cluster Alerts | `clusteralerts.deckhouse.io/v1alpha1` (cluster-scoped) | `SEVERITY`, `ALERT`, `SUM` - identical alerts aggregated into a count, sorted by severity then name |
 | 9 | Modules | `modules.deckhouse.io/v1alpha1` (cluster-scoped) | `NAME`, `WEIGHT`, `SOURCE`, `PHASE`, `ENABLED`, `READY` for **CNI** modules only |
-| 10 | Deckhouse Queue | Controller HTTP API at `/queue/list.text`, fetched with `curl` in the leader pod | Tasks grouped under their queue, with errors and totals in controller order |
+| 10 | Deckhouse Convergence (Module v2) | `GET /api/v1/converge` on the leader | Phase, elapsed time when available, package counts and a short list of failures or running packages |
+| 10 | Deckhouse Queue (classic) | `/queue/list.text` via `curl` in the leader pod | Tasks grouped under their queue, with errors and totals in controller order |
 
 Section behaviors that are easy to miss:
 
@@ -96,16 +97,18 @@ Section behaviors that are easy to miss:
 - **Licensing** is omitted from the report and section count when the API does not serve `EffectiveLicense`. An unpublished object or a denied read produces an informational note. A denied read counts toward the total but not as collected. In the summary, `Warning` and `Grace` use a yellow `[WARN]`; `Violation` and `NoUpdateRight` use a red `[WARN]`. License times are shown in UTC.
 - **Cluster Alerts** groups duplicate alerts (same severity + name) into a single row with a `SUM` count; the per-alert phase is read but not shown.
 - **Modules** is filtered client-side to entries whose name contains `cni`. `ENABLED` reads `EnabledByModuleManager` like `kubectl get module`, with a blank cell when that condition is absent. `READY` reads `IsReady`.
-- **Deckhouse Queue** uses the same exec-based fetcher as the default [`d8 system queue list`](../system/README.md#queues-queue). It selects the pod with `app=deckhouse,leader=true` in `d8-system` and runs `curl --fail --silent --show-error --unix-socket <socket> http://localhost/queue/list.text` in the `deckhouse` container. The socket path comes from `DEBUG_UNIX_SOCKET` or defaults to `/var/run/shell-operator/debug.socket`. This works with a protected controller API.
+- **Deckhouse Convergence** uses the same snapshot and phase rules as [`d8 system converge`](../system/README.md#module-convergence). Only `converged: true` produces `[OK]`. Work in progress is `[INFO]`. A pause or package failure raises `[WARN]`. A failure becomes `Blocked` once no packages are running. These states count as collected. A failed API request produces `[ERROR]` and leaves the CNI section available. The details list up to three failed packages in name order, or up to three running packages if none failed. Use `d8 system converge` for the full tree and error messages.
+- **Deckhouse Queue** on classic uses the same exec-based fetcher as [`d8 system queue list`](../system/README.md#queues-queue). It selects the pod with `app=deckhouse,leader=true` in `d8-system` and runs `curl --fail --silent --show-error --unix-socket <socket> http://localhost/queue/list.text` in the `deckhouse` container. The socket path comes from `DEBUG_UNIX_SOCKET` or defaults to `/var/run/shell-operator/debug.socket`. This works with a protected controller API.
 
 ---
 
 ## Data sources and prerequisites
 
-- **Namespaced reads (`d8-system`):** Deckhouse Pods, Edition (the `deckhouse` Deployment), Registry (the `deckhouse-registry` Secret), and the Queue leader pod.
+- **Namespaced reads (`d8-system`).** The CLI lists Deckhouse pods and selects the leader by its `leader=true` label. It also reads the `deckhouse` Deployment and the `deckhouse-registry` Secret.
 - **Cluster-scoped reads:** Control plane nodes, Deckhouse Releases, Cluster Alerts, Modules, and the `deckhouse` ModuleConfig.
 - **Licensing permissions.** The section uses `get` on `effectivelicenses.deckhouse.io` for `deckhouse-platform`. Key and record counts also require `list` on `clusterlicenses.deckhouse.io`. The `Keys` row shows aggregate counts and reason codes on success or an error when the counts are unavailable.
-- **Queue prerequisites.** In addition to resource read access (`get`/`list`), this section requires permission to `create pods/exec` in `d8-system`, `curl` in the `deckhouse` container, and the controller debug API Unix socket inside the pod.
+- **Module v2 access.** An unprotected controller requires `get pods/proxy` in `d8-system`. For a protected controller the CLI reads the serving CA from `ConfigMap/kube-rbac-proxy-ca.crt` and connects over HTTPS with the current kubeconfig identity. The endpoint requires the permission granted by the `access-to-deckhouse-debug` Role in `d8-system`. See [runtime API access](../system/README.md#runtime-api-api-hidden).
+- **Classic queue access.** In addition to resource read access (`get`/`list`), this section requires permission to `create pods/exec` in `d8-system`, `curl` in the `deckhouse` container, and the controller debug API Unix socket inside the pod.
 - **Sensitivity:** although ModuleConfig credentials are masked, a saved report still contains the registry host, node IP addresses, and alert text. Treat it accordingly when attaching it to a ticket.
 
 ---
@@ -123,7 +126,10 @@ d8 status > cluster-status.txt
 d8 status --kubeconfig ~/.kube/prod.config --context prod
 
 # Quick control-plane glance
-d8 status | sed -n '/Master Nodes/,/Deckhouse Pods/p'
+d8 status | sed -n '/Control plane nodes:/,/Deckhouse Pods/p'
+
+# Inspect the full convergence tree on Module v2
+d8 system converge
 ```
 
 ---

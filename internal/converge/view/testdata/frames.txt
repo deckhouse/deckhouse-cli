@@ -1,0 +1,62 @@
+Converging   0s elapsed   ● 2 running   ○ 4 waiting
+
+● operator-prometheus v1.0.12 · running hooks (beforeHelm)
+└─○ prometheus v1.0.34
+  ├─○ monitoring-applications v1.0.5
+  └─○ monitoring-kubernetes v1.0.13
+    └─○ monitoring-ping v1.0.8
+
+● ingress-nginx v1.3.7 · applying manifests
+
+---
+
+Converging   15s elapsed
+● 1 running   ○ 4 waiting   × 1 error
+
+× operator-prometheus v1.0.12
+│ retry in 45s
+│ HookFailed: beforeHelm failed to list
+│ CustomResourceDefinitions
+│ * watch stream closed while waiting
+│   for the API server
+│ * context deadline exceeded
+└─○ prometheus v1.0.34
+  ├─○ monitoring-applications v1.0.5
+  └─○ monitoring-kubernetes v1.0.13
+    └─○ monitoring-ping v1.0.8
+
+● ingress-nginx v1.3.7
+  applying manifests
+
+---
+
+Blocked   35s elapsed   ● 0 running   ○ 4 waiting   × 1 error
+
+× operator-prometheus v1.0.12 · retry in 25s
+│ HookFailed: beforeHelm failed to list CustomResourceDefinitions
+│ * watch stream closed while waiting for the API server
+│ * context deadline exceeded
+└─○ prometheus v1.0.34
+  ├─○ monitoring-applications v1.0.5
+  └─○ monitoring-kubernetes v1.0.13
+    └─○ monitoring-ping v1.0.8
+
+---
+
+Converging   1m0s elapsed   ● 1 running   ○ 4 waiting
+
+● operator-prometheus v1.0.12 · running hooks (beforeHelm)
+└─○ prometheus v1.0.34
+  ├─○ monitoring-applications v1.0.5
+  └─○ monitoring-kubernetes v1.0.13
+    └─○ monitoring-ping v1.0.8
+
+---
+
+Paused   ● 1 running   ○ 0 waiting
+
+● global · synchronizing hooks
+
+---
+
+✓ Converged

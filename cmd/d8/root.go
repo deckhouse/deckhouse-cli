@@ -313,13 +313,18 @@ func (r *RootCommand) Execute() error {
 func execute() {
 	rootCmd := NewRootCommand()
 	if err := rootCmd.Execute(); err != nil {
-		// If a command returned a HelpfulError, show formatted diagnostic.
-		// Commands are responsible for classifying their own errors using
-		// domain-specific errdetect packages (e.g. errdetect.Diagnose for mirror).
-		var helpErr *diagnostic.HelpfulError
-		if errors.As(err, &helpErr) {
+		// Commands supply their own diagnostics when the generic error prefix would obscure the message.
+		var (
+			helpErr *diagnostic.HelpfulError
+			message diagnostic.Message
+		)
+
+		switch {
+		case errors.As(err, &helpErr):
 			fmt.Fprint(os.Stderr, helpErr.Format())
-		} else {
+		case errors.As(err, &message):
+			fmt.Fprintln(os.Stderr, message)
+		default:
 			fmt.Fprintf(os.Stderr, "Error executing command: %v\n", err)
 		}
 

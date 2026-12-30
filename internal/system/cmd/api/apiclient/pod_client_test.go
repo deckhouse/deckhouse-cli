@@ -185,7 +185,7 @@ func TestNewForPodCallsProtectedController(t *testing.T) {
 		requests <- r
 		switch r.URL.Path {
 		case "/api/v1/queues/dump":
-			_, _ = w.Write([]byte(`{"queues":{}}`))
+			_, _ = w.Write([]byte(`{"lanes":{}}`))
 		case "/debug/pprof/heap":
 			_, _ = w.Write(profile)
 		default:
@@ -200,7 +200,7 @@ func TestNewForPodCallsProtectedController(t *testing.T) {
 
 	queues, err := client.Queues(t.Context(), "deckhouse")
 	require.NoError(t, err)
-	require.Empty(t, queues.Queues)
+	require.Empty(t, queues.Lanes)
 	request := <-requests
 	require.Equal(t, "/api/v1/queues/dump", request.URL.Path)
 	require.Equal(t, "deckhouse", request.URL.Query().Get("name"))

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/exec"
@@ -43,22 +44,27 @@ func DebugServerURL(path string) string {
 
 // FetchViaExec reads a queue dump through the leader pod's debug API Unix socket.
 func FetchViaExec(ctx context.Context, config *rest.Config, kubeCl kubernetes.Interface, path string) (string, error) {
-	return fetchViaExec(ctx, kubeCl, path, func(ctx context.Context, podName string, command []string) ([]byte, string, error) {
+	pod, err := utilk8s.GetDeckhouseLeaderPodContext(ctx, kubeCl)
+	if err != nil {
+		return "", fmt.Errorf("find Deckhouse leader: %w", err)
+	}
+
+	return FetchPodViaExec(ctx, config, kubeCl, pod, path)
+}
+
+// FetchPodViaExec reads the debug socket of the pod selected by the caller.
+func FetchPodViaExec(ctx context.Context, config *rest.Config, kubeCl kubernetes.Interface, pod *corev1.Pod, path string) (string, error) {
+	return fetchViaExec(ctx, pod, path, func(ctx context.Context, podName string, command []string) ([]byte, string, error) {
 		return utilk8s.ExecCommandInPod(ctx, config, kubeCl, command, podName, namespace, containerName)
 	})
 }
 
 func fetchViaExec(
 	ctx context.Context,
-	kubeCl kubernetes.Interface,
+	pod *corev1.Pod,
 	path string,
 	run func(context.Context, string, []string) ([]byte, string, error),
 ) (string, error) {
-	pod, err := utilk8s.GetDeckhouseLeaderPodContext(ctx, kubeCl)
-	if err != nil {
-		return "", fmt.Errorf("find Deckhouse leader: %w", err)
-	}
-
 	command := utilk8s.DeckhouseDebugAPICommand(pod, strings.TrimPrefix(path, "/"), "--fail", "--silent", "--show-error")
 
 	stdout, stderr, err := run(ctx, pod.Name, command)

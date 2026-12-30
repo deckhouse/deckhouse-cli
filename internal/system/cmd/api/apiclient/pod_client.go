@@ -34,6 +34,7 @@ const (
 	addonOperatorListenAddressEnv = "ADDON_OPERATOR_LISTEN_ADDRESS"
 	// protectedControllerAPIEnv carries the enableProtectedControllerAPI setting of the deckhouse module.
 	protectedControllerAPIEnv = "DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API"
+	moduleV2Env               = "DECKHOUSE_ENABLE_MODULE_V2"
 	// defaultControllerAPIPort is the API port of a controller container that declares no "self" port.
 	defaultControllerAPIPort = 4222
 	// controllerAPIServingCAConfigMapName names the ConfigMap that publishes the CA
@@ -62,7 +63,7 @@ func NewForPod(
 		return nil, err
 	}
 
-	protected, err := controllerAPIProtected(pod, controller)
+	protected, err := controllerFlag(pod, controller, protectedControllerAPIEnv)
 	if err != nil {
 		return nil, err
 	}
@@ -115,14 +116,20 @@ func controllerContainer(pod *corev1.Pod) (*corev1.Container, error) {
 	return nil, fmt.Errorf("pod %s/%s has no %q container", pod.Namespace, pod.Name, ContainerName)
 }
 
-// controllerAPIProtected reports whether the controller serves its API over HTTPS
-// with Kubernetes authentication and authorization.
-// The controller enables protection only for the literal "true".
-// Without the variable the API is unprotected.
-// Unknown configurations must not silently select the less restrictive transport.
-func controllerAPIProtected(pod *corev1.Pod, controller *corev1.Container) (bool, error) {
+// ModuleV2Enabled reports which module engine runs in the selected controller pod.
+func ModuleV2Enabled(pod *corev1.Pod) (bool, error) {
+	controller, err := controllerContainer(pod)
+	if err != nil {
+		return false, err
+	}
+
+	return controllerFlag(pod, controller, moduleV2Env)
+}
+
+// Missing flags are disabled. An unresolved value cannot safely select a transport or engine.
+func controllerFlag(pod *corev1.Pod, controller *corev1.Container, name string) (bool, error) {
 	for _, env := range controller.Env {
-		if env.Name != protectedControllerAPIEnv {
+		if env.Name != name {
 			continue
 		}
 
@@ -135,7 +142,7 @@ func controllerAPIProtected(pod *corev1.Pod, controller *corev1.Container) (bool
 			}
 		}
 
-		return false, fmt.Errorf("pod %s/%s has an unsupported %s configuration", pod.Namespace, pod.Name, protectedControllerAPIEnv)
+		return false, fmt.Errorf("pod %s/%s has an unsupported %s configuration", pod.Namespace, pod.Name, name)
 	}
 
 	return false, nil

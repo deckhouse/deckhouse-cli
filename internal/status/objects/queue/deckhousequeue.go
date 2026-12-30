@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
@@ -33,8 +34,8 @@ import (
 )
 
 // Status orchestrates retrieval, processing, and formatting of the resource's current status.
-func Status(ctx context.Context, kubeCl kubernetes.Interface, restConfig *rest.Config, palette statusstyle.Palette) statusresult.StatusResult {
-	queue, err := deckhousequeue.FetchViaExec(ctx, restConfig, kubeCl, deckhousequeue.ListPath("text", false))
+func Status(ctx context.Context, kubeCl kubernetes.Interface, restConfig *rest.Config, leader *corev1.Pod, palette statusstyle.Palette) statusresult.StatusResult {
+	queue, err := deckhousequeue.FetchPodViaExec(ctx, restConfig, kubeCl, leader, deckhousequeue.ListPath("text", false))
 	if err != nil {
 		return ErrorResult(err)
 	}

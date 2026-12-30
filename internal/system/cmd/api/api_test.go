@@ -47,41 +47,17 @@ func readFixture(t *testing.T, name string, out any) []byte {
 	return data
 }
 
-const queuesText = `Queue 'prometheus': 2 task(s)
-  1. Run (enqueued 1.5s, next retry -500ms)
-  2. HookRun:hooks/a.go (enqueued 300ms, next retry 2s)
-     error: hook failed: exit status 1
-Summary: 3 queue(s), 1 active, 2 task(s).
+const queuesText = `Hook queues   ● 1 running   × 1 retrying   1 idle   1 task waiting
+
+prometheus
+├─● main · 1 waiting
+│   1. ● config.go · running 1s · Event (rules)
+│   2. ○ labels.go · waiting 300ms · Event
+│
+└─× rules
+    1. × rules.go · retry in 2s · 1 failure
+         hook failed: exit status 1
 `
-
-func TestTextViews(t *testing.T) {
-	var queues apiclient.QueuesDump
-	readFixture(t, "queues.json", &queues)
-
-	var buf bytes.Buffer
-	printQueues(&buf, &queues)
-	require.Equal(t, queuesText, buf.String())
-
-	var scheduler apiclient.SchedulerDump
-	readFixture(t, "scheduler.json", &scheduler)
-
-	buf.Reset()
-	require.NoError(t, printSchedulerNodes(&buf, scheduler.Nodes))
-	require.Equal(t, `NAME        VERSION  STATE      ORDER  EFFECTIVE  DECISION                  SCHEDULE REASON
-istio       1.21.0   idle       900    900        Forbid (VersionMismatch)  -
-prometheus  1.70.0   scheduled  300    900        Enable (Bundle)           dependencies satisfied
-`, buf.String())
-
-	var packages apiclient.PackagesDump
-	readFixture(t, "packages.json", &packages)
-
-	buf.Reset()
-	require.NoError(t, printPackages(&buf, &packages))
-	require.Equal(t, `KIND    NAME           VERSION  RUNNING  ISSUES
-app     team-a.my-app  v1.2.3   true     Scaled=False (NotReady)
-module  prometheus     v1.70.0  true     MaintenanceMode=True (NoResourceReconciliation)
-`, buf.String(), "MaintenanceMode=False is fine, MaintenanceMode=True is an issue")
-}
 
 // requestLog records the request URIs the fake API server got.
 type requestLog struct {
@@ -117,6 +93,8 @@ func fakeAPIServer(t *testing.T, log *requestLog) *httptest.Server {
 	const proxy = "/api/v1/namespaces/d8-system/pods/deckhouse-0:4222/proxy"
 
 	queues := readFixture(t, "queues.json", nil)
+	schedule := readFixture(t, "scheduler.json", nil)
+	node := readFixture(t, "scheduler_node.json", nil)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		log.add(r.URL.RequestURI())
@@ -133,9 +111,20 @@ func fakeAPIServer(t *testing.T, log *requestLog) *httptest.Server {
 			fmt.Fprint(w, "ok")
 		case proxy + "/readyz":
 			http.Error(w, "Startup converge in progress", http.StatusInternalServerError)
+		case proxy + "/api/v1/scheduler/dump":
+			switch {
+			case r.URL.Query().Get("output") == "yaml":
+				fmt.Fprint(w, "paused: true\nnodes: {}\n")
+			case r.URL.Query().Get("name") == "":
+				_, _ = w.Write(schedule)
+			case r.URL.Query().Get("name") == "monitoring-kubernetes":
+				_, _ = w.Write(node)
+			default:
+				fmt.Fprint(w, "null")
+			}
 		case proxy + "/api/v1/queues/dump":
 			if r.URL.Query().Get("output") == "yaml" {
-				fmt.Fprint(w, "queues: {}\n")
+				fmt.Fprint(w, "lanes: {}\n")
 
 				return
 			}
@@ -201,9 +190,15 @@ func TestCommandsGoThroughPodsProxy(t *testing.T) {
 		"/api/v1/namespaces/d8-system/pods/deckhouse-0:4222/proxy/api/v1/queues/dump?output=json",
 	}, log.take())
 
+	out, err = runAPI(t, server, "queues", "dump", "--name", "prometheus", "-o", "text")
+	require.NoError(t, err)
+	require.Contains(t, out, "└─· sync · idle")
+	require.Contains(t, out, "retry in 2s")
+	require.Equal(t, "/api/v1/namespaces/d8-system/pods/deckhouse-0:4222/proxy/api/v1/queues/dump?name=prometheus&output=json", log.take()[1])
+
 	out, err = runAPI(t, server, "queues", "dump", "--name", "prometheus")
 	require.NoError(t, err)
-	require.Equal(t, "queues: {}\n", out, "yaml is passed through as the controller encodes it")
+	require.Equal(t, "lanes: {}\n", out, "yaml is passed through as the controller encodes it")
 	require.Equal(t, "/api/v1/namespaces/d8-system/pods/deckhouse-0:4222/proxy/api/v1/queues/dump?name=prometheus&output=yaml", log.take()[1])
 
 	out, err = runAPI(t, server, "healthz")
@@ -223,4 +218,60 @@ func TestCommandsGoThroughPodsProxy(t *testing.T) {
 
 	_, err = runAPI(t, server, "get", "api/v1/queues/dump")
 	require.ErrorContains(t, err, "PATH must be an absolute path")
+}
+
+func TestSchedulerDump(t *testing.T) {
+	const pods = "/api/v1/namespaces/d8-system/pods"
+	const leader = pods + "?labelSelector=app%3Ddeckhouse%2Cleader%3Dtrue"
+	const dump = pods + "/deckhouse-0:4222/proxy/api/v1/scheduler/dump?"
+
+	var log requestLog
+	server := fakeAPIServer(t, &log)
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		query string
+		want  string
+	}{
+		{"table", []string{"-o", "text"}, "output=json", `Scheduler  ·  4 entries  ·  Paused No
+
+NAME                   VERSION  ORDER  EFF  DECISION  GATE    CONVERGED  REASON
+kube-proxy             v1.80.0     36   36  Forbid    Closed  Yes        DisabledByScript
+demo-report            v0.1.0     450  999  Enable    Closed  No         Enabled
+monitoring-kubernetes  v1.1.5     999  999  Enable    Closed  No         Enabled
+prometheus             v1.0.34    999  999  Enable    Open    No         Enabled
+`},
+		{"details", []string{"--name", "monitoring-kubernetes", "-o", "text"}, "name=monitoring-kubernetes&output=json", `monitoring-kubernetes v1.1.5
+
+  Decision          Enable
+  Reason            Enabled
+
+  Order             999
+  Effective order   999
+  Gate              Closed
+  Converged         No
+
+  Dependencies
+  ├─ prometheus  >=0.0.0  required
+  └─ upmeter  >=1.0.13  optional
+
+  Subscriptions     global
+`},
+		{"default yaml", nil, "output=yaml", "paused: true\nnodes: {}\n"},
+		{"json", []string{"-o", "json"}, "output=json", string(readFixture(t, "scheduler.json", nil))},
+		{"named json", []string{"--name", "monitoring-kubernetes", "-o", "json"}, "name=monitoring-kubernetes&output=json", string(readFixture(t, "scheduler_node.json", nil))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := runAPI(t, server, append([]string{"scheduler", "dump"}, tc.args...)...)
+			requests := log.take()
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+			require.Equal(t, []string{leader, dump + tc.query}, requests)
+		})
+	}
+
+	out, err := runAPI(t, server, "scheduler", "dump", "--name", "missing", "-o", "text")
+	require.ErrorIs(t, err, apiclient.ErrUnknownPackage)
+	require.Empty(t, out)
+	require.Equal(t, []string{leader, dump + "name=missing&output=json"}, log.take())
 }

@@ -1,1 +1,77 @@
-{"queues":{"global":{"length":0},"prometheus":{"length":2,"tasks":[{"index":1,"name":"Run","enqueued":"1.5s","next_retry":"-500ms"},{"index":2,"name":"HookRun:hooks/a.go","enqueued":"300ms","next_retry":"2s","error":"hook failed: exit status 1"}]},"prometheus/main/sync":{"length":0}}}
+{
+  "lanes": {
+    "prometheus": {
+      "main": {
+        "state": "running",
+        "inFlight": {
+          "hook": "prometheus/hooks/config.go",
+          "kind": "Event",
+          "bindings": [
+            "rules"
+          ],
+          "batch": 1,
+          "startedAt": "2026-12-25T10:30:01Z",
+          "runningFor": "1.5s"
+        },
+        "waiting": {
+          "count": 1,
+          "oldestAge": "300ms",
+          "byHook": {
+            "prometheus/hooks/labels.go": 1
+          },
+          "items": [
+            {
+              "hook": "prometheus/hooks/labels.go",
+              "kind": "Event",
+              "contexts": 1,
+              "age": "300ms"
+            }
+          ]
+        },
+        "stats": {
+          "runs": 1,
+          "failures": 0,
+          "lastSuccess": "2026-12-25T10:30:00Z"
+        }
+      },
+      "rules": {
+        "state": "retrying",
+        "waiting": {
+          "count": 1,
+          "oldestAge": "4s",
+          "byHook": {
+            "prometheus/hooks/rules.go": 1
+          },
+          "items": [
+            {
+              "hook": "prometheus/hooks/rules.go",
+              "kind": "Schedule",
+              "contexts": 1,
+              "age": "4s"
+            }
+          ]
+        },
+        "failure": {
+          "hook": "prometheus/hooks/rules.go",
+          "error": "hook failed: exit status 1",
+          "attempts": 1,
+          "nextRetry": "2s"
+        },
+        "stats": {
+          "runs": 1,
+          "failures": 1
+        }
+      },
+      "sync": {
+        "state": "idle",
+        "waiting": {
+          "count": 0
+        },
+        "stats": {
+          "runs": 0,
+          "failures": 0
+        }
+      }
+    }
+  }
+}

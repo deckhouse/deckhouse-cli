@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,10 +33,13 @@ import (
 	"time"
 
 	"github.com/muesli/termenv"
+	"github.com/stretchr/testify/require"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
+	deckhousequeue "github.com/deckhouse/deckhouse-cli/internal/status/objects/queue"
 	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusresult"
 	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusstyle"
 )
@@ -50,19 +54,13 @@ func TestCLIBanner(t *testing.T) {
 	}
 }
 
-type statusTransport func(*http.Request) (*http.Response, error)
-
-func (fn statusTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	return fn(req)
-}
-
 func TestStatusCommandReport(t *testing.T) {
 	const kubeconfig = `apiVersion: v1
 kind: Config
 clusters:
 - name: test
   cluster:
-    server: http://status-test.invalid
+    server: %s
 contexts:
 - name: test
   context:
@@ -73,11 +71,6 @@ users:
 - name: test
   user: {}
 `
-	configPath := filepath.Join(t.TempDir(), "kubeconfig")
-	if err := os.WriteFile(configPath, []byte(kubeconfig), 0600); err != nil {
-		t.Fatal(err)
-	}
-
 	for _, tt := range []struct {
 		name           string
 		failed         int
@@ -85,25 +78,29 @@ users:
 		startupFail    bool
 		queueDeadline  bool
 		queueBlocked   bool
+		moduleV2       bool
+		proxyForbidden bool
+		noLeader       bool
 		noSettings     bool
 		wantErr        string
 		license        string
 		licenseSummary string
 	}{
 		{name: "complete without licensing CRD", requests: 9},
+		{name: "module v2", requests: 10, moduleV2: true},
+		{name: "module v2 denied convergence", requests: 10, moduleV2: true, proxyForbidden: true},
+		{name: "no elected leader", requests: 9, noLeader: true},
 		{name: "module config without settings", requests: 9, noSettings: true},
 		{name: "with licensing", requests: 10, license: "violation", licenseSummary: "[WARN]  Licensing"},
 		{name: "licensing not started", requests: 9, license: "not started", licenseSummary: "[INFO]  Licensing"},
 		{name: "licensing forbidden", requests: 9, license: "forbidden", licenseSummary: "[INFO]  Licensing"},
 		{name: "queue deadline", requests: 9, queueDeadline: true},
 		{name: "queue blocked past deadline", requests: 9, queueDeadline: true, queueBlocked: true},
-		{name: "partial with one empty success", failed: 8, requests: 10},
-		{name: "every section fails", failed: 9, requests: 10, wantErr: "all cluster status sections failed"},
+		{name: "partial with one empty success", failed: 8, requests: 9},
+		{name: "every section fails", failed: 9, requests: 9, wantErr: "all cluster status sections failed"},
 		{name: "client setup fails", startupFail: true, wantErr: "failed to setup Kubernetes client"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			previous := http.DefaultTransport
-			t.Cleanup(func() { http.DefaultTransport = previous })
 			var requests []string
 			var requestsMu sync.Mutex
 			queueStarted := make(chan struct{})
@@ -111,13 +108,15 @@ users:
 			defer close(releaseQueue)
 
 			queueWatchdogExpired := make(chan struct{})
-			http.DefaultTransport = statusTransport(func(req *http.Request) (*http.Response, error) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				path := req.URL.Path
 				if tt.queueDeadline && path == "/api/v1/nodes" {
 					select {
 					case <-queueStarted:
 					case <-time.After(2 * time.Second):
-						return nil, fmt.Errorf("queue did not start concurrently")
+						t.Error("queue did not start concurrently")
+						w.WriteHeader(http.StatusInternalServerError)
+						return
 					}
 				}
 				requestsMu.Lock()
@@ -133,8 +132,26 @@ users:
 						if tt.failed == 0 {
 							body = `{"apiVersion":"v1","kind":"NodeList","items":[{"metadata":{"name":"test-master-0"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`
 						}
-					case path == "/api/v1/namespaces/d8-system/pods":
+					case path == "/api/v1/namespaces/d8-system/pods" && tt.noLeader:
 						body = `{"apiVersion":"v1","kind":"PodList","items":[]}`
+					case path == "/api/v1/namespaces/d8-system/pods" && tt.moduleV2:
+						body = `{"apiVersion":"v1","kind":"PodList","items":[
+							{"metadata":{"name":"standby"},"spec":{"containers":[{"name":"deckhouse"}]}},
+							{"metadata":{"name":"leader","namespace":"d8-system","labels":{"leader":"true"}},
+							 "spec":{"containers":[{"name":"sidecar"},{"name":"deckhouse","ports":[{"name":"self","containerPort":4222}],"env":[
+								{"name":"DECKHOUSE_ENABLE_MODULE_V2","value":"true"},
+								{"name":"ADDON_OPERATOR_LISTEN_ADDRESS","valueFrom":{"fieldRef":{"fieldPath":"status.podIP"}}}
+							 ]}]}}]}`
+					case path == "/api/v1/namespaces/d8-system/pods/leader:4222/proxy/api/v1/converge":
+						if req.Method != http.MethodGet || req.URL.Query().Get("output") != "json" {
+							t.Errorf("unexpected convergence request: %s %s", req.Method, req.URL)
+						}
+						body = `{"converged":false,"packages":{"node-manager":{"error":"ManifestsApplyFailed: details","retryInSeconds":45}}}`
+						if tt.proxyForbidden {
+							code, body = http.StatusForbidden, `{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Forbidden","code":403}`
+						}
+					case path == "/api/v1/namespaces/d8-system/pods":
+						body = `{"apiVersion":"v1","kind":"PodList","items":[{"metadata":{"name":"classic","labels":{"leader":"true"}},"spec":{"containers":[{"name":"deckhouse"}]}}]}`
 					case strings.HasSuffix(path, "/deployments/deckhouse"):
 						body = `{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"annotations":{"core.deckhouse.io/edition":"CE"}}}`
 					case strings.HasSuffix(path, "/secrets/deckhouse-registry"):
@@ -162,18 +179,19 @@ users:
 						code, body = http.StatusNotFound, `{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"NotFound","code":404}`
 					}
 				}
-				return &http.Response{
-					StatusCode: code,
-					Header:     http.Header{"Content-Type": {"application/json"}},
-					Body:       io.NopCloser(strings.NewReader(body)),
-					Request:    req,
-				}, nil
-			})
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(code)
+				_, _ = io.WriteString(w, body)
+			}))
+			defer server.Close()
 
 			cmd := NewCommand()
-			if tt.failed == 0 && !tt.startupFail {
+			if tt.failed == 0 && !tt.startupFail && !tt.moduleV2 && !tt.noLeader {
 				// Replace the queue collector so the success case needs no SPDY connection.
-				cmd = newCommand(func(ctx context.Context, _ kubernetes.Interface, _ *rest.Config, _ statusstyle.Palette) statusresult.StatusResult {
+				cmd = newCommand(func(ctx context.Context, _ kubernetes.Interface, _ *rest.Config, leader *corev1.Pod, _ statusstyle.Palette) statusresult.StatusResult {
+					if leader.Name != "classic" {
+						t.Errorf("wrong controller %q", leader.Name)
+					}
 					close(queueStarted)
 					result := statusresult.StatusResult{Title: "Deckhouse queue", Output: "Deckhouse Queue"}
 					switch {
@@ -191,9 +209,9 @@ users:
 					return result
 				}, 25*time.Millisecond)
 			}
-			path := configPath
-			if tt.startupFail {
-				path = filepath.Join(t.TempDir(), "missing")
+			path := filepath.Join(t.TempDir(), "kubeconfig")
+			if !tt.startupFail {
+				require.NoError(t, os.WriteFile(path, fmt.Appendf(nil, kubeconfig, server.URL), 0600))
 			}
 			var out bytes.Buffer
 			cmd.SetOut(&out)
@@ -233,6 +251,23 @@ users:
 					}
 				} else if strings.Contains(out.String(), "Licensing") {
 					t.Errorf("unsupported licensing unexpectedly present:\n%s", out.String())
+				}
+				if tt.moduleV2 {
+					require.NotContains(t, out.String(), "Deckhouse queue")
+					if tt.proxyForbidden {
+						collected--
+						require.Contains(t, out.String(), "[ERROR] Convergence           Access denied")
+						require.Contains(t, out.String(), "pods/proxy")
+					} else {
+						require.Contains(t, out.String(), "[WARN]  Convergence           Blocked · 1 error")
+						require.Contains(t, out.String(), "node-manager · ManifestsApplyFailed · retry in 45s")
+						require.Contains(t, out.String(), "└ Details: d8 system converge")
+					}
+				}
+				if tt.noLeader {
+					collected--
+					require.Contains(t, out.String(), "[ERROR] Deckhouse leader")
+					require.Contains(t, out.String(), "No CNI modules found")
 				}
 				if tt.noSettings {
 					for _, unexpected := range []string{"[ERROR]", "Error getting ModuleConfig settings", "ModuleConfig Deckhouse Settings:", "%!w(<nil>)"} {
@@ -364,11 +399,11 @@ func TestQueueCollectionDeadline(t *testing.T) {
 				release := make(chan struct{}, 1)
 				defer close(release)
 
-				result := collectQueueAsync(queueCtx, func() statusresult.StatusResult {
+				await := collectAsync(queueCtx, func() statusresult.StatusResult {
 					<-release
 
 					return statusresult.StatusResult{Output: "queue ready"}
-				})
+				}, deckhousequeue.ErrorResult)
 				synctest.Wait()
 
 				if tt.early {
@@ -387,7 +422,7 @@ func TestQueueCollectionDeadline(t *testing.T) {
 					synctest.Wait()
 				}
 
-				got := awaitQueueResult(queueCtx, result)
+				got := await()
 				if !errors.Is(got.Err, tt.wantError) {
 					t.Fatalf("queue error = %v, want %v", got.Err, tt.wantError)
 				}
