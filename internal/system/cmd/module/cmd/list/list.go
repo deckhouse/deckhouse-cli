@@ -27,12 +27,13 @@ import (
 )
 
 var listLong = templates.LongDesc(`
-List enabled Deckhouse Kubernetes Platform modules.
+List enabled Deckhouse Kubernetes Platform modules in alphabetical order.
+
+On Module v2, the list includes modules whose status.enabled is true.
+The reserved global package is excluded. Both engines return an enabledModules array.
 
 © Flant JSC 2025`)
 
-// The /module/list debug endpoint also matches ".text" in its route,
-// but renders structured payloads as JSON anyway, so text is not offered.
 var outputFormats = []string{"yaml", "json"}
 
 func NewCommand() *cobra.Command {
@@ -55,24 +56,13 @@ func listModule(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("resolve output format: %w", err)
 	}
 
-	kubeconfigPath, err := cmd.Flags().GetString("kubeconfig")
+	config, kubeCl, err := utilk8s.NewClientSet(cmd)
 	if err != nil {
-		return fmt.Errorf("Failed to setup Kubernetes client: %w", err)
+		return fmt.Errorf("list enabled modules: %w", err)
 	}
 
-	contextName, err := cmd.Flags().GetString("context")
-	if err != nil {
-		return fmt.Errorf("Failed to setup Kubernetes client: %w", err)
-	}
-
-	config, kubeCl, err := utilk8s.SetupK8sClientSet(kubeconfigPath, contextName)
-	if err != nil {
-		return fmt.Errorf("Failed to setup Kubernetes client: %w", err)
-	}
-
-	err = deckhouse.QueryAPI(config, kubeCl, "list."+format)
-	if err != nil {
-		return fmt.Errorf("Error list modules: %w", err)
+	if err := deckhouse.QueryAPI(cmd.Context(), cmd.OutOrStdout(), config, kubeCl, "", "list", format); err != nil {
+		return fmt.Errorf("list enabled modules: %w", err)
 	}
 
 	return nil

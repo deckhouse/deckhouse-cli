@@ -3,20 +3,20 @@ package moduleconfig
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 
 	pkgerrors "github.com/pkg/errors"
-	"k8s.io/apimachinery/pkg/api/errors"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/dynamic"
 	"k8s.io/utils/ptr"
 
+	"github.com/deckhouse/deckhouse-cli/internal/moduleapi"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/module/api/v1alpha1"
 	constants "github.com/deckhouse/deckhouse-cli/internal/system/cmd/module/const"
 )
@@ -56,26 +56,24 @@ func (e *ExperimentalModuleError) Error() string {
 // experimentalModuleRegexp matches admission webhook errors for experimental modules.
 var experimentalModuleRegexp = regexp.MustCompile(`the '([^']+)' module is experimental`)
 
-// SetEnabledState sets the enabled state of a module via its ModuleConfig resource.
-// If the ModuleConfig does not exist, it will be created.
-func SetEnabledState(dynamicClient dynamic.Interface, name string, state EnabledState) (*Result, error) {
+// SetEnabledState sets the enabled state of a module via the active module API.
+// Only legacy ModuleConfig can be created without selecting a package version.
+func SetEnabledState(dynamicClient *moduleapi.Client, name string, state EnabledState) (*Result, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), constants.DefaultAPITimeout)
 	defer cancel()
 
-	resourceClient := dynamicClient.Resource(
-		schema.GroupVersionResource{
-			Group:    "deckhouse.io",
-			Version:  "v1alpha1",
-			Resource: "moduleconfigs",
-		},
-	)
+	resourceClient := dynamicClient.Config()
 
 	existing, err := resourceClient.Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		if !errors.IsNotFound(err) {
+		if !apierrors.IsNotFound(err) {
 			return nil, fmt.Errorf("failed to get module config '%s': %w", name, err)
 		}
-		// Resource not found, create new one
+
+		if dynamicClient.V2 {
+			return nil, fmt.Errorf("Module %q does not exist, create it with d8 system module enable %s --package-version <version>: %w", name, name, err)
+		}
+
 		obj, err := createModuleConfig(name, state)
 		if err != nil {
 			return nil, fmt.Errorf("failed to convert the '%s' module config: %w", name, err)
@@ -173,4 +171,34 @@ func patchSpec(state EnabledState) ([]byte, error) {
 	}
 
 	return patchBytes, nil
+}
+
+// CreateModule uses POST so that an explicit package selection cannot overwrite
+// an installed module, even when another client creates it concurrently.
+func CreateModule(ctx context.Context, client *moduleapi.Client, name, version, repository string) (*Result, error) {
+	if !client.V2 {
+		return nil, errors.New("package selection requires Module v2")
+	}
+
+	if version == "" {
+		return nil, errors.New("--package-version is required to create a Module")
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, constants.DefaultAPITimeout)
+	defer cancel()
+
+	spec := map[string]any{"enabled": true, "packageVersion": version}
+	if repository != "" {
+		spec["packageRepositoryName"] = repository
+	}
+
+	obj := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": moduleapi.Module.GroupVersion().String(), "kind": "Module",
+		"metadata": map[string]any{"name": name}, "spec": spec,
+	}}
+	if _, err := client.Modules().Create(ctx, obj, metav1.CreateOptions{}); err != nil {
+		return nil, parseOperationError(name, err)
+	}
+
+	return &Result{Status: Changed}, nil
 }

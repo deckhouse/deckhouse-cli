@@ -55,17 +55,24 @@ func TestArchiveStreamsToRedirectedStdout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var failLeaderLookup atomic.Bool
+	var failLeaderLookup, moduleV2 atomic.Bool
 	server := &httptest.Server{Listener: listener, Config: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/apis/deckhouse.io/v1beta1":
+			if moduleV2.Load() {
+				fmt.Fprint(w, `{"apiVersion":"v1","kind":"APIResourceList","groupVersion":"deckhouse.io/v1beta1","resources":[{"name":"modules","kind":"Module"}]}`)
+			} else {
+				w.WriteHeader(http.StatusNotFound)
+				fmt.Fprint(w, `{"kind":"Status","apiVersion":"v1","reason":"NotFound","code":404}`)
+			}
 		case "/api/v1/namespaces/d8-system/pods", "/api/v1/namespaces/d8-virtualization/pods":
 			if failLeaderLookup.Load() {
 				w.WriteHeader(http.StatusForbidden)
 				fmt.Fprint(w, `{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Forbidden","message":"test leader lookup denied","code":403}`)
 				return
 			}
-			fmt.Fprint(w, `{"apiVersion":"v1","kind":"PodList","items":[{"metadata":{"name":"deckhouse-0"}}]}`)
+			fmt.Fprintf(w, `{"apiVersion":"v1","kind":"PodList","items":[{"metadata":{"name":"deckhouse-0"},"spec":{"containers":[{"name":"deckhouse","env":[{"name":"DECKHOUSE_ENABLE_MODULE_V2","value":"%t"}]}]}}]}`, moduleV2.Load())
 		case "/api/v1/namespaces/d8-system/pods/deckhouse-0/exec":
 			// A refused pod exec still produces a completed archive with diagnostics.
 			w.WriteHeader(http.StatusForbidden)
@@ -98,14 +105,19 @@ users:
 		t.Fatal(err)
 	}
 
-	excluded := slices.DeleteFunc(debugtar.GetExcludableFiles(), func(file string) bool { return file == "ccm-logs" })
+	excluded := slices.DeleteFunc(debugtar.GetExcludableFiles(), func(file string) bool {
+		return file == "ccm-logs" || file == "deckhouse-converge.json"
+	})
+	mainArgs := []string{"--exclude", strings.Join(excluded, ",")}
 	for _, group := range []struct {
 		name string
 		args []string
 	}{
-		{"main", []string{"--exclude", strings.Join(excluded, ",")}},
+		{"classic", mainArgs},
+		{"module-v2", mainArgs},
 		{"virtualization", []string{"virtualization"}},
 	} {
+		moduleV2.Store(group.name == "module-v2")
 		for _, destination := range []string{"file", "pipe"} {
 			t.Run(group.name+"/"+destination, func(t *testing.T) {
 				dir := t.TempDir()
@@ -119,7 +131,7 @@ users:
 				cmd.SetErr(&stderr)
 
 				data := readArchiveOutput(t, cmd, destination == "pipe")
-				verifyArchive(t, data, group.name == "main")
+				verifyArchive(t, data, group.name)
 
 				if got := stderr.String(); !strings.Contains(got, "Collecting ") ||
 					!strings.Contains(got, "Debug archive collection completed.") {
@@ -211,7 +223,7 @@ func readArchiveOutput(t *testing.T, cmd *cobra.Command, pipe bool) []byte {
 	return data
 }
 
-func verifyArchive(t *testing.T, data []byte, wantModuleFailure bool) {
+func verifyArchive(t *testing.T, data []byte, group string) {
 	t.Helper()
 	zr, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
@@ -240,7 +252,10 @@ func verifyArchive(t *testing.T, data []byte, wantModuleFailure bool) {
 			if !bytes.Contains(report, []byte("test exec denied")) {
 				t.Fatalf("collection report missing exec failure: %s", report)
 			}
-			if wantModuleFailure &&
+			if bytes.Contains(report, []byte("deckhouse-converge.json")) != (group == "module-v2") {
+				t.Fatalf("unexpected convergence collector for %s: %s", group, report)
+			}
+			if group != "virtualization" &&
 				(!bytes.Contains(report, []byte("Could not fetch the list of active modules")) ||
 					!bytes.Contains(report, []byte("d8-{module-name}-ccm-logs.txt")) ||
 					bytes.Contains(report, []byte("csi-controller-logs"))) {

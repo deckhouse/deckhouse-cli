@@ -17,71 +17,20 @@ limitations under the License.
 package values
 
 import (
-	"errors"
-	"fmt"
-
 	"github.com/spf13/cobra"
 	"k8s.io/kubectl/pkg/util/templates"
 
-	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/module/deckhouse"
-	"github.com/deckhouse/deckhouse-cli/internal/utilk8s"
+	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/module/cli"
 )
 
-var valuesLong = templates.LongDesc(`
-Dump module hooks values.
+func NewCommand() *cobra.Command {
+	cmd := cli.NewDumpCommand("values")
+	cmd.Short = "Dump computed module values."
+	cmd.Long = templates.LongDesc(`
+Show the module's current values, including defaults, settings and changes made by hooks.
+Requires create on pods/exec in d8-system. Output may contain sensitive data.
 
 © Flant JSC 2025`)
 
-var outputFormats = []string{"yaml", "json"}
-
-func NewCommand() *cobra.Command {
-	valuesCmd := &cobra.Command{
-		Use:           "values",
-		Short:         "Dump values.",
-		Long:          valuesLong,
-		ValidArgs:     []string{"module_name"},
-		SilenceErrors: true,
-		SilenceUsage:  true,
-		RunE:          valuesModule,
-	}
-	utilk8s.AddOutputFlag(valuesCmd, "yaml", outputFormats...)
-
-	return valuesCmd
-}
-
-func valuesModule(cmd *cobra.Command, args []string) error {
-	if len(args) != 1 {
-		return errors.New("this command requires exactly 1 argument: module name")
-	}
-
-	moduleName := args[0]
-
-	format, err := utilk8s.GetOutputFormat(cmd, outputFormats...)
-	if err != nil {
-		return fmt.Errorf("resolve output format: %w", err)
-	}
-
-	kubeconfigPath, err := cmd.Flags().GetString("kubeconfig")
-	if err != nil {
-		return fmt.Errorf("Failed to setup Kubernetes client: %w", err)
-	}
-
-	contextName, err := cmd.Flags().GetString("context")
-	if err != nil {
-		return fmt.Errorf("Failed to setup Kubernetes client: %w", err)
-	}
-
-	config, kubeCl, err := utilk8s.SetupK8sClientSet(kubeconfigPath, contextName)
-	if err != nil {
-		return fmt.Errorf("Failed to setup Kubernetes client: %w", err)
-	}
-
-	pathFromOption := fmt.Sprintf("%s/values.%s", moduleName, format)
-
-	err = deckhouse.QueryAPI(config, kubeCl, pathFromOption)
-	if err != nil {
-		return fmt.Errorf("Error print values: %w", err)
-	}
-
-	return nil
+	return cmd
 }

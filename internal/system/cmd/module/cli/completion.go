@@ -21,56 +21,65 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/deckhouse/deckhouse-cli/internal/moduleapi"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/module/modulereleases"
 )
 
 // CompleteForApprove provides shell completion for the approve command.
 // It suggests pending releases that are not yet approved.
 func CompleteForApprove(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	return completeModuleReleaseAndVersion(cmd, args, toComplete, modulereleases.CanBeApproved)
+	return completeModuleReleaseAndVersion(cmd, args, toComplete, modulereleases.Approve)
 }
 
 // CompleteForApplyNow provides shell completion for the apply-now command.
 // It suggests pending releases that don't have the apply-now annotation.
 func CompleteForApplyNow(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	return completeModuleReleaseAndVersion(cmd, args, toComplete, modulereleases.CanBeAppliedNow)
+	return completeModuleReleaseAndVersion(cmd, args, toComplete, modulereleases.ApplyNow)
 }
 
 // completeModuleReleaseAndVersion provides shell completion for module names and versions.
-// It takes a ReleaseMatchFunc to filter releases by the given predicate.
-func completeModuleReleaseAndVersion(cmd *cobra.Command, args []string, toComplete string, match modulereleases.ReleaseMatchFunc) ([]string, cobra.ShellCompDirective) {
-	dynamicClient, err := GetDynamicClient(cmd)
+func completeModuleReleaseAndVersion(cmd *cobra.Command, args []string, toComplete string, action modulereleases.UpdateAction) ([]string, cobra.ShellCompDirective) {
+	if len(args) > 1 {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+
+	client, err := GetDynamicClient(cmd)
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveError
 	}
 
-	const (
-		completingModuleName = 0 // First argument: module name
-		completingVersion    = 1 // Second argument: version
-	)
+	client.OnFallback = nil
+	name := ""
+	filter := filterByPrefix
 
-	// Suggest module name / version by its prefix, entered by the user in the terminal.
-	switch len(args) {
-	case completingModuleName:
-		modules, err := modulereleases.ListModuleNames(dynamicClient)
-		if err != nil {
-			return nil, cobra.ShellCompDirectiveError
-		}
-
-		return filterByPrefix(modules, toComplete), cobra.ShellCompDirectiveNoFileComp
-	case completingVersion:
-		versions, err := modulereleases.FindVersions(dynamicClient, args[0], match)
-		if err != nil {
-			return nil, cobra.ShellCompDirectiveError
-		}
-
-		return filterVersionsByPrefix(versions, toComplete), cobra.ShellCompDirectiveNoFileComp
-	default:
-		return nil, cobra.ShellCompDirectiveNoFileComp
+	if len(args) == 1 {
+		name = args[0]
+		filter = filterVersionsByPrefix
 	}
+
+	items, err := moduleapi.WithFallback(client, func(c *moduleapi.Client) ([]string, error) {
+		if c.V2 {
+			return modulereleases.CompleteUpdates(cmd.Context(), c.Modules(), name, action)
+		}
+
+		if len(args) == 0 {
+			return modulereleases.ListModuleNames(c)
+		}
+
+		match := modulereleases.CanBeApproved
+		if action == modulereleases.ApplyNow {
+			match = modulereleases.CanBeAppliedNow
+		}
+
+		return modulereleases.FindVersions(c, name, match)
+	})
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveError
+	}
+
+	return filter(items, toComplete), cobra.ShellCompDirectiveNoFileComp
 }
 
-// filterByPrefix filters completion suggestions by user's partially typed input.
 func filterByPrefix(items []string, prefix string) []string {
 	if prefix == "" {
 		return items

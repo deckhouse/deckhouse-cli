@@ -52,7 +52,7 @@ func VirtualizationTarball(ctx context.Context, config *rest.Config, kubeCl kube
 
 	fmt.Fprintln(opts.Diagnostics, "Collecting virtualization debug info from Deckhouse...")
 
-	return writeArchive(ctx, opts, deckhouseCollector(config, kubeCl, pod), buildVirtualizationCommands(pods, skipDsLogs), "")
+	return writeArchive(ctx, opts, deckhouseCollector(config, kubeCl, pod.Name), buildVirtualizationCommands(pods, skipDsLogs), "")
 }
 
 // fetchVirtualizationPods lists the pods currently running in the

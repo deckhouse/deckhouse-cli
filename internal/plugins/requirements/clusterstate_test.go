@@ -20,6 +20,7 @@ import (
 	"context"
 	"testing"
 
+	dkplog "github.com/deckhouse/deckhouse/pkg/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
@@ -32,7 +33,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 
-	dkplog "github.com/deckhouse/deckhouse/pkg/log"
+	"github.com/deckhouse/deckhouse-cli/internal/moduleapi"
 )
 
 func deckhouseDeployment(version string) *appsv1.Deployment {
@@ -76,7 +77,7 @@ func moduleObjectCond(name, version, condType, condStatus string) *unstructured.
 func fakeDynamic(objs ...runtime.Object) *dynamicfake.FakeDynamicClient {
 	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
 		runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{moduleGVR: "ModuleList"},
+		map[schema.GroupVersionResource]string{moduleapi.LegacyModule: "ModuleList", moduleapi.Module: "ModuleList"},
 		objs...,
 	)
 }
@@ -147,4 +148,22 @@ func TestLoadClusterStateUnparseableKubernetesVersion(t *testing.T) {
 	state, err := LoadClusterState(context.Background(), kube, fakeDynamic(), dkplog.NewNop())
 	require.NoError(t, err)
 	assert.Nil(t, state.Kubernetes)
+}
+
+func TestModuleV2Requirements(t *testing.T) {
+	kube := fakeKube("v1.30.0", deckhouseDeployment("v1.79.0"))
+	kube.Resources = []*metav1.APIResourceList{{GroupVersion: "deckhouse.io/v1beta1", APIResources: []metav1.APIResource{{Name: "modules"}}}}
+	obj := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "deckhouse.io/v1beta1", "kind": "Module", "metadata": map[string]any{"name": "example"},
+		"spec":   map[string]any{"enabled": true, "packageVersion": "v1.3.0"},
+		"status": map[string]any{"enabled": true, "conditions": []any{map[string]any{"type": "Ready", "status": "False"}}, "currentVersion": map[string]any{"version": "v1.2.0"}},
+	}}
+	blocked := obj.DeepCopy()
+	blocked.SetName("blocked")
+	require.NoError(t, unstructured.SetNestedField(blocked.Object, false, "status", "enabled"))
+	state, err := LoadClusterState(t.Context(), kube, fakeDynamic(obj, blocked), dkplog.NewNop())
+	require.NoError(t, err)
+	require.True(t, state.Modules["example"].Enabled)
+	require.False(t, state.Modules["blocked"].Enabled)
+	require.Equal(t, "1.2.0", state.Modules["example"].Version.String())
 }

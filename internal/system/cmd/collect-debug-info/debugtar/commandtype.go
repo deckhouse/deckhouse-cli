@@ -17,8 +17,11 @@ type command struct {
 	Args []string
 	File string
 
-	// RequiredModule gates the command on a module being Ready (status.phase ==
-	// "Ready"): the command runs only when the name of some Ready module starts
+	// Fallback replaces a failed v2 entry with the corresponding legacy data.
+	Fallback *command
+
+	// RequiredModule gates the command on a module being Ready.
+	// The command runs only when the name of some Ready module starts
 	// with this string, so "cloud-provider" matches cloud-provider-aws. An empty
 	// string means always run.
 	//

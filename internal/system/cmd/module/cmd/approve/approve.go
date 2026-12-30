@@ -23,8 +23,10 @@ import (
 	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/kubectl/pkg/util/templates"
 
+	"github.com/deckhouse/deckhouse-cli/internal/moduleapi"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/module/api/v1alpha1"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/module/cli"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/module/modulereleases"
@@ -33,12 +35,8 @@ import (
 var approveLong = templates.LongDesc(`
 Approve a pending module release for installation.
 
-This command adds the annotation 'modules.deckhouse.io/approved="true"'
-to the specified ModuleRelease resource, allowing it to be deployed
-according to the update policy.
-
-This command is used for modules with Manual update policy that require
-explicit approval before deployment.
+On Module v2, this selects the next step from status.update.plan by writing
+spec.packageVersion. On legacy clusters, it annotates the pending ModuleRelease.
 
 © Flant JSC 2025`)
 
@@ -75,7 +73,30 @@ func approveRelease(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("initialize dynamic Kubernetes client: %w", err)
 	}
 
-	// Try to get the release
+	err = dynamicClient.Do(func(client *moduleapi.Client) error {
+		if client.V2 {
+			changed, err := modulereleases.UpdateModule(cmd.Context(), client.Modules(), moduleName, version, modulereleases.Approve)
+			if err != nil {
+				return fmt.Errorf("select package version: %w", err)
+			}
+
+			if !changed {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Module %s already has the requested update setting for %s.\n", moduleName, version)
+				return nil
+			}
+
+			fmt.Fprintf(cmd.OutOrStdout(), "Selected %s for Module %s.\n", version, moduleName)
+
+			return nil
+		}
+
+		return approveLegacyRelease(client, moduleName, version)
+	})
+
+	return pkgerrors.WithMessagef(err, "approve %s for module %q", version, moduleName)
+}
+
+func approveLegacyRelease(dynamicClient dynamic.Interface, moduleName, version string) error {
 	release, err := modulereleases.GetModuleRelease(dynamicClient, moduleName, version)
 	if err != nil {
 		if errors.IsNotFound(err) {

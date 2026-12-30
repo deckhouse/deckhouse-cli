@@ -40,6 +40,6 @@ func TestModuleCommandUsesDebugSocket(t *testing.T) {
 		"prometheus/values.yaml":    "http://localhost/module/prometheus/values.yaml",
 		"prometheus/snapshots.json": "http://localhost/module/prometheus/snapshots.json",
 	} {
-		require.Equal(t, []string{"curl", "--unix-socket", socket, url}, moduleCommand(pod, path))
+		require.Equal(t, []string{"curl", "--fail", "--silent", "--show-error", "--unix-socket", socket, url}, moduleCommand(pod, path))
 	}
 }

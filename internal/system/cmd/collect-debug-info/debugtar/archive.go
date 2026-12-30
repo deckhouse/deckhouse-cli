@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -49,13 +50,13 @@ type commandFailure struct {
 
 type collector func(context.Context, []string, io.Writer, io.Writer) error
 
-func deckhousePod(ctx context.Context, kubeCl kubernetes.Interface, timeout time.Duration) (string, error) {
+func deckhousePod(ctx context.Context, kubeCl kubernetes.Interface, timeout time.Duration) (*corev1.Pod, error) {
 	lookupCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	pod, err := utilk8s.GetDeckhousePodContext(lookupCtx, kubeCl)
+	pod, err := utilk8s.GetDeckhouseLeaderPodContext(lookupCtx, kubeCl)
 	if err != nil {
-		return "", fmt.Errorf("failed to get Deckhouse pod: %w", err)
+		return nil, fmt.Errorf("failed to get Deckhouse pod: %w", err)
 	}
 
 	return pod, nil
@@ -193,6 +194,22 @@ func collectEntry(ctx context.Context, opts Options, collect collector, tw *tar.
 	cancel()
 
 	notice, diagnostic := stderr.seal()
+
+	if streamErr != nil && cmd.Fallback != nil && ctx.Err() == nil {
+		// Discard any partial v2 output before writing a single legacy entry.
+		if err := stdout.cleanup(); err != nil {
+			return commandFailure{}, err
+		}
+
+		fmt.Fprintf(opts.Diagnostics, "%s: Module v2 unavailable, trying legacy resources.\n", cmd.File)
+
+		failure, err := collectEntry(ctx, opts, collect, tw, *cmd.Fallback)
+		if failure.err != nil {
+			failure.err = fmt.Errorf("Module v2: %w; legacy API: %w", streamErr, failure.err)
+		}
+
+		return failure, err
+	}
 
 	err := stdout.writeEntry(ctx, tw, cmd.File, notice)
 	if cleanupErr := stdout.cleanup(); cleanupErr != nil {

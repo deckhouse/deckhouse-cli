@@ -24,12 +24,15 @@ import (
 	"github.com/spf13/cobra"
 	"k8s.io/kubectl/pkg/util/templates"
 
+	"github.com/deckhouse/deckhouse-cli/internal/moduleapi"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/module/cli"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/module/moduleconfig"
 )
 
 var enableLong = templates.LongDesc(`
-Enable module using the ModuleConfig resource.
+Enable module using Module (v1beta1) or ModuleConfig (legacy).
+To create a new Module, specify --package-version and optionally
+--package-repository. If the operation falls back to ModuleConfig, only the enabled state is applied.
 
 © Flant JSC 2025`)
 
@@ -43,6 +46,9 @@ func NewCommand() *cobra.Command {
 		SilenceUsage:  true,
 		RunE:          enableModule,
 	}
+
+	enableCmd.Flags().String("package-version", "", "Package version for a new Module (for example v1.2.3)")
+	enableCmd.Flags().String("package-repository", "", "Repository name for a new Module")
 
 	return enableCmd
 }
@@ -59,20 +65,44 @@ func enableModule(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("initialize dynamic Kubernetes client: %w", err)
 	}
 
-	result, err := moduleconfig.SetEnabledState(dynamicClient, moduleName, moduleconfig.Enabled)
+	version, _ := cmd.Flags().GetString("package-version")
+	repository, _ := cmd.Flags().GetString("package-repository")
+
+	selectPackage := cmd.Flags().Changed("package-version") || cmd.Flags().Changed("package-repository")
+	if selectPackage && version == "" {
+		return errors.New("--package-version is required to create a Module")
+	}
+
+	result, err := moduleapi.WithFallback(dynamicClient, func(client *moduleapi.Client) (*moduleconfig.Result, error) {
+		if selectPackage {
+			if client.V2 {
+				return moduleconfig.CreateModule(cmd.Context(), client, moduleName, version, repository)
+			}
+
+			fmt.Fprintln(cmd.ErrOrStderr(), "Legacy ModuleConfig only sets enabled. Package version and repository cannot be selected.")
+		}
+
+		return moduleconfig.SetEnabledState(client, moduleName, moduleconfig.Enabled)
+	})
 	if err != nil {
 		var expErr *moduleconfig.ExperimentalModuleError
 		if errors.As(err, &expErr) {
 			fmt.Fprintf(os.Stderr, "%s Module '%s' is experimental and cannot be enabled.\n", cli.MsgError, expErr.ModuleName)
 			fmt.Fprintln(os.Stderr)
-			fmt.Fprintln(os.Stderr, "To enable experimental modules, add the following to your 'deckhouse' ModuleConfig:")
+
+			resource := "moduleconfigs.v1alpha1.deckhouse.io"
+			if dynamicClient.V2 {
+				resource = "modules.v1beta1.deckhouse.io"
+			}
+
+			fmt.Fprintf(os.Stderr, "To enable experimental modules, update %s/deckhouse:\n", resource)
 			fmt.Fprintln(os.Stderr)
 			fmt.Fprintln(os.Stderr, "  spec:")
 			fmt.Fprintln(os.Stderr, "    settings:")
 			fmt.Fprintln(os.Stderr, "      allowExperimentalModules: true")
 			fmt.Fprintln(os.Stderr)
 			fmt.Fprintln(os.Stderr, "Or run:")
-			fmt.Fprintln(os.Stderr, "  kubectl patch mc deckhouse --type=merge -p '{\"spec\":{\"settings\":{\"allowExperimentalModules\":true}}}'")
+			fmt.Fprintf(os.Stderr, "  kubectl patch %s deckhouse --type=merge -p '{\"spec\":{\"settings\":{\"allowExperimentalModules\":true}}}'\n", resource)
 
 			return fmt.Errorf("module '%s' is experimental", expErr.ModuleName)
 		}

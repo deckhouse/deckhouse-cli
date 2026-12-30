@@ -82,21 +82,22 @@ The report collects the following sections in order. The module engine on the le
 | 2 | Deckhouse Pods | `Pods` labeled `app=deckhouse` in `d8-system` | `NAME`, `READY` (ready/total containers), `STATUS` (phase), `RESTARTS` (summed), `AGE` |
 | 3 | Deckhouse Releases | `deckhousereleases.deckhouse.io/v1alpha1` (cluster-scoped) | `NAME`, `PHASE`, `TRANSITIONTIME` (as age), `MESSAGE` |
 | 4 | Deckhouse Edition | `Deployment/deckhouse` in `d8-system`, annotation `core.deckhouse.io/edition` | The edition string (e.g. `CE`, `EE`, `CSE`) |
-| 5 | Deckhouse ModuleConfig | `ModuleConfig/deckhouse` (`deckhouse.io/v1alpha1`), field `spec.settings` | The platform settings as a sorted, nested tree (credentials masked - see below) |
+| 5 | Deckhouse settings | `Module/deckhouse` (`deckhouse.io/v1beta1`) or legacy `ModuleConfig/deckhouse` (`deckhouse.io/v1alpha1`), field `spec.settings` | The platform settings as a sorted, nested tree (credentials masked - see below) |
 | 6 | Deckhouse Licensing key | `EffectiveLicense/deckhouse-platform` and `ClusterLicense` objects in `deckhouse.io/v1alpha1` (cluster-scoped) | Compliance state, active key and expiration, cluster size and licensable capacity, quota usage (used/limit), uncovered nodes, key counts, cluster key issues, and auto-renewal when reported |
 | 7 | Deckhouse Registry | `Secret/deckhouse-registry` in `d8-system` | `Registry` (host/path) and `Scheme` (from the secret's `imagesRegistry` / `scheme` keys) |
 | 8 | Cluster Alerts | `clusteralerts.deckhouse.io/v1alpha1` (cluster-scoped) | `SEVERITY`, `ALERT`, `SUM` - identical alerts aggregated into a count, sorted by severity then name |
-| 9 | Modules | `modules.deckhouse.io/v1alpha1` (cluster-scoped) | `NAME`, `WEIGHT`, `SOURCE`, `PHASE`, `ENABLED`, `READY` for **CNI** modules only |
+| 9 | CNI in cluster | `modules.deckhouse.io`, `v1beta1` on Module v2 or `v1alpha1` on classic | Module source, state, enablement and readiness |
 | 10 | Deckhouse Convergence (Module v2) | `GET /api/v1/converge` on the leader | Phase, elapsed time when available, package counts and a short list of failures or running packages |
 | 10 | Deckhouse Queue (classic) | `/queue/list.text` via `curl` in the leader pod | Tasks grouped under their queue, with errors and totals in controller order |
 
 Section behaviors that are easy to miss:
 
 - **Edition** reads a single annotation on the `deckhouse` Deployment. If the annotation is absent, the section renders a red error rather than an empty notice.
-- **ModuleConfig settings** dumps `spec.settings` verbatim as an indented tree, **masking credentials**: any value under a key whose name contains `password`, `secret`, `token`, `license`, `dockercfg`, `apikey`, `accesskey`, or `credential` (case-insensitive) is replaced with `***`, and that masking is inherited by everything nested beneath such a key. When `spec.settings` is absent or empty, the section counts as collected and its details are omitted.
+- Kubernetes discovery selects the Module API for settings and CNI independently of the controller API. Each failed read can fall back to the corresponding classic resource without changing the other sections.
+- **Module settings** dumps `spec.settings` verbatim as an indented tree, **masking credentials**: any value under a key whose name contains `password`, `secret`, `token`, `license`, `dockercfg`, `apikey`, `accesskey`, or `credential` (case-insensitive) is replaced with `***`, and that masking is inherited by everything nested beneath such a key. When `spec.settings` is absent or empty, the section counts as collected and its details are omitted.
 - **Licensing** is omitted from the report and section count when the API does not serve `EffectiveLicense`. An unpublished object or a denied read produces an informational note. A denied read counts toward the total but not as collected. In the summary, `Warning` and `Grace` use a yellow `[WARN]`; `Violation` and `NoUpdateRight` use a red `[WARN]`. License times are shown in UTC.
 - **Cluster Alerts** groups duplicate alerts (same severity + name) into a single row with a `SUM` count; the per-alert phase is read but not shown.
-- **Modules** is filtered client-side to entries whose name contains `cni`. `ENABLED` reads `EnabledByModuleManager` like `kubectl get module`, with a blank cell when that condition is absent. `READY` reads `IsReady`.
+- **CNI** includes modules whose name contains `cni`. On Module v2 the table reads `REPOSITORY` from `spec.packageRepositoryName`, `STATE` from `status.summary.state`, `ENABLED` from `status.enabled` and `READY` from the `Ready` condition. A dash means the field is absent. A disabled module can have no readiness condition. Classic retains `WEIGHT`, `SOURCE`, `PHASE` and the `EnabledByModuleManager` and `IsReady` conditions. When the CLI cannot identify the leader or its module engine, it reads the compatible `v1alpha1` view of CNI and reports a leader error without querying either controller endpoint.
 - **Deckhouse Convergence** uses the same snapshot and phase rules as [`d8 system converge`](../system/README.md#module-convergence). Only `converged: true` produces `[OK]`. Work in progress is `[INFO]`. A pause or package failure raises `[WARN]`. A failure becomes `Blocked` once no packages are running. These states count as collected. A failed API request produces `[ERROR]` and leaves the CNI section available. The details list up to three failed packages in name order, or up to three running packages if none failed. Use `d8 system converge` for the full tree and error messages.
 - **Deckhouse Queue** on classic uses the same exec-based fetcher as [`d8 system queue list`](../system/README.md#queues-queue). It selects the pod with `app=deckhouse,leader=true` in `d8-system` and runs `curl --fail --silent --show-error --unix-socket <socket> http://localhost/queue/list.text` in the `deckhouse` container. The socket path comes from `DEBUG_UNIX_SOCKET` or defaults to `/var/run/shell-operator/debug.socket`. This works with a protected controller API.
 
@@ -105,11 +106,11 @@ Section behaviors that are easy to miss:
 ## Data sources and prerequisites
 
 - **Namespaced reads (`d8-system`).** The CLI lists Deckhouse pods and selects the leader by its `leader=true` label. It also reads the `deckhouse` Deployment and the `deckhouse-registry` Secret.
-- **Cluster-scoped reads:** Control plane nodes, Deckhouse Releases, Cluster Alerts, Modules, and the `deckhouse` ModuleConfig.
+- **Cluster-scoped reads:** Control plane nodes, Deckhouse Releases, Cluster Alerts, Modules, and the `deckhouse` ModuleConfig on legacy clusters.
 - **Licensing permissions.** The section uses `get` on `effectivelicenses.deckhouse.io` for `deckhouse-platform`. Key and record counts also require `list` on `clusterlicenses.deckhouse.io`. The `Keys` row shows aggregate counts and reason codes on success or an error when the counts are unavailable.
 - **Module v2 access.** An unprotected controller requires `get pods/proxy` in `d8-system`. For a protected controller the CLI reads the serving CA from `ConfigMap/kube-rbac-proxy-ca.crt` and connects over HTTPS with the current kubeconfig identity. The endpoint requires the permission granted by the `access-to-deckhouse-debug` Role in `d8-system`. See [runtime API access](../system/README.md#runtime-api-api-hidden).
 - **Classic queue access.** In addition to resource read access (`get`/`list`), this section requires permission to `create pods/exec` in `d8-system`, `curl` in the `deckhouse` container, and the controller debug API Unix socket inside the pod.
-- **Sensitivity:** although ModuleConfig credentials are masked, a saved report still contains the registry host, node IP addresses, and alert text. Treat it accordingly when attaching it to a ticket.
+- **Sensitivity:** although module settings credentials are masked, a saved report still contains the registry host, node IP addresses, and alert text. Treat it accordingly when attaching it to a ticket.
 
 ---
 

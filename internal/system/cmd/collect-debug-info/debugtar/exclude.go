@@ -2,6 +2,7 @@ package debugtar
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -43,6 +44,11 @@ func newExcludeSet(excludeFiles []string) map[string]bool {
 		if name != "" {
 			set[name] = true
 		}
+	}
+
+	// Existing queue exclusions also cover the structured copy on Module v2.
+	if set["deckhouse-queue"] {
+		set["deckhouse-queues"] = true
 	}
 
 	return set
@@ -113,10 +119,12 @@ func suggestExcludeNames(unknown, accepted []string) string {
 // GetExcludableFiles returns the tokens accepted by --exclude, one per archive
 // entry, as printed by --list-exclude.
 func GetExcludableFiles() []string {
-	seen := make(map[string]bool, len(debugCommands))
+	// --list-exclude must work without connecting to a cluster.
+	commands := slices.Concat(debugCommands, controllerV2Commands, resourceV2Commands)
+	seen := make(map[string]bool, len(commands))
 
-	files := make([]string, 0, len(debugCommands))
-	for _, cmd := range debugCommands {
+	files := make([]string, 0, len(commands))
+	for _, cmd := range commands {
 		name := excludeBaseName(cmd)
 		if !seen[name] {
 			seen[name] = true

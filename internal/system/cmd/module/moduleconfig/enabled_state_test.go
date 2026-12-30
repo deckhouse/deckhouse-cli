@@ -8,6 +8,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/fake"
+
+	"github.com/deckhouse/deckhouse-cli/internal/moduleapi"
 )
 
 func TestSetEnabledState(t *testing.T) {
@@ -90,7 +92,7 @@ func TestSetEnabledState(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := SetEnabledState(tt.args.dynamicClient, tt.args.name, tt.args.state)
+			result, err := SetEnabledState(&moduleapi.Client{Interface: tt.args.dynamicClient}, tt.args.name, tt.args.state)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("SetEnabledState() error = %v, wantErr %v", err, tt.wantErr)
 				return

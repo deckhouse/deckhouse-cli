@@ -41,11 +41,11 @@ d8 system  (aliases: s, p, platform)
 │   └── static-cluster-configuration
 ├── module                              Operate DKP modules
 │   ├── list                            List enabled modules
-│   ├── enable  <module>                Set ModuleConfig spec.enabled=true
-│   ├── disable <module>                Set ModuleConfig spec.enabled=false
+│   ├── enable  <module>                Set spec.enabled=true
+│   ├── disable <module>                Set spec.enabled=false
 │   ├── maintenance enable|disable <module>   Toggle spec.maintenance
-│   ├── approve   <module> <version>    Approve a Manual-policy ModuleRelease
-│   ├── apply-now <module> <version>    Deploy a ModuleRelease now, ignoring update windows
+│   ├── approve   <module> <version>    Approve the next module update
+│   ├── apply-now <module> <version>    Skip module update windows
 │   ├── values    <module>             Dump the module's computed hook values
 │   └── snapshots <module>             Dump the module's hook snapshots
 ├── package                             Operate DKP packages
@@ -95,9 +95,9 @@ Before any subcommand runs, `d8 system` validates that `--kubeconfig` points at 
 
 Commands in this subtree use one of five access paths. Knowing which a command uses explains its prerequisites and its failure modes.
 
-1. **Direct Kubernetes API.** The command reads or writes a specific resource through the API server using your kubeconfig credentials. Used by `get`/`edit` (Secrets in `kube-system`), `module enable`/`disable`/`maintenance` (`ModuleConfig`), `module approve`/`apply-now` (`ModuleRelease`), and `package scan` (`PackageRepositoryOperation`). Requires the corresponding RBAC (get/patch/create on those resources).
+1. **Direct Kubernetes API.** The command reads or writes a specific resource through the API server using your kubeconfig credentials. Used by `get`/`edit` (Secrets in `kube-system`), `module list` (`Module` on Module v2), `module enable`/`disable`/`maintenance` (`Module` or legacy `ModuleConfig`), `module approve`/`apply-now` (`Module` or legacy `ModuleRelease`), and `package scan` (`PackageRepositoryOperation`). Requires the corresponding RBAC permissions (`get`, `list`, `patch` or `create`).
 
-2. **Exec into the Deckhouse leader pod.** On classic clusters, `module list`, `module values`, `module snapshots` and the default `queue main` and `queue list` commands use `curl` with `DEBUG_UNIX_SOCKET` in the `deckhouse` container. The Deployment sets it to `/tmp/shell-operator-debug.socket`. If unset, the default is `/var/run/shell-operator/debug.socket`. On Module v2, `api packages` uses the private socket `/tmp/deckhouse-debug.socket`. Both sockets work with either value of `enableProtectedControllerAPI`. These commands require `list` on `pods` and `create` on `pods/exec` in `d8-system`. `collect-debug-info` also runs diagnostic commands inside the controller.
+2. **Exec into the Deckhouse leader pod.** `module values` and `module snapshots` query the leader in `d8-system` (`app=deckhouse,leader=true`) through `curl` in the `deckhouse` container. On classic, these commands, `module list` and the default `queue main` and `queue list` use `DEBUG_UNIX_SOCKET`. The Deployment sets it to `/tmp/shell-operator-debug.socket`. If unset, the default is `/var/run/shell-operator/debug.socket`. On Module v2, `module values`, `module snapshots` and `api packages` use the private socket `/tmp/deckhouse-debug.socket`. Both sockets work with either value of `enableProtectedControllerAPI`. These commands require `list` on `pods` and `create` on `pods/exec` in `d8-system`. `collect-debug-info` also runs diagnostic commands inside the controller.
 
 3. **Port-forward to the Deckhouse leader pod.** On classic clusters, `queue list`/`main` with `--http` send the HTTP request to the TCP listener of the same self-API at `127.0.0.1:9652` themselves, over the API server's `pods/portforward` subresource (WebSockets, falling back to SPDY, like kubectl), so nothing has to run inside the container. This path needs RBAC to `create pods/portforward` in `d8-system` instead of `pods/exec`; with user-authz that is the separate `portForwarding` switch, while exec comes with the `PrivilegedUser` level. The leader pod is found the same way as for exec. This path works only with an unprotected controller API. With `enableProtectedControllerAPI` the controller does not serve the self-API over plain HTTP on loopback, so when the `deckhouse` container has `DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API=true` the command fails before opening the tunnel and points to the default exec mode. `pods/proxy` cannot replace it: the self-API listens on loopback only, and the kube-rbac-proxy that publishes it on port 4204 never receives your token, because the API server drops the `Authorization` header before proxying.
 
@@ -142,13 +142,17 @@ Behavior worth knowing before you use it:
 
 ## Modules: `module`
 
-Manage the DKP module lifecycle. The state-changing commands (`enable`, `disable`, `maintenance`, `approve`, `apply-now`) edit `ModuleConfig`/`ModuleRelease` resources through the Kubernetes API; the read commands (`list`, `values`, `snapshots`) dump data from the controller's in-pod self-API and therefore need a running leader pod.
+The CLI discovers whether the API server serves `modules` at `deckhouse.io/v1beta1`. The global `moduleV2Enabled` setting controls this in Deckhouse. The presence of package CRDs or a `v1alpha1` Module alone does not identify the active controller. On any discovery or Module v2 operation error, the CLI retries the operation once using the legacy API, including after a failed write, a missing Module, an authorization error or a conflict. State-changing commands warn on stderr before retrying. If both attempts fail, the error includes both causes. A successful legacy write may have no effect on a migrated module because Deckhouse mirrors its configuration from Module.
+
+With Module v2, state changes require `get` and `patch` on cluster-scoped Modules. Creating a Module needs `create`. Listing modules and completing module names need `list`. The controller builds the update plan from ModulePackage and ModulePackageVersion objects in the selected PackageRepository. The CLI reads that plan without changing the catalog.
+
+The debug archive includes repository scan summaries, package channels and version metadata on v2 clusters. Repository credentials are omitted. Treat `deckhouse-module-configs.json` as sensitive because it contains module settings. Use `--exclude deckhouse-module-configs` to omit that entry.
 
 Output convention across the group: lines reporting an **applied change** go to **stdout**; "already in that state" notices, warnings, and errors go to **stderr**. Message prefixes are colorized - `[INFO]` green, `[WARN]` yellow, `[ERROR]` red.
 
 ### `d8 system module list`
 
-Lists the enabled modules by querying the controller. The payload is rendered by DKP and printed raw (there are no client-side columns).
+Returns an alphabetically sorted `enabledModules` array. On Module v2, the CLI lists `Module` resources directly through the Kubernetes API and selects those with `status.enabled: true`, excluding `global`. On classic clusters and during legacy fallback, it queries the leader pod's debug endpoint.
 
 | Flag | Short | Type | Default | Description |
 |---|---|---|---|---|
@@ -156,33 +160,44 @@ Lists the enabled modules by querying the controller. The payload is rendered by
 
 ### `d8 system module enable <module>` / `disable <module>`
 
-Sets `spec.enabled` on the module's `ModuleConfig` (`deckhouse.io/v1alpha1`, cluster-scoped) to `true` / `false`. Takes exactly one argument, the module name.
+Sets `spec.enabled` on the existing Module or legacy ModuleConfig.
 
-- If the `ModuleConfig` does not exist, **both** commands create it with the corresponding `spec.enabled` value - `disable` on an unknown module does not error, it creates a disabled config.
+- On Module v2, create a missing module with `d8 system module enable <module> --package-version <version> [--package-repository <repository>]`. Use the version as published in ModulePackageVersion. These flags never replace an existing Module. On fallback the CLI warns that ModuleConfig supports only the enabled state for this operation. The requested package version and repository are not applied.
+
+- On legacy clusters, if the `ModuleConfig` does not exist, **both** commands create it with the corresponding `spec.enabled` value - `disable` on an unknown module does not error, it creates a disabled config.
 - If the module is already in the requested state, the command reports it on stderr and makes no change.
-- `enable` has a dedicated hint path: when the admission webhook rejects a module as experimental, it prints a ready-to-run `kubectl patch` that sets `allowExperimentalModules: true` on the `deckhouse` ModuleConfig, then exits with an error.
+- `enable` has a dedicated hint path: when the admission webhook rejects a module as experimental, it prints a ready-to-run `kubectl patch` that sets `allowExperimentalModules: true` on the `deckhouse` Module or ModuleConfig, then exits with an error.
 
 ### `d8 system module maintenance enable|disable <module>`
 
-Toggles maintenance mode by setting or clearing `spec.maintenance` on the module's `ModuleConfig` (takes exactly one argument). While maintenance is on, Deckhouse stops reconciling that module's resources, which lets you hand-edit them.
+Toggles maintenance mode by setting or clearing `spec.maintenance` on the Module or legacy ModuleConfig. While maintenance is on, Deckhouse stops reconciling that module's resources, which lets you hand-edit them.
 
 - `enable` sets `spec.maintenance: "NoResourceReconciliation"`; `disable` removes the field (restoring normal reconciliation).
-- Unlike `module enable`/`disable`, this **does not create** the `ModuleConfig`. If it is missing the command prints `[ERROR] ModuleConfig '<name>' does not exist.` and points you at `d8 system module enable <name>` first.
+- The resource must exist. On legacy clusters, if the ModuleConfig is missing the command prints `[ERROR] ModuleConfig '<name>' does not exist.` and points you at `d8 system module enable <name>` first.
 
 ### `d8 system module approve <module> <version>`
 
-Approves a pending `ModuleRelease` for a module whose update policy is **Manual**, by adding the annotation `modules.deckhouse.io/approved="true"`. Requires exactly two arguments; a missing `v` prefix on the version is added automatically (`0.3.10` -> `v0.3.10`).
+On Module v2, selects the first version in `status.update.plan` by patching `spec.packageVersion`. The v2 path rejects skipped steps and requires the current upgrade to finish before accepting another approval. The command accepts versions with or without the leading `v`. Both update commands use the resource version read with the plan, so a concurrent change causes a conflict. The legacy fallback uses the requested ModuleRelease name.
+
+On legacy clusters, approves a pending `ModuleRelease` for a module whose update policy is **Manual**, by adding the annotation `modules.deckhouse.io/approved="true"`. Requires exactly two arguments; a missing `v` prefix on the version is added automatically (`0.3.10` -> `v0.3.10`).
 
 - Only releases in the `Pending` phase can be approved. If the release is already approved, or is not in `Pending`, the command prints a notice and **exits 0** without changing anything - it does not treat these as errors.
 - If the release is not found, it suggests the nearest versions and lists the pending releases available for that module.
 
 ### `d8 system module apply-now <module> <version>`
 
-Forces immediate deployment of a `ModuleRelease` (for modules on the **Auto** policy that have update windows or a future `applyAfter`), by adding the annotation `modules.deckhouse.io/apply-now="true"`. Same argument rules, phase checks, exit-0-on-noop behavior, and not-found suggestions as `approve`.
+On Module v2, sets `packages.deckhouse.io/apply-now` to a pending target or planned version. The controller skips update windows through that version inclusive. Manual approval and compatibility checks still apply. The CLI preserves any higher limit already set.
+
+On legacy clusters, forces immediate deployment of a `ModuleRelease` (for modules on the **Auto** policy that have update windows or a future `applyAfter`), by adding the annotation `modules.deckhouse.io/apply-now="true"`. Same argument rules, phase checks, exit-0-on-noop behavior, and not-found suggestions as `approve`.
 
 ### `d8 system module values <module>` / `snapshots <module>`
 
-Dump, respectively, the module's computed hook **values** and its hook **snapshots** (cached hook objects) from the controller's in-pod API. Each takes exactly one argument, the module name.
+Both commands take one module name. They need permission to list pods and create `pods/exec` sessions in `d8-system`. The output can contain sensitive data.
+
+- `values` prints the computed values, including defaults, settings and changes made by hooks. On Module v2, only `info.values` from the named package is printed. An active revision with no values returns `{}`. A missing module or a module without an active revision returns an error.
+- `snapshots` prints the controller's current hook snapshots and operation counters by hook and Kubernetes binding. On Module v2, a module without initialized hooks can return `{}`. A binding with no matching objects has an empty `snapshot` list. The command keeps each engine's encoding. For example, a YAML field named `filterresult` on classic can appear as `filterResult` on Module v2.
+
+On Module v2 these commands use the private package API and also accept `global`. For applications (`namespace.name`), use `d8 system api packages`.
 
 | Flag | Short | Type | Default | Description |
 |---|---|---|---|---|
@@ -321,16 +336,30 @@ d8 system collect-debug-info > /home/admin/deckhouse-debug-$(date +"%Y_%m_%d").t
 
 For non-terminal stdout, `d8` streams the binary archive directly. This includes redirection, pipes, and output captured by a CI runner. With `>`, the shell can create or truncate the target before `d8` starts. If collection fails or is interrupted, the target can be empty or incomplete. On Linux and macOS, cancellation interrupts writes to a blocked stdout pipe. If the reader closes the pipe, the command returns a write error and attempts to remove temporary files.
 
-The client executes diagnostic commands inside the Deckhouse leader pod and packages their results where `d8` runs. The CCM, CSI controller, and CAPO controller log collectors run once per matching cloud provider module. If the list of Ready modules is unavailable, collectors with a stable file name still run and per-module templates are skipped. The archive report records the lookup error and the affected templates.
+The client executes diagnostic commands inside the Deckhouse leader pod and packages their results where `d8` runs. The leader pod flag selects the controller snapshots. Kubernetes API discovery selects the module resources. If a Module v2 collector has a legacy equivalent, it discards partial results and retries that entry once on failure. A module is ready when `status.phase` is `Ready` on classic or `status.summary.state` is `Ready` on a Module v2 `deckhouse.io/v1beta1` resource. The CCM, CSI controller, and CAPO controller log collectors run once per matching ready cloud provider module. If the module list is unavailable, collectors with a stable file name still run and per-module templates are skipped. The archive report records the lookup error and the affected templates.
 
 | Flag | Short | Type | Default | Description |
 |---|---|---|---|---|
 | `--exclude` | | string list | (none) | Comma-separated keys from `--list-exclude`, with optional file extensions and surrounding whitespace. Ordinary entries match by exact name. Use `ccm-logs`, `csi-controller-logs`, or `capo-controller-logs` to skip all provider-specific entries of that type. |
-| `--list-exclude` | `-l` | bool | `false` | Print accepted keys and exit without contacting the cluster or creating an archive. |
+| `--list-exclude` | `-l` | bool | `false` | Print the combined set of keys for classic and Module v2 without contacting the cluster or creating an archive. |
 | `--command-timeout` | | duration | `2m` | Positive timeout for leader lookup, module lookup, and each individual in-pod command. |
 | `--request-interval` | | duration | `0` | Nonnegative pause after processing each result and before starting the next in-pod command. Use `0` to collect without a pause. |
 
 Cloud provider log file names are generated from the active provider modules and vary between clusters. Use provider-independent `--exclude` keys such as `ccm-logs`, `csi-controller-logs`, and `capo-controller-logs` to run the same command across clusters. Each key excludes all matching provider entries. `--exclude` rejects generated file names.
+
+On Module v2 the collector reads the controller's debug socket inside the leader pod. This uses the archive's existing `pods/exec` permission with either setting of `enableProtectedControllerAPI`. The following entries are specific to Module v2.
+
+| Entry | Contents |
+|---|---|
+| `deckhouse-converge.json` | Convergence snapshot including all `waitsFor` dependencies. |
+| `deckhouse-queues.json` | Hook queues by package, including the waiting counts and the tasks returned by the controller. |
+| `deckhouse-scheduler.json` | Scheduler state for all packages. |
+| `deckhouse-module-packages.json` | Package catalog with status. |
+| `deckhouse-module-package-versions.json` | Package versions, usage and conditions. |
+| `deckhouse-module-overrides.json` | External modules in development mode, their repository, requested image tag and installed version. |
+| `deckhouse-package-repositories.json` | Repository addresses, scan status and package counts. Credentials and free-form scan messages are omitted. |
+
+`deckhouse-queue.txt` contains the controller's hook queue table on Module v2. Use `--exclude deckhouse-queue` to skip both the text and JSON queue entries, or `--exclude deckhouse-queues` to skip only the JSON entry. `deckhouse-maintenance-modules.txt` uses `Module.spec.maintenance` on Module v2 and `ModuleConfig.spec.maintenance` on classic. The source, update policy and pull override entries are specific to classic. On Module v2, `deckhouse-enabled-modules.json` holds module status, installed versions and update plans. The module settings are collected separately in `deckhouse-module-configs.json`.
 
 The archive includes `archive-diagnostics.txt` when a collector fails, times out, or emits diagnostic stderr even with a zero exit status, or when the module lookup fails. A successful `kubectl logs` request with an empty pod selection is marked `[INFO]` in the report. Output already collected is kept, so some entries can be empty or truncated. Recoverable diagnostics stay in the archive. Progress, the final path, and errors that stop collection go to stderr.
 
@@ -345,6 +374,8 @@ On Linux, if the filesystem does not support renaming without replacing an exist
 Output larger than 16 MiB per collector is buffered in a separate temporary file. That file is created in the working directory in file mode or in the system temporary directory in stdout mode, and is removed after its contents are added to the archive. If cleanup fails after a collector's output has been added to the archive, the command reports the temporary path in stderr and finishes the archive. File mode can require space for the compressed archive and the largest uncompressed collector result. A collection or write failure, or cancellation before publication, triggers temporary file cleanup. After forced termination, temporary files can remain.
 
 **Handle the archive as sensitive.** It contains unredacted container logs and the full audit policy Secret (`kube-system-audit-policy.json`). The collector redacts `kubeRBACProxyCA` and the registry `dockercfg` in `cluster-global-values.json`. For the `cluster-key` Secret, it saves only metadata and strips the `kubectl.kubernetes.io/last-applied-configuration` annotation.
+
+On Module v2, `cluster-global-values.json` contains only `info.values` from the global package dump. The collector masks known credential fields in global values, settings and registry data inside the pod. Module v2 configuration entries omit status and annotations, including copies of the applied settings. The classic module config and source entries retain status and omit the last-applied annotation. These filters do not cover arbitrary secrets in logs, error messages or custom fields. `--exclude deckhouse-licensing` only skips the licensing entry.
 
 ### `collect-debug-info virtualization`
 
@@ -373,7 +404,7 @@ The client reads the pod list using your kubeconfig, so your account needs `list
 
 ## Runtime API: `api` (hidden)
 
-`d8 system api` covers the runtime API of the Deckhouse controller, one leaf per route. The command is hidden from help because the API exists only when the controller runs Module v2 (`DECKHOUSE_ENABLE_MODULE_V2=true`, the `enableModuleV2` setting). Without it the same port is served by addon-operator: `healthz`, `readyz` and `metrics` still answer, `/api/v1/...` and `/endpoints` answer 404.
+`d8 system api` covers the runtime API of the Deckhouse controller, one leaf per route. The command is hidden from help because the API exists only when the controller runs Module v2 (`DECKHOUSE_ENABLE_MODULE_V2=true`, the global `moduleV2Enabled` setting). Without it the same port is served by addon-operator: `healthz`, `readyz` and `metrics` still answer, `/api/v1/...` and `/endpoints` answer 404.
 
 The command selects the leader pod, or the replica named by `--pod`, through the Kubernetes API. For public routes, it chooses a transport from two environment variables of that pod's `deckhouse` container: `DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API`, which carries the `enableProtectedControllerAPI` setting of the `deckhouse` module, and `ADDON_OPERATOR_LISTEN_ADDRESS`:
 
@@ -485,9 +516,11 @@ d8 system module disable cni-cilium
 d8 system module maintenance enable  my-module
 d8 system module maintenance disable my-module
 
-# Approve a Manual-policy release, or force an Auto-policy release out the door now
-d8 system module approve   csi-hpe v0.3.10
-d8 system module apply-now  csi-hpe 0.3.10          # 'v' prefix added automatically
+# Approve the next version in the update plan
+d8 system module approve csi-hpe v0.3.10
+
+# Skip update windows through this version. Manual updates still need approval.
+d8 system module apply-now csi-hpe 0.3.10
 
 # Inspect a module's computed values and hook snapshots
 d8 system module values    prometheus -o json
@@ -546,10 +579,10 @@ d8 system --kubeconfig ~/.kube/prod.config --context prod module list
 ## Behavior and safety notes
 
 - **`edit` writes live, unvalidated.** No schema check, no diff, no confirmation - the patch lands on the `kube-system` Secret the moment you save a changed file. Quit the editor with a non-zero status to cancel.
-- **`disable` creates a `ModuleConfig`** when none exists (as a disabled config), whereas **`maintenance` requires** the `ModuleConfig` to pre-exist. `enable`/`disable` auto-create; `maintenance` does not.
-- **`approve` / `apply-now` are annotation-only and idempotent.** They never error on an already-annotated or non-`Pending` release; they print a notice and exit 0.
+- **On legacy clusters, `disable` creates a `ModuleConfig`** when none exists (as a disabled config), whereas **`maintenance` requires** the `ModuleConfig` to pre-exist. `enable`/`disable` auto-create; `maintenance` does not.
+- **Module updates.** On Module v2, `approve` sets `Module.spec.packageVersion` to the next version in `status.update.plan`. `apply-now` sets the `packages.deckhouse.io/apply-now` annotation on the Module. On classic clusters, both commands annotate a pending `ModuleRelease`. Repeating an already applied request skips the write.
 - **`package scan` does not scan locally and does not wait.** It creates a `PackageRepositoryOperation` and returns; results are reported by the platform, not the CLI.
-- **Leader discovery.** `module list`/`values`/`snapshots`, `queue` commands and `collect-debug-info` look for a pod matching `app=deckhouse,leader=true` in `d8-system`. If the leader is unavailable, retry after the election. A running Module v2 `queue list --watch` retries automatically.
+- **Leader discovery.** `module list` needs the leader only on classic clusters or during legacy fallback. `module values`, `module snapshots`, `queue` commands and `collect-debug-info` look for a pod matching `app=deckhouse,leader=true` in `d8-system` on both engines. If the leader is unavailable, retry after the election. On Module v2, `queue list --watch` retries automatically.
 - **The debug archive is sensitive** (unredacted logs and the raw audit policy Secret, `kube-system-audit-policy.json`) and should be stored and shared securely.
 - **`collect-debug-info` takes no positional arguments.** A misspelled subcommand (`virtualisation`) is rejected with `unknown command` instead of silently running the full cluster-wide collection.
 - **stdout vs stderr:** `module` state changes print to stdout while notices/warnings/errors print to stderr, which makes it easy to script against applied changes only.

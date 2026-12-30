@@ -1,10 +1,24 @@
 package debugtar
 
-// This file holds the command table of the cluster-wide debug archive and
-// nothing else: which command produces which archive entry. The table of the
-// separate virtualization archive lives in virtualization.go, the shape of a
-// single entry in commandtype.go, and the mechanics of selecting, excluding and
-// running these commands in selection.go, exclude.go and archive.go.
+import "slices"
+
+var (
+	debugCommands   = archiveCommands(false, false)
+	debugCommandsV2 = archiveCommands(true, true)
+)
+
+func archiveCommands(controllerV2, resourcesV2 bool) []command {
+	controller, resources := classicControllerCommands, classicResourceCommands
+	if controllerV2 {
+		controller = controllerV2Commands
+	}
+
+	if resourcesV2 {
+		resources = resourceV2Commands
+	}
+
+	return slices.Concat(controller, resources, commonCommands)
+}
 
 const licensingArchiveFile = "deckhouse-licensing.txt"
 
@@ -67,8 +81,7 @@ done <<< "$crds"
 printf ']\n' || exit 1
 exit "$status"`
 
-// debugCommands - a complete list of commands for collecting debug information.
-var debugCommands = []command{
+var classicControllerCommands = []command{
 	{
 		File: "deckhouse-queue.txt",
 		Cmd:  "deckhouse-controller",
@@ -79,16 +92,21 @@ var debugCommands = []command{
 		Cmd:  "bash",
 		Args: []string{"-c", `set -o pipefail; deckhouse-controller global values -o json | jq '.internal.modules.kubeRBACProxyCA = "REDACTED" | .modulesImages.registry.dockercfg = "REDACTED"'`},
 	},
+}
+
+var classicResourceCommands = []command{
 	{
 		File: "deckhouse-enabled-modules.json",
 		Cmd:  "bash",
-		Args: []string{"-c", "set -o pipefail; kubectl get modules -o json | " + listItemsCommand},
+		Args: []string{"-c", "set -o pipefail; " + getClassicModules + " | " + listItemsCommand},
 	},
 	{
 		File: "deckhouse-module-sources.json",
 		Cmd:  "bash",
-		Args: []string{"-c", "set -o pipefail; kubectl get modulesources -o json | " + listItemsCommand},
+		Args: []string{"-c", "set -o pipefail; kubectl get modulesources -o json | jq -se '" + listItemsFilter + " | map(" + redactModule + ")' 2>/dev/null"},
 	},
+	maintenanceCommand(getModuleConfigs),
+	jsonCommand("deckhouse-module-configs.json", getModuleConfigs, classicModuleConfigs),
 	{
 		File: "deckhouse-module-pull-overrides.json",
 		Cmd:  "bash",
@@ -99,11 +117,9 @@ var debugCommands = []command{
 		Cmd:  "bash",
 		Args: []string{"-c", "set -o pipefail; kubectl get moduleupdatepolicies -o json | " + listItemsCommand},
 	},
-	{
-		File: "deckhouse-maintenance-modules.txt",
-		Cmd:  "bash",
-		Args: []string{"-c", `set -o pipefail; kubectl get moduleconfig -ojson | jq -r '.items[] | select(.spec.maintenance == "NoResourceReconciliation") | .metadata.name'`},
-	},
+}
+
+var commonCommands = []command{
 	{
 		File: "cluster-events.json",
 		Cmd:  "kubectl",
@@ -279,11 +295,6 @@ kubectl -n d8-system get deployment deckhouse -o json | jq -e '
 		Args: []string{"-c", "set -o pipefail; kubectl get authorizationrules.deckhouse.io -A -o json | " + listItemsCommand},
 	},
 	{
-		File: "deckhouse-module-configs.json",
-		Cmd:  "kubectl",
-		Args: []string{"get", "moduleconfig", "-o", "json"},
-	},
-	{
 		File: licensingArchiveFile,
 		Cmd:  "bash",
 		Args: []string{"-c", `set -o pipefail
@@ -396,7 +407,15 @@ exit "$status"`},
 	{
 		File: "other-storage-deckhouse-io-terminating.txt",
 		Cmd:  "bash",
-		Args: []string{"-c", `set -o pipefail; kubectl get $(kubectl api-resources --api-group=storage.deckhouse.io --verbs=list -o name | paste -sd, -) --ignore-not-found -A --chunk-size=200 -o json | jq -r '.items[] | select(.apiVersion == "storage.deckhouse.io/v1alpha1") | select(.metadata.deletionTimestamp != null) | "[\(.kind)] \(.metadata.namespace // "-")/\(.metadata.name)"'`},
+		Args: []string{"-c", `set -o pipefail
+resources=$(kubectl api-resources --api-group=storage.deckhouse.io --verbs=list -o name | paste -sd, -) || exit 1
+if [[ -z "$resources" ]]; then exit 0; fi
+
+kubectl get "$resources" --ignore-not-found -A --chunk-size=200 -o json | jq -r '
+  .items[]
+  | select(.apiVersion == "storage.deckhouse.io/v1alpha1")
+  | select(.metadata.deletionTimestamp != null)
+  | "[\(.kind)] \(.metadata.namespace // "-")/\(.metadata.name)"'`},
 	},
 	{
 		File: "network-ingressnginxcontrollers.json",

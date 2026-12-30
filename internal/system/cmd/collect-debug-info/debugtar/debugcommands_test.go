@@ -105,7 +105,7 @@ func TestLicensingCollector(t *testing.T) {
 // so the placeholder would leak into the collected archive as a literal
 // string instead of a resolved module name.
 func TestDebugCommandsModuleExpansionInvariant(t *testing.T) {
-	for _, cmd := range debugCommands {
+	for _, cmd := range slices.Concat(debugCommands, controllerV2Commands, resourceV2Commands) {
 		if cmd.RequiredModule != "" {
 			continue
 		}
@@ -131,7 +131,7 @@ func TestDebugCommandsModuleExpansionInvariant(t *testing.T) {
 // jsonpath counts as a pipeline too. Deciding otherwise would mean parsing
 // shell here, and an extra `set -o pipefail` costs nothing.
 func TestBashPipelinesSetPipefail(t *testing.T) {
-	for _, cmd := range slices.Concat(debugCommands, virtualizationCommands) {
+	for _, cmd := range slices.Concat(debugCommands, controllerV2Commands, resourceV2Commands, virtualizationCommands) {
 		if cmd.Cmd != "bash" {
 			continue
 		}

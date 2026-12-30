@@ -11,8 +11,13 @@ import (
 // may carry an unresolved placeholder.
 func TestGetExcludableFilesAreUsableTokens(t *testing.T) {
 	tokens := GetExcludableFiles()
-	if len(tokens) != len(debugCommands) {
-		t.Errorf("got %d tokens for %d commands", len(tokens), len(debugCommands))
+	if !slices.IsSorted(tokens) || len(slices.Compact(slices.Clone(tokens))) != len(tokens) {
+		t.Fatal("exclude tokens must be sorted and unique")
+	}
+	for _, cmd := range slices.Concat(debugCommands, debugCommandsV2) {
+		if !slices.Contains(tokens, excludeBaseName(cmd)) {
+			t.Errorf("missing --exclude token for %s", cmd.File)
+		}
 	}
 
 	for _, token := range tokens {

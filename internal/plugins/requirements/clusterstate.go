@@ -24,12 +24,12 @@ import (
 	"github.com/Masterminds/semver/v3"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
 	dkplog "github.com/deckhouse/deckhouse/pkg/log"
 
+	"github.com/deckhouse/deckhouse-cli/internal/moduleapi"
 	modulecond "github.com/deckhouse/deckhouse-cli/internal/status/tools/constants"
 )
 
@@ -40,9 +40,6 @@ const (
 
 	conditionStatusTrue = "True"
 )
-
-// moduleGVR identifies the Deckhouse Module custom resource.
-var moduleGVR = schema.GroupVersionResource{Group: "deckhouse.io", Version: "v1alpha1", Resource: "modules"}
 
 // ModuleState is the cluster-side fact about a single Deckhouse module.
 type ModuleState struct {
@@ -82,9 +79,11 @@ func LoadClusterState(ctx context.Context, kubeCl kubernetes.Interface, dynamicC
 		return nil, err
 	}
 
-	modules, err := clusterModules(ctx, dynamicCl)
+	client := moduleapi.Discover(dynamicCl, kubeCl.Discovery())
+
+	modules, err := moduleapi.WithFallback(client, func(c *moduleapi.Client) (map[string]ModuleState, error) { return clusterModules(ctx, c) })
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read cluster modules: %w", err)
 	}
 
 	return &ClusterState{
@@ -141,8 +140,8 @@ func clusterDeckhouseVersion(ctx context.Context, kubeCl kubernetes.Interface, l
 	return version, nil
 }
 
-func clusterModules(ctx context.Context, dynamicCl dynamic.Interface) (map[string]ModuleState, error) {
-	list, err := dynamicCl.Resource(moduleGVR).List(ctx, metav1.ListOptions{})
+func clusterModules(ctx context.Context, dynamicCl *moduleapi.Client) (map[string]ModuleState, error) {
+	list, err := dynamicCl.Modules().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("list deckhouse modules: %w", err)
 	}
@@ -160,11 +159,16 @@ func clusterModules(ctx context.Context, dynamicCl dynamic.Interface) (map[strin
 	return modules, nil
 }
 
-// moduleEnabled reports whether a module is on. It mirrors the repo convention
+// moduleEnabled uses the resolved v2 state. On legacy clusters it follows the convention
 // (internal/status/objects/cni_modules): enabled when either the module-config or
 // the module-manager condition is True. The OR avoids reporting an enabled module
 // as off mid-reconcile, when only one condition has flipped.
 func moduleEnabled(obj map[string]any) bool {
+	if obj["apiVersion"] == moduleapi.Module.GroupVersion().String() {
+		enabled, _, _ := unstructured.NestedBool(obj, "status", "enabled")
+		return enabled
+	}
+
 	conditions, found, err := unstructured.NestedSlice(obj, "status", "conditions")
 	if !found || err != nil {
 		return false
@@ -186,7 +190,12 @@ func moduleEnabled(obj map[string]any) bool {
 }
 
 func moduleVersion(obj map[string]any) *semver.Version {
-	raw, found, err := unstructured.NestedString(obj, "properties", "version")
+	path := []string{"properties", "version"}
+	if obj["apiVersion"] == moduleapi.Module.GroupVersion().String() {
+		path = []string{"status", "currentVersion", "version"}
+	}
+
+	raw, found, err := unstructured.NestedString(obj, path...)
 	if !found || err != nil || raw == "" {
 		return nil
 	}

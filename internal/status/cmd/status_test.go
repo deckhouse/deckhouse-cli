@@ -79,6 +79,7 @@ users:
 		queueDeadline  bool
 		queueBlocked   bool
 		moduleV2       bool
+		cniFallback    bool
 		proxyForbidden bool
 		noLeader       bool
 		noSettings     bool
@@ -86,18 +87,19 @@ users:
 		license        string
 		licenseSummary string
 	}{
-		{name: "complete without licensing CRD", requests: 9},
-		{name: "module v2", requests: 10, moduleV2: true},
-		{name: "module v2 denied convergence", requests: 10, moduleV2: true, proxyForbidden: true},
-		{name: "no elected leader", requests: 9, noLeader: true},
-		{name: "module config without settings", requests: 9, noSettings: true},
-		{name: "with licensing", requests: 10, license: "violation", licenseSummary: "[WARN]  Licensing"},
-		{name: "licensing not started", requests: 9, license: "not started", licenseSummary: "[INFO]  Licensing"},
-		{name: "licensing forbidden", requests: 9, license: "forbidden", licenseSummary: "[INFO]  Licensing"},
-		{name: "queue deadline", requests: 9, queueDeadline: true},
-		{name: "queue blocked past deadline", requests: 9, queueDeadline: true, queueBlocked: true},
-		{name: "partial with one empty success", failed: 8, requests: 9},
-		{name: "every section fails", failed: 9, requests: 9, wantErr: "all cluster status sections failed"},
+		{name: "complete without licensing CRD", requests: 10},
+		{name: "module v2", requests: 11, moduleV2: true},
+		{name: "module v2 with legacy CNI fallback", requests: 12, moduleV2: true, cniFallback: true},
+		{name: "module v2 denied convergence", requests: 11, moduleV2: true, proxyForbidden: true},
+		{name: "no elected leader", requests: 10, noLeader: true},
+		{name: "module config without settings", requests: 10, noSettings: true},
+		{name: "with licensing", requests: 11, license: "violation", licenseSummary: "[WARN]  Licensing"},
+		{name: "licensing not started", requests: 10, license: "not started", licenseSummary: "[INFO]  Licensing"},
+		{name: "licensing forbidden", requests: 10, license: "forbidden", licenseSummary: "[INFO]  Licensing"},
+		{name: "queue deadline", requests: 10, queueDeadline: true},
+		{name: "queue blocked past deadline", requests: 10, queueDeadline: true, queueBlocked: true},
+		{name: "partial with one empty success", failed: 8, requests: 10},
+		{name: "every section fails", failed: 9, requests: 10, wantErr: "all cluster status sections failed"},
 		{name: "client setup fails", startupFail: true, wantErr: "failed to setup Kubernetes client"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -150,6 +152,23 @@ users:
 						if tt.proxyForbidden {
 							code, body = http.StatusForbidden, `{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Forbidden","code":403}`
 						}
+					case path == "/apis/deckhouse.io/v1beta1/modules/deckhouse" && tt.moduleV2:
+						body = `{"apiVersion":"deckhouse.io/v1beta1","kind":"Module","spec":{"settings":{"password":"private-setting","bundle":"Default"}}}`
+					case path == "/apis/deckhouse.io/v1beta1/modules" && tt.cniFallback:
+						code, body = http.StatusForbidden, `{"apiVersion":"v1","kind":"Status","reason":"Forbidden","code":403}`
+					case path == "/apis/deckhouse.io/v1alpha1/modules" && tt.cniFallback:
+						body = `{"apiVersion":"deckhouse.io/v1alpha1","kind":"ModuleList","items":[
+							{"metadata":{"name":"cni-cilium"},"properties":{"weight":21,"source":"Embedded"},
+							 "status":{"phase":"Ready","conditions":[{"type":"EnabledByModuleManager","status":"True"},{"type":"IsReady","status":"True"}]}}
+						]}`
+					case path == "/apis/deckhouse.io/v1beta1/modules" && tt.moduleV2:
+						body = `{"apiVersion":"deckhouse.io/v1beta1","kind":"ModuleList","items":[
+							{"metadata":{"name":"cni-cilium"},"spec":{"packageRepositoryName":"embedded"},
+							 "status":{"enabled":true,"summary":{"state":"Ready"},"conditions":[{"type":"Ready","status":"True"}]}},
+							{"metadata":{"name":"cni-flannel"},"spec":{"packageRepositoryName":"embedded"},
+							 "status":{"enabled":false,"summary":{"state":"Disabled"}}},
+							{"metadata":{"name":"unrelated-module"}}
+						]}`
 					case path == "/api/v1/namespaces/d8-system/pods":
 						body = `{"apiVersion":"v1","kind":"PodList","items":[{"metadata":{"name":"classic","labels":{"leader":"true"}},"spec":{"containers":[{"name":"deckhouse"}]}}]}`
 					case strings.HasSuffix(path, "/deployments/deckhouse"):
@@ -165,6 +184,12 @@ users:
 						}
 					default:
 						body = `{"apiVersion":"deckhouse.io/v1alpha1","kind":"List","items":[]}`
+					}
+				}
+				if path == "/apis/deckhouse.io/v1beta1" {
+					code, body = http.StatusNotFound, `{"kind":"Status","apiVersion":"v1","reason":"NotFound","code":404}`
+					if tt.moduleV2 {
+						code, body = http.StatusOK, `{"apiVersion":"v1","kind":"APIResourceList","groupVersion":"deckhouse.io/v1beta1","resources":[{"name":"modules","kind":"Module"}]}`
 					}
 				}
 				if strings.HasSuffix(path, "/effectivelicenses/deckhouse-platform") {
@@ -253,6 +278,17 @@ users:
 					t.Errorf("unsupported licensing unexpectedly present:\n%s", out.String())
 				}
 				if tt.moduleV2 {
+					require.Contains(t, out.String(), "[OK]    CNI                   cni-cilium ready")
+					require.Contains(t, out.String(), "Module Deckhouse Settings:")
+					require.NotContains(t, out.String(), "private-setting")
+					require.NotContains(t, out.String(), "unrelated-module")
+					if tt.cniFallback {
+						require.Contains(t, out.String(), "WEIGHT")
+						require.NotContains(t, out.String(), "REPOSITORY")
+					} else {
+						require.Contains(t, out.String(), "cni-flannel        embedded       Disabled      False    -")
+						require.NotContains(t, out.String(), "WEIGHT")
+					}
 					require.NotContains(t, out.String(), "Deckhouse queue")
 					if tt.proxyForbidden {
 						collected--

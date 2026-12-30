@@ -400,7 +400,7 @@ When a contract being checked declares a cluster requirement and the checks are 
 |---|---|---|
 | Kubernetes version | `GET /version` | `gitVersion`; unknown when it does not parse |
 | Deckhouse version | `get` the Deployment `d8-system/deckhouse` | its annotation `core.deckhouse.io/version`; unknown when absent or not a version |
-| Modules | `list` `modules.deckhouse.io/v1alpha1` | per module: enabled when its condition `EnabledByModuleManager` or `EnabledByModuleConfig` is `True`; the version from `properties.version`, unknown when absent or not a version |
+| Modules | `list` Modules at `deckhouse.io/v1beta1` when served, otherwise `v1alpha1` | Module v2 uses `status.enabled` and `status.currentVersion.version`. A legacy module is enabled when its condition `EnabledByModuleManager` or `EnabledByModuleConfig` is `True`; the version from `properties.version`, unknown when absent or not a version |
 
 All three requests are made whichever requirement is declared, and a failed one fails the snapshot and with it the command: d8 does not install or run a plugin whose requirements it cannot verify (§4, item 2). A snapshot is kept for the rest of the command, but a failed one is not, so `install --all` tries again for each plugin.
 

@@ -25,24 +25,32 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/client-go/dynamic"
 
+	"github.com/deckhouse/deckhouse-cli/internal/moduleapi"
 	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusresult"
 	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusstyle"
 )
 
 // Status orchestrates retrieval, processing, and formatting of the resource's current status.
-func Status(ctx context.Context, dynamicClient dynamic.Interface, palette statusstyle.Palette) statusresult.StatusResult {
-	settings, err := getModuleConfigSettings(ctx, dynamicClient)
+func Status(ctx context.Context, dynamicClient *moduleapi.Client, palette statusstyle.Palette) statusresult.StatusResult {
+	var kind string
 
-	output := fmt.Sprintf("Error getting ModuleConfig settings: %v", err)
+	settings, err := moduleapi.WithFallback(dynamicClient, func(c *moduleapi.Client) ([]ConfigSetting, error) {
+		kind = "ModuleConfig"
+		if c.V2 {
+			kind = "Module"
+		}
+
+		return getModuleConfigSettings(ctx, c, kind)
+	})
+
+	output := fmt.Sprintf("Error getting %s settings: %v", kind, err)
 	if err == nil {
-		output = formatModuleConfigSettings(settings, palette)
+		output = formatModuleConfigSettings(settings, palette, kind)
 	}
 
 	return statusresult.StatusResult{
-		Title:  "Deckhouse ModuleConfig",
+		Title:  "Deckhouse " + kind,
 		Level:  0,
 		Output: output,
 		Err:    err,
@@ -57,22 +65,16 @@ type ConfigSetting struct {
 	Items    []ConfigSetting
 }
 
-func getModuleConfigSettings(ctx context.Context, dynamicClient dynamic.Interface) ([]ConfigSetting, error) {
-	gvr := schema.GroupVersionResource{
-		Group:    "deckhouse.io",
-		Version:  "v1alpha1",
-		Resource: "moduleconfigs",
-	}
-
-	mc, err := dynamicClient.Resource(gvr).Get(ctx, "deckhouse", metav1.GetOptions{})
+func getModuleConfigSettings(ctx context.Context, dynamicClient *moduleapi.Client, kind string) ([]ConfigSetting, error) {
+	mc, err := dynamicClient.Config().Get(ctx, "deckhouse", metav1.GetOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("failed to get ModuleConfig: %w", err)
+		return nil, fmt.Errorf("failed to get %s: %w", kind, err)
 	}
 
 	rawSettings, found, err := unstructured.NestedMap(mc.Object, "spec", "settings")
 	if err != nil {
 		// The accessor error may contain the raw value, including credentials.
-		return nil, errors.New("invalid ModuleConfig spec.settings: expected an object")
+		return nil, errors.New("invalid " + kind + " spec.settings: expected an object")
 	}
 
 	if !found {
@@ -181,13 +183,13 @@ func configSettingsProcessing(key string, data interface{}, sensitive bool) Conf
 	}
 }
 
-func formatModuleConfigSettings(settings []ConfigSetting, palette statusstyle.Palette) string {
+func formatModuleConfigSettings(settings []ConfigSetting, palette statusstyle.Palette, kind string) string {
 	if len(settings) == 0 {
 		return ""
 	}
 
 	var out strings.Builder
-	out.WriteString(palette.Heading("ModuleConfig Deckhouse Settings:"))
+	out.WriteString(palette.Heading(kind + " Deckhouse Settings:"))
 	out.WriteByte('\n')
 	writeSettingsTree(&out, settings, "", false, palette)
 

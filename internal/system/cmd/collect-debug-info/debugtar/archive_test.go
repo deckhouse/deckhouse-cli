@@ -139,9 +139,11 @@ func TestBuiltinCommandTablesProduceValidArchives(t *testing.T) {
 		"virtualization":        true,
 	}
 
-	expanded, _ := filterAndExpandCommands(debugCommands, activeModules, true, nil)
-	if err := validateCommands(expanded); err != nil {
-		t.Errorf("expanded cluster-wide commands: %v", err)
+	for _, commands := range [][]command{debugCommands, debugCommandsV2} {
+		expanded, _ := filterAndExpandCommands(commands, activeModules, true, nil)
+		if err := validateCommands(expanded); err != nil {
+			t.Errorf("expanded cluster-wide commands: %v", err)
+		}
 	}
 
 	pods := []virtualizationPod{

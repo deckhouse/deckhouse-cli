@@ -24,21 +24,22 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/kubectl/pkg/util/templates"
 
+	"github.com/deckhouse/deckhouse-cli/internal/moduleapi"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/module/cli"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/module/moduleconfig"
 )
 
 var maintenanceLong = templates.LongDesc(`
-Enable or disable maintenance mode for a module via its ModuleConfig resource.
+Enable or disable maintenance mode for a module via Module (v1beta1) or ModuleConfig (legacy).
 
 While maintenance mode is enabled, Deckhouse stops reconciling the module's
 resources (it sets 'spec.maintenance="NoResourceReconciliation"' on the
-ModuleConfig). This lets you develop or tweak the module's resources.
+resource). This lets you develop or tweak the module's resources.
 
 Disabling maintenance mode removes the 'spec.maintenance' field and lets
 Deckhouse resume normal reconciliation.
 
-The module's ModuleConfig must already exist. If it does not enable it first.
+The module configuration must already exist.
 
 © Flant JSC 2026`)
 
@@ -62,13 +63,13 @@ func NewCommand() *cobra.Command {
 	maintenanceCmd.AddCommand(
 		newSwitchCommand(
 			"enable",
-			"Enable maintenance mode for a module using ModuleConfig resource.",
+			"Enable maintenance mode for a module.",
 			maintenanceEnableExample,
 			moduleconfig.NoResourceReconciliation,
 		),
 		newSwitchCommand(
 			"disable",
-			"Disable maintenance mode for a module using ModuleConfig resource.",
+			"Disable maintenance mode for a module.",
 			maintenanceDisableExample,
 			moduleconfig.DefaultReconciliation,
 		),
@@ -98,9 +99,11 @@ func switchMaintenance(cmd *cobra.Command, moduleName string, state moduleconfig
 		return fmt.Errorf("initialize dynamic Kubernetes client: %w", err)
 	}
 
-	result, err := moduleconfig.SetMaintenanceState(dynamicClient, moduleName, state)
+	result, err := moduleapi.WithFallback(dynamicClient, func(client *moduleapi.Client) (*moduleconfig.Result, error) {
+		return moduleconfig.SetMaintenanceState(client, moduleName, state)
+	})
 	if err != nil {
-		if errors.IsNotFound(err) {
+		if errors.IsNotFound(err) && !dynamicClient.V2 {
 			fmt.Fprintf(os.Stderr, "%s ModuleConfig '%s' does not exist.\n", cli.MsgError, moduleName)
 			fmt.Fprintln(os.Stderr)
 			fmt.Fprintln(os.Stderr, "Create it first by enabling the module:")

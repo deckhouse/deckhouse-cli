@@ -42,11 +42,11 @@ func NewCommand() *cobra.Command {
 	}
 
 	moduleCmd.AddCommand(
-		// Release management (ModuleRelease)
+		// Release management
 		approve.NewCommand(),
 		applynow.NewCommand(),
 
-		// Module state (ModuleConfig)
+		// Module state
 		enable.NewCommand(),
 		disable.NewCommand(),
 		maintenance.NewCommand(),

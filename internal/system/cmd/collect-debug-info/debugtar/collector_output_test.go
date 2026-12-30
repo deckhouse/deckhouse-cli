@@ -99,6 +99,22 @@ func TestCollectorPartialResults(t *testing.T) {
   esac
 }
 `
+	const storage = `kubectl() {
+  case "$*" in
+    'api-resources --api-group=storage.deckhouse.io '*)
+      if [[ "$MOCK_DISCOVERY" == empty ]]; then return 0; fi
+      printf 'volumes.storage.deckhouse.io\npools.storage.deckhouse.io\n'
+      if [[ "$MOCK_DISCOVERY" == failed ]]; then echo 'discovery failed' >&2; return 7; fi ;;
+    'get volumes.storage.deckhouse.io,pools.storage.deckhouse.io '*)
+      if [[ "$MOCK_DISCOVERY" == forbidden ]]; then echo 'list forbidden' >&2; return 7; fi
+      echo '{"items":[
+        {"apiVersion":"storage.deckhouse.io/v1alpha1","kind":"Volume","metadata":{"name":"old","namespace":"test","deletionTimestamp":"2026-01-01T00:00:00Z"}},
+        {"apiVersion":"storage.deckhouse.io/v1alpha1","kind":"Pool","metadata":{"name":"active"}}
+      ]}' ;;
+    *) return 8 ;;
+  esac
+}
+`
 	const deployment = `kubectl() {
   if [[ "$*" != '-n d8-system get deployment deckhouse -o json' ]]; then return 8; fi
   echo called >> "$MOCK_CALLS"
@@ -120,6 +136,10 @@ func TestCollectorPartialResults(t *testing.T) {
 		{"Istio partial", "d8-istio-custom-resources.json", istio, "", `[{"resource":"first.networking.istio.io","items":[{"name":"first"}]},{"resource":"last.gateway.networking.k8s.io","items":[]}]`, "CRD error.istio.io"},
 		{"Istio discovery failed", "d8-istio-custom-resources.json", istio, "failed", "[]", "Could not discover Istio and Gateway API CRDs"},
 		{"no matching CRDs", "d8-istio-custom-resources.json", istio, "empty", "[]", ""},
+		{"storage without resource types", "other-storage-deckhouse-io-terminating.txt", storage, "empty", "", ""},
+		{"storage discovery failed", "other-storage-deckhouse-io-terminating.txt", storage, "failed", "", "discovery failed"},
+		{"storage terminating objects", "other-storage-deckhouse-io-terminating.txt", storage, "", "[Volume] test/old\n", ""},
+		{"storage list failed", "other-storage-deckhouse-io-terminating.txt", storage, "forbidden", "", "list forbidden"},
 		{"deployment", "deckhouse-version.json", deployment, "", `{"core.deckhouse.io/edition":"EE","core.deckhouse.io/version":"v1","image":"deckhouse:v1"}`, ""},
 		{"no deckhouse container", "deckhouse-version.json", deployment, "missing", `{"core.deckhouse.io/edition":null,"core.deckhouse.io/version":"v1"}`, ""},
 		{"deployment request failed", "deckhouse-version.json", deployment, "failed", "", "deployment unavailable"},
@@ -137,12 +157,10 @@ func TestCollectorPartialResults(t *testing.T) {
 			}
 
 			entries := readCollectorArchive(t, entry, collect)
-			if tc.want == "" {
-				if len(entries[tc.file]) != 0 {
-					t.Fatalf("entry after failed collection: %q", entries[tc.file])
-				}
-			} else {
+			if tc.want != "" && strings.HasSuffix(tc.file, ".json") {
 				assertCollectorJSON(t, entries[tc.file], tc.want)
+			} else if data, ok := entries[tc.file]; !ok || string(data) != tc.want {
+				t.Fatalf("entry %s: present=%t, got %q, want %q", tc.file, ok, data, tc.want)
 			}
 
 			report := string(entries[archiveDiagnosticsFile])
@@ -238,6 +256,66 @@ func readCollectorArchive(t *testing.T, entry command, collect collector) map[st
 			t.Fatal(err)
 		}
 
+		if _, exists := entries[header.Name]; exists {
+			t.Fatalf("duplicate archive entry: %q", header.Name)
+		}
 		entries[header.Name] = data
+	}
+}
+
+func TestV2Collectors(t *testing.T) {
+	bash := requireCollectorShell(t)
+	legacy := debugCommands
+	v2 := debugCommandsV2
+	for _, cmd := range legacy {
+		if strings.Contains(cmd.File, "package-") {
+			t.Fatalf("unexpected legacy command %s", cmd.File)
+		}
+	}
+	checked := 0
+	for _, entry := range v2 {
+		switch entry.File {
+		case "deckhouse-module-sources.json", "deckhouse-module-pull-overrides.json", "deckhouse-module-update-policies.json":
+			t.Fatalf("unexpected legacy command %s", entry.File)
+		case "deckhouse-package-repositories.json", "deckhouse-enabled-modules.json", "deckhouse-maintenance-modules.txt", "deckhouse-module-configs.json":
+			checked++
+			cmd := exec.CommandContext(t.Context(), bash, "-c", `kubectl() {
+   echo '{"items":[{"metadata":{"name":"example","annotations":{"last":"private"}},"spec":{"registry":{"password":"private"},"settings":{"token":"private"},"maintenance":"NoResourceReconciliation"},"status":{"lastAppliedConfiguration":{"password":"private"}}}]}'
+   }
+   `+entry.Args[1])
+			out, err := cmd.Output()
+			if err != nil || !bytes.Contains(out, []byte("example")) {
+				t.Fatalf("%s: %v %s", entry.File, err, out)
+			}
+			if bytes.Contains(out, []byte("private")) {
+				t.Fatalf("credentials in %s", entry.File)
+			}
+		}
+	}
+	if checked != 4 {
+		t.Fatalf("checked %d v2 collectors", checked)
+	}
+}
+
+func TestModuleDiagnosticFallback(t *testing.T) {
+	commands := debugCommandsV2
+	i := slices.IndexFunc(commands, func(c command) bool { return c.File == "deckhouse-module-configs.json" })
+	if i < 0 {
+		t.Fatal("missing module config entry")
+	}
+	entry := commands[i]
+	entries := readCollectorArchive(t, entry, func(_ context.Context, args []string, out, _ io.Writer) error {
+		if strings.Contains(args[2], getModulesV2) {
+			_, _ = io.WriteString(out, "partial")
+			return errors.New("v2 unavailable")
+		}
+		if !strings.Contains(args[2], getModuleConfigs) {
+			t.Fatalf("unexpected fallback: %v", args)
+		}
+		_, _ = io.WriteString(out, "legacy")
+		return nil
+	})
+	if got := string(entries[entry.File]); got != "legacy" {
+		t.Fatalf("expected legacy entry, got %q", got)
 	}
 }

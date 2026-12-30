@@ -25,6 +25,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic/fake"
 
+	"github.com/deckhouse/deckhouse-cli/internal/moduleapi"
 	"github.com/deckhouse/deckhouse-cli/internal/status/tools/statusstyle"
 )
 
@@ -85,7 +86,7 @@ func TestFormatModuleConfigSettingsTree(t *testing.T) {
 				want.WriteString(palette.Frame(row[0]) + " " + row[1] + "\n")
 			}
 
-			got := formatModuleConfigSettings(settings, palette)
+			got := formatModuleConfigSettings(settings, palette, "ModuleConfig")
 			if got != want.String() {
 				t.Fatalf("want tree %q, got %q", want.String(), got)
 			}
@@ -108,7 +109,7 @@ func TestFormatModuleConfigSettingsNestedArrays(t *testing.T) {
 		},
 	}
 
-	output := formatModuleConfigSettings(configSettingsFromMapProcessing(settings), statusstyle.Palette{})
+	output := formatModuleConfigSettings(configSettingsFromMapProcessing(settings), statusstyle.Palette{}, "ModuleConfig")
 	remaining := output
 	for _, line := range []string{
 		"first", "#1:", "second", "name: nested-object", "#2:", "third",
@@ -132,7 +133,7 @@ func TestFormatModuleConfigSettingsMasksNestedArrayValues(t *testing.T) {
 		},
 	}
 
-	output := formatModuleConfigSettings(configSettingsFromMapProcessing(settings), statusstyle.Palette{})
+	output := formatModuleConfigSettings(configSettingsFromMapProcessing(settings), statusstyle.Palette{}, "ModuleConfig")
 	if strings.Contains(output, "fixture-") || strings.Count(output, "***") != 2 {
 		t.Fatalf("expected both nested values to be masked, got:\n%s", output)
 	}
@@ -190,7 +191,7 @@ func TestConfigSettingsProcessingMasksCredentials(t *testing.T) {
 	}
 
 	result := configSettingsFromMapProcessing(settings)
-	output := formatModuleConfigSettings(result, statusstyle.Palette{})
+	output := formatModuleConfigSettings(result, statusstyle.Palette{}, "ModuleConfig")
 
 	for _, secret := range []string{"SuperSecret123", "LICENSE-KEY-42", "eyJhdXRocyI6e319", "tok-a", "tok-b"} {
 		if strings.Contains(output, secret) {
@@ -231,7 +232,7 @@ func TestConfigSettingsProcessingMasksNestedUnderCredentialKey(t *testing.T) {
 		},
 	}
 
-	output := formatModuleConfigSettings(configSettingsFromMapProcessing(settings), statusstyle.Palette{})
+	output := formatModuleConfigSettings(configSettingsFromMapProcessing(settings), statusstyle.Palette{}, "ModuleConfig")
 
 	for _, secret := range []string{"admin", "qwerty"} {
 		if strings.Contains(output, secret) {
@@ -287,7 +288,7 @@ func TestModuleConfigSettingsStatus(t *testing.T) {
 			}
 
 			client := fake.NewSimpleDynamicClient(runtime.NewScheme(), objects...)
-			got := Status(t.Context(), client, statusstyle.Palette{})
+			got := Status(t.Context(), &moduleapi.Client{Interface: client}, statusstyle.Palette{})
 
 			if (got.Err != nil) != tt.wantError || got.Unavailable {
 				t.Errorf("unexpected collection status: %+v", got)
@@ -301,5 +302,17 @@ func TestModuleConfigSettingsStatus(t *testing.T) {
 				t.Error("report contains a sensitive value or an invalid error format")
 			}
 		})
+	}
+}
+
+func TestModuleV2MaskedSettings(t *testing.T) {
+	obj := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "deckhouse.io/v1beta1", "kind": "Module", "metadata": map[string]any{"name": "deckhouse"},
+		"spec": map[string]any{"settings": map[string]any{"password": "sensitive", "bundle": "Default"}},
+	}}
+	c := &moduleapi.Client{Interface: fake.NewSimpleDynamicClient(runtime.NewScheme(), obj), V2: true}
+	got := Status(t.Context(), c, statusstyle.Palette{})
+	if got.Err != nil || !strings.Contains(got.Output, "Default") || strings.Contains(got.Output, "sensitive") || !strings.Contains(got.Output, "***") {
+		t.Fatalf("unexpected status: %+v", got)
 	}
 }

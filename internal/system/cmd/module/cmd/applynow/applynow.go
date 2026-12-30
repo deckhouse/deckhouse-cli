@@ -23,8 +23,10 @@ import (
 	pkgerrors "github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/kubectl/pkg/util/templates"
 
+	"github.com/deckhouse/deckhouse-cli/internal/moduleapi"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/module/api/v1alpha1"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/module/cli"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/module/modulereleases"
@@ -33,12 +35,9 @@ import (
 var applyNowLong = templates.LongDesc(`
 Apply a module release immediately, bypassing update windows.
 
-This command adds the annotation 'modules.deckhouse.io/apply-now="true"'
-to the specified ModuleRelease resource, forcing immediate deployment
-regardless of configured update windows or applyAfter schedules.
-
-This command is used for modules with Auto update policy that have
-update windows configured or releases scheduled for future deployment.
+On Module v2, this sets packages.deckhouse.io/apply-now on the Module to the
+requested version, skipping windows through that version inclusive. Manual
+updates still require approval. On legacy clusters, it annotates the ModuleRelease.
 
 © Flant JSC 2025`)
 
@@ -75,7 +74,30 @@ func applyNowRelease(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("initialize dynamic Kubernetes client: %w", err)
 	}
 
-	// Try to get the release
+	err = dynamicClient.Do(func(client *moduleapi.Client) error {
+		if client.V2 {
+			changed, err := modulereleases.UpdateModule(cmd.Context(), client.Modules(), moduleName, version, modulereleases.ApplyNow)
+			if err != nil {
+				return fmt.Errorf("set update window override: %w", err)
+			}
+
+			if !changed {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Module %s already has the requested update setting for %s.\n", moduleName, version)
+				return nil
+			}
+
+			fmt.Fprintf(cmd.OutOrStdout(), "Requested skipping update windows through %s for Module %s.\n", version, moduleName)
+
+			return nil
+		}
+
+		return applyNowLegacyRelease(client, moduleName, version)
+	})
+
+	return pkgerrors.WithMessagef(err, "apply %s for module %q", version, moduleName)
+}
+
+func applyNowLegacyRelease(dynamicClient dynamic.Interface, moduleName, version string) error {
 	release, err := modulereleases.GetModuleRelease(dynamicClient, moduleName, version)
 	if err != nil {
 		if errors.IsNotFound(err) {

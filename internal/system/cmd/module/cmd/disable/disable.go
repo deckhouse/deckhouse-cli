@@ -24,12 +24,13 @@ import (
 	"github.com/spf13/cobra"
 	"k8s.io/kubectl/pkg/util/templates"
 
+	"github.com/deckhouse/deckhouse-cli/internal/moduleapi"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/module/cli"
 	"github.com/deckhouse/deckhouse-cli/internal/system/cmd/module/moduleconfig"
 )
 
 var disableLong = templates.LongDesc(`
-Disable module using the ModuleConfig resource.
+Disable module using Module (v1beta1) or ModuleConfig (legacy).
 
 © Flant JSC 2025`)
 
@@ -59,7 +60,9 @@ func disableModule(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("initialize dynamic Kubernetes client: %w", err)
 	}
 
-	result, err := moduleconfig.SetEnabledState(dynamicClient, moduleName, moduleconfig.Disabled)
+	result, err := moduleapi.WithFallback(dynamicClient, func(client *moduleapi.Client) (*moduleconfig.Result, error) {
+		return moduleconfig.SetEnabledState(client, moduleName, moduleconfig.Disabled)
+	})
 	if err != nil {
 		return fmt.Errorf("failed to disable module: %w", err)
 	}

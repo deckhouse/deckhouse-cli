@@ -29,6 +29,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/kubectl/pkg/util/templates"
 
+	"github.com/deckhouse/deckhouse-cli/internal/moduleapi"
 	"github.com/deckhouse/deckhouse-cli/internal/status/objects/clusteralerts"
 	cnimodules "github.com/deckhouse/deckhouse-cli/internal/status/objects/cni_modules"
 	"github.com/deckhouse/deckhouse-cli/internal/status/objects/convergence"
@@ -140,12 +141,14 @@ func executeAll(ctx context.Context, restConfig *rest.Config, kubeCl kubernetes.
 		return collect(controllerCtx, kubeCl, restConfig, leader, palette)
 	}, onError)
 
+	modules := moduleapi.Discover(dynamicClient, kubeCl.Discovery())
+
 	results := []statusresult.StatusResult{
 		masters.Status(ctx, kubeCl, palette),
 		pods,
 		deckhousereleases.Status(ctx, dynamicClient, palette),
 		deckhouseedition.Status(ctx, kubeCl, palette),
-		deckhousesettings.Status(ctx, dynamicClient, palette),
+		deckhousesettings.Status(ctx, modules, palette),
 	}
 	if result, show := licensing.Status(ctx, dynamicClient, palette); show {
 		results = append(results, result)
@@ -154,7 +157,7 @@ func executeAll(ctx context.Context, restConfig *rest.Config, kubeCl kubernetes.
 	results = append(results,
 		deckhouseregistry.Status(ctx, kubeCl, palette),
 		clusteralerts.Status(ctx, dynamicClient, palette),
-		cnimodules.Status(ctx, dynamicClient, palette),
+		cnimodules.Status(ctx, modules, palette),
 	)
 
 	return append(results, awaitController())

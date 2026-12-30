@@ -7,10 +7,9 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/dynamic"
 
+	"github.com/deckhouse/deckhouse-cli/internal/moduleapi"
 	constants "github.com/deckhouse/deckhouse-cli/internal/system/cmd/module/const"
 )
 
@@ -24,20 +23,14 @@ const (
 	DefaultReconciliation MaintenanceState = ""
 )
 
-// SetMaintenanceState sets the maintenance state of a module via its ModuleConfig resource.
-// The ModuleConfig must already exist; if it does not, the underlying Kubernetes NotFound
+// SetMaintenanceState sets the maintenance state of a module via the active module API.
+// The configuration resource must already exist; if it does not, the underlying Kubernetes NotFound
 // error is returned and can be detected by the caller with errors.IsNotFound.
-func SetMaintenanceState(dynamicClient dynamic.Interface, name string, state MaintenanceState) (*Result, error) {
+func SetMaintenanceState(dynamicClient *moduleapi.Client, name string, state MaintenanceState) (*Result, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), constants.DefaultAPITimeout)
 	defer cancel()
 
-	resourceClient := dynamicClient.Resource(
-		schema.GroupVersionResource{
-			Group:    "deckhouse.io",
-			Version:  "v1alpha1",
-			Resource: "moduleconfigs",
-		},
-	)
+	resourceClient := dynamicClient.Config()
 
 	existing, err := resourceClient.Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
